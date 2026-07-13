@@ -9,10 +9,12 @@ import (
 	"math/rand"
 	"os"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/config"
+	"github.com/aws/aws-sdk-go-v2/service/cloudwatchlogs"
 	"github.com/aws/aws-sdk-go-v2/service/ecs"
 	"github.com/aws/aws-sdk-go-v2/service/ecs/types"
 	smithy "github.com/aws/smithy-go"
@@ -107,9 +109,9 @@ type executionContext struct {
 	MaxFailCount    int               `json:"max_fail_count"`
 	Tags            map[string]string `json:"tags,omitempty"`
 
-	runtime   *plugin.Runtime
-	ecsClient *ecs.Client
-	// logsClient    *cloudwatchlogs.Client // unused
+	runtime       *plugin.Runtime
+	ecsClient     *ecs.Client
+	logsClient    *cloudwatchlogs.Client
 	taskDefARN    *string
 	tasks         map[string]*taskTracker
 	failureReason FailureReason
@@ -142,6 +144,19 @@ var (
 	telemetryCommandContextCleanup        = telemetryPackage.Method(`commandContextCleanup`)
 	telemetryExecutionContextWaitForTasks = telemetryPackage.Method(`executionContextWaitForTasks`)
 )
+
+type awsClients struct {
+	ecs  *ecs.Client
+	logs *cloudwatchlogs.Client
+}
+
+var sharedClients = sync.OnceValues(func() (*awsClients, error) {
+	cfg, err := config.LoadDefaultConfig(context.Background())
+	if err != nil {
+		return nil, err
+	}
+	return &awsClients{ecs: ecs.NewFromConfig(cfg), logs: cloudwatchlogs.NewFromConfig(cfg)}, nil
+})
 
 // Plugin registers this plugin as command.ecs.
 var Plugin = plugin.CommandPlugin(`ecs`, newCommandContext)
@@ -616,12 +631,12 @@ func buildExecutionContext(ctx context.Context, commandCtx *commandContext, j *j
 		return nil, err
 	}
 
-	// initialize AWS session
-	cfg, err := config.LoadDefaultConfig(ctx)
+	clients, err := sharedClients()
 	if err != nil {
 		return nil, err
 	}
-	execCtx.ecsClient = ecs.NewFromConfig(cfg)
+	execCtx.ecsClient = clients.ecs
+	execCtx.logsClient = clients.logs
 
 	return execCtx, nil
 
@@ -877,7 +892,7 @@ func (execCtx *executionContext) retrieveLogs(ctx context.Context) error {
 		case types.LogDriverAwslogs:
 			logGroup := logInfo.options["awslogs-group"]
 			logStream := fmt.Sprintf("%s/%s/%s", logInfo.options["awslogs-stream-prefix"], logInfo.containerName, taskID)
-			if err := heimdallAws.PullLogs(ctx, writer, logGroup, logStream, maxLogChunkSize, maxLogMemoryBytes); err != nil {
+			if err := heimdallAws.PullLogs(ctx, execCtx.logsClient, writer, logGroup, logStream, maxLogChunkSize, maxLogMemoryBytes); err != nil {
 				return err
 			}
 		default:
@@ -900,14 +915,13 @@ func (e *commandContext) Cleanup(ctx context.Context, jobID string, c *cluster.C
 		return err
 	}
 
-	// Initialize AWS config and ECS client
-	cfg, err := config.LoadDefaultConfig(ctx)
+	clients, err := sharedClients()
 	if err != nil {
 		telemetryCommandContextCleanup.Error("load_aws_config")
 		return err
 	}
 
-	if err := stopJobTasks(ctx, ecs.NewFromConfig(cfg), clusterContext.ClusterName, jobID, clusterContext.MaxTaskCount); err != nil {
+	if err := stopJobTasks(ctx, clients.ecs, clusterContext.ClusterName, jobID, clusterContext.MaxTaskCount); err != nil {
 		return err
 	}
 
@@ -1031,13 +1045,12 @@ func (e *commandContext) HealthCheck(ctx context.Context, c *cluster.Cluster) er
 		}
 	}
 
-	cfg, err := config.LoadDefaultConfig(ctx)
+	clients, err := sharedClients()
 	if err != nil {
 		return err
 	}
 
-	ecsClient := ecs.NewFromConfig(cfg)
-	out, err := ecsClient.DescribeClusters(ctx, &ecs.DescribeClustersInput{
+	out, err := clients.ecs.DescribeClusters(ctx, &ecs.DescribeClustersInput{
 		Clusters: []string{clusterCtx.ClusterName},
 	})
 	if err != nil {
