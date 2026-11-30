@@ -184,6 +184,6 @@ pnpm test:mutation
 
 A full run takes approximately 4 minutes (measured on 2026-11-30 with `concurrency: 4`). The HTML report is `reports/mutation/mutation.html` and the JSON report is `reports/mutation/mutation.json`. Git ignores `reports/`.
 
-The **Mutation Testing** workflow (`.github/workflows/mutation.yml`) runs every Monday at 04:00 UTC, and you can start it manually (`workflow_dispatch`). It uploads the HTML and JSON reports as the `mutation-report` artifact. It is not a PR check, and a low score does not fail it (`thresholds.break` is `null`). Do not make it a required check.
+A scheduled **Mutation Testing** workflow is pending. Until it is added, CI does not run Stryker, so run it locally. [#190](https://github.com/patterninc/heimdall/issues/190) adds `.github/workflows/mutation.yml`. It will run every Monday at 04:00 UTC and on `workflow_dispatch`, and upload the HTML and JSON reports as the `mutation-report` artifact. It will not be a PR check. Do not make it a required check. A low score does not fail Stryker (`thresholds.break` is `null`).
 
 Stryker runs 4 Vitest processes at the same time (`concurrency: 4`). With more processes, the integration tests that wait for a debounced filter can time out in the initial test run.

@@ -57,7 +57,7 @@ To quarantine a flaky test:
 Where quarantined tests run:
 
 - `vitest.config.mts` defines the `flaky` tag (`test.tags`). A test with this tag is skipped in `pnpm test`, in the **Build and Test** CI check, and in the mutation run. It shows as skipped in the output.
-- `pnpm test:quarantine` runs only the quarantined tests (`VITEST_QUARANTINE=1 vitest run --tags-filter=flaky`). Use it to reproduce the failure and to make sure that your fix works. No CI check runs it.
+- `pnpm test:quarantine` runs only the quarantined tests (`VITEST_QUARANTINE=1 vitest run --tags-filter=flaky --passWithNoTests`). Use it to reproduce the failure and to make sure that your fix works. No CI check runs it.
 - An unknown tag (for example `flakey`) fails the run, because Vitest checks tags against the config (`strictTags`).
 
 Before the fix-by date, do one of these:
@@ -70,4 +70,4 @@ If you cannot fix it in 14 days, write the reason in the ticket and set a new da
 ## Bundle size and mutation testing
 
 - `pnpm build` runs `pnpm check:bundle-size` after `next build`. It fails when a list page is over its JS budget in `bundle-budgets.json`. Read "Bundle-size budget" in `README.md` before you change a budget.
-- `pnpm test:mutation` runs StrykerJS (`stryker.config.mjs`) on `src/common` and `src/modules/*/Helper.tsx`. It is a scheduled report, not a PR check. Read "Mutation testing" in `README.md`.
+- `pnpm test:mutation` runs StrykerJS (`stryker.config.mjs`) on `src/common` and `src/modules/*/Helper.tsx`. It is not a PR check. The scheduled workflow for it is pending ([#190](https://github.com/patterninc/heimdall/issues/190)), so run it locally. Read "Mutation testing" in `README.md`.
