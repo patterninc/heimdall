@@ -18,6 +18,8 @@ Vitest, React Testing Library and MSW. Run from `web/`:
 | `pnpm test:watch`                                | Watch mode, no coverage.                                                                     |
 | `pnpm vitest run src/test/integration -t "Jobs"` | Runs a subset by path and test name.                                                         |
 | `pnpm vitest run -u`                             | Rewrites snapshots after an intended UI change. Review the `.snap` diff before you commit.   |
+| `pnpm e2e`                                       | Runs the Playwright E2E and visual specs in `e2e/` against the docker-compose stack.         |
+| `pnpm e2e:update-screenshots`                    | Makes the screenshot baselines again. Review the PNG diff in `e2e/__screenshots__/`.         |
 
 CI: the **Build and Test** workflow runs `./build.sh --go --ui --test`. With `--test`, `build.sh` runs `pnpm test` after the Go tests and before `pnpm run build`, so a failing test or a coverage drop fails the required `build` check.
 
@@ -29,5 +31,7 @@ Layout:
 - **Shared fixtures** are in `src/test/fixtures/`: typed builders (`buildJob`, `buildCommand`, `buildCluster`), default data, and the MSW `handlers` and `server`. Every test type uses them. To change a response in one test, call `server.use(http.get(api('/jobs'), ...))`. The handlers reset after each test.
 - `src/test/render.tsx` (`renderWithProviders`) wraps a component in the same providers as `AppRoot` and returns a `user` from `userEvent`. `src/test/setup.ts` mocks `next/navigation` (assert on `mockRouter` and set `mockLocation` from `src/test/router.ts`), adds the jsdom stubs, and starts MSW. A request with no handler fails the test.
 - `*ByTestId` queries read the `qa-test-id` attribute.
+
+E2E (Playwright, `e2e/`): the specs use the real API from `docker-compose.yaml` with the config in `e2e/heimdall.e2e.yaml`. Use `getByTestId` (it reads `qa-test-id`). Give each job a unique name (`uniqueJobName`) and filter the list by it, because tests run in parallel against one database. Make and check the screenshot baselines only in the Playwright container (`pnpm e2e`), never on the host. See "End-to-end and visual tests" in `README.md`.
 
 Coverage thresholds are in `vitest.config.mts` (`coverage.thresholds`). Raise them when coverage goes up. Do not lower them to make a change pass.

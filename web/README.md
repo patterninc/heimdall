@@ -124,6 +124,96 @@ docker compose down --volumes  # delete the data
 
 To see the API logs, run `docker compose logs -f heimdall` from the repository root.
 
+## End-to-end and visual tests
+
+Playwright runs the E2E suite in `e2e/`. The suite starts the repository's `docker-compose.yaml` stack and uses a real Heimdall API and database. The specs do these checks:
+
+- `e2e/jobs.spec.ts`: Submit a job, find it in the jobs list, open its details page, and cancel a running job.
+- `e2e/commands.spec.ts` and `e2e/clusters.spec.ts`: Open the list and detail pages for commands and clusters.
+- `e2e/visual.spec.ts`: Compare the six list and detail pages (jobs, commands and clusters) with the screenshots in `e2e/__screenshots__/` (`toHaveScreenshot`).
+
+You need Docker with Docker Compose v2. You do not need Node.js on the host for `pnpm e2e`, but `pnpm` must be on the host to start the script. You can also run `sh e2e/run.sh test`.
+
+### Run the suite
+
+```bash
+pnpm e2e
+```
+
+This command runs `e2e/run.sh test`. The script:
+
+1. Starts the `postgres` and `heimdall` services from `docker-compose.yaml`, with the overlay `e2e/docker-compose.e2e.yaml`. The overlay uses the Compose project `heimdall-e2e`, so it does not touch the `pnpm dev:stack` containers. The overlay mounts `e2e/heimdall.e2e.yaml` as the API configuration. That file is `configs/local.yaml` plus a `sleep-0.0.1` command (shell plugin, `sleep 600`), so the cancel test has a job that stays `RUNNING`. The API is on host port 9190.
+2. Waits until the API is healthy.
+3. Runs Playwright in the `mcr.microsoft.com/playwright:v1.65.1-noble` container. Playwright builds this working tree (`next build`), starts `next start` on port 4100 with `API_URL` set to the API, and runs the specs.
+
+The first run builds the Heimdall Docker image. This can take several minutes. To rebuild the image after a Go or configuration change, add `--build`:
+
+```bash
+pnpm e2e --build
+```
+
+To use a published image and not build one, set `E2E_HEIMDALL_IMAGE`:
+
+```bash
+E2E_HEIMDALL_IMAGE=patternoss/heimdall:dev pnpm e2e
+```
+
+Arguments after `pnpm e2e` go to `playwright test`. For example, `pnpm e2e -g "Jobs"` or `pnpm e2e e2e/clusters.spec.ts`.
+
+After a run, open the HTML report with `pnpm e2e:report`. When a test fails, the report has the trace, the screenshot, and the screenshot diff.
+
+Stop the E2E containers:
+
+```bash
+pnpm e2e:down            # keep the database volume
+pnpm e2e:down --volumes  # delete the database volume
+```
+
+### Update the screenshot baselines
+
+Make the baselines again after an intended UI change, or after a `@patterninc/pattern-ui` update that changes the look:
+
+```bash
+pnpm e2e:update-screenshots
+```
+
+Then review the changed PNG files in `e2e/__screenshots__/` before you commit them. Make and check the baselines only with `pnpm e2e` and `pnpm e2e:update-screenshots`. These commands use the pinned Playwright container on `linux/arm64`. Fonts and anti-aliasing are different on other systems, so a screenshot from your host does not match. On an x86 host, Docker emulates `linux/arm64`. This is slower, but the screenshots stay the same.
+
+The visual specs keep the screenshots stable:
+
+- The viewport is fixed (1440 × 1280), the time zone is UTC, the color scheme is light, and animations and the text caret are disabled.
+- Before the browser gets an API response, the test changes each `created_at` and `updated_at` to 2025-01-01 00:00:00 UTC. It also changes the generated job ID and job name to fixed values (`e2e/support/stable.ts`). The job ID in the job details header comes from the URL, so the test masks it.
+- The test waits until skeletons are gone, the network is idle, and the web fonts are loaded.
+- The pixel limit is 0. A change of one label fails the check.
+
+The visual specs are part of the default run because of a risk in `package.json`: it pins `@patterninc/pattern-ui` to `latest`, so a lockfile refresh can change the look of every page.
+
+### Run against a stack that is already running
+
+Use these commands to debug with Playwright on the host (for example `--ui` or `--headed`):
+
+```bash
+pnpm e2e:stack                                   # start postgres and heimdall on port 9190
+pnpm exec playwright install chromium            # one time
+pnpm e2e:local                                   # functional specs; visual specs are skipped
+pnpm e2e:local --ui                              # Playwright UI mode
+```
+
+`pnpm e2e:local` runs `playwright test` on the host. It does not run the visual specs, because the host renders different pixels. To run them on the host anyway, set `E2E_VISUAL=1`. Expect differences.
+
+Settings:
+
+| Setting              | Default                   | Description                                                                                                                                                                 |
+| -------------------- | ------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `E2E_BASE_URL`       | not set                   | The base URL of a UI that already runs, for example `http://localhost:9190` (the UI in the `heimdall` container). When you set it, Playwright does not build or start a UI. |
+| `E2E_API_URL`        | `http://localhost:9190`   | The Heimdall API that the UI on port 4100 calls. `pnpm e2e` sets it to the compose service.                                                                                 |
+| `E2E_PORT`           | `4100`                    | The port of the UI that Playwright starts.                                                                                                                                  |
+| `E2E_API_PORT`       | `9190`                    | The host port of the E2E API container.                                                                                                                                     |
+| `E2E_HEIMDALL_IMAGE` | not set (build the image) | A Heimdall image to use, for example `patternoss/heimdall:dev`.                                                                                                             |
+| `E2E_VISUAL`         | not set                   | Set to `1` to run the visual specs outside the Playwright container.                                                                                                        |
+
+`pnpm e2e:local` builds the UI with `API_URL` set to `E2E_API_URL`. Next.js reads this value when it builds the app. If you start `next start` yourself, build with the same `API_URL`.
+
 ## Lint, type-check and format
 
 | Command               | What it does                                                                                          |
@@ -136,4 +226,4 @@ To see the API logs, run `docker compose logs -f heimdall` from the repository r
 | `pnpm prettier`       | Formats all files with Prettier. This changes files.                                                  |
 | `pnpm build`          | Makes a production build (`next build`).                                                              |
 
-CI runs `./build.sh --go --ui --test` from the repository root. That command installs the dependencies and runs `pnpm run build`.
+CI runs `./build.sh --go --ui --test` from the repository root. That command installs the dependencies and runs `pnpm run build`. CI does not run the E2E suite yet. Run `pnpm e2e` before you open a pull request that changes the UI.

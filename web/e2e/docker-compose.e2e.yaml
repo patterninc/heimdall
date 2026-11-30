@@ -1,0 +1,56 @@
+# Overlay on the repository's docker-compose.yaml for the E2E suite. Use it through `sh e2e/run.sh`
+# (pnpm e2e, e2e:stack, e2e:down). Paths are relative to the repository root, the directory of the
+# first compose file.
+services:
+  postgres:
+    container_name: heimdall_e2e_postgres
+    # The suite reaches Postgres only through the API, so do not publish 5433 (dev:stack uses it).
+    ports: !reset []
+
+  heimdall:
+    image: ${E2E_HEIMDALL_IMAGE:-heimdall-e2e:local}
+    container_name: heimdall_e2e_server
+    ports: !override
+      - '${E2E_API_PORT:-9190}:9090'
+    volumes:
+      - ./web/e2e/heimdall.e2e.yaml:/etc/heimdall/heimdall.yaml:ro
+    healthcheck:
+      test:
+        [
+          'CMD-SHELL',
+          'curl -fsS http://localhost:9090/api/v1/commands > /dev/null',
+        ]
+      interval: 2s
+      retries: 90
+      start_period: 5s
+
+  playwright:
+    # Keep the tag equal to the @playwright/test version in web/package.json. The screenshot
+    # baselines are made in this image, so a different image or browser changes the pixels.
+    image: mcr.microsoft.com/playwright:v1.65.1-noble
+    # Chromium can draw a few pixels differently on another CPU architecture, so the baselines are
+    # made and checked on linux/arm64 only. An amd64 host runs this image with emulation (slower).
+    platform: ${E2E_PLAYWRIGHT_PLATFORM:-linux/arm64}
+    profiles: [e2e]
+    depends_on:
+      heimdall:
+        condition: service_healthy
+    working_dir: /work
+    shm_size: 1gb
+    environment:
+      CI: ${CI:-}
+      E2E_API_URL: http://heimdall:9090
+      E2E_BASE_URL: ${E2E_DOCKER_BASE_URL:-}
+      E2E_IN_DOCKER: '1'
+    volumes:
+      - ./web:/work
+      # Linux-only copies, so the container does not use or change the host's node_modules and .next.
+      - e2e-node-modules:/work/node_modules
+      - e2e-next:/work/.next
+      - e2e-pnpm-store:/root/.local/share/pnpm
+    entrypoint: ['sh', 'e2e/docker-entrypoint.sh']
+
+volumes:
+  e2e-node-modules:
+  e2e-next:
+  e2e-pnpm-store:

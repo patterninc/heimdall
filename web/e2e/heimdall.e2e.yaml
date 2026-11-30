@@ -1,0 +1,74 @@
+# Heimdall config for the E2E stack: configs/local.yaml plus a long-running `sleep` command, so the
+# cancel test has a job that stays RUNNING. Keep the shared parts in sync with configs/local.yaml.
+
+# database settings
+database:
+  connection_string: 'postgres://heimdall:heimdall@postgres:5432/heimdall?sslmode=disable'
+  max_open_conns: 25
+  max_idle_conns: 10
+
+# workers pool to execute async jobs
+pool:
+  size: 5
+  sleep: 500
+
+# plugins location
+plugin_directory: ./plugins
+
+janitor:
+  finished_job_retention_days: 14
+
+health_check:
+  timeout_seconds: 300
+
+# auth plugin
+auth:
+  plugin: ./plugins/auth_header.so
+  context:
+    header: X-Heimdall-User
+
+# supported commands
+commands:
+  - name: ping-0.0.1
+    status: active
+    plugin: ping
+    version: 0.0.1
+    store_result_sync: false
+    description: Test ping command
+    tags:
+      - type:ping
+    cluster_tags:
+      - type:localhost
+  - name: sleep-0.0.1
+    status: active
+    plugin: shell
+    version: 0.0.1
+    description: Sleeps for 10 minutes, for the E2E cancel test
+    context:
+      command:
+        - sleep
+        - '600'
+    tags:
+      - type:sleep
+    cluster_tags:
+      - type:localhost
+
+# supported clusters
+clusters:
+  - name: localhost-0.0.1
+    attributes:
+      Test Link Label:
+        kind: link
+        value: '{{ .Cluster.test_url }}/remaining_static_or_runtime_generated_path'
+      Test Text Label:
+        kind: text
+        value: 'static_or_runtime_generated_value_via_templating'
+    status: active
+    version: 0.0.1
+    description: Just a localhost
+    health_check: true
+    context:
+      test_url: http://localhost:8080
+    tags:
+      - type:localhost
+      - data:local

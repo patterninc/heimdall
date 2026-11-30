@@ -7,6 +7,12 @@
     "dev": "PORT=4000 next dev",
     "dev:stack": "sh scripts/dev-stack.sh",
     "dev:stack:down": "sh scripts/dev-stack.sh --down",
+    "e2e": "sh e2e/run.sh test",
+    "e2e:update-screenshots": "sh e2e/run.sh test --update-snapshots",
+    "e2e:stack": "sh e2e/run.sh up",
+    "e2e:down": "sh e2e/run.sh down",
+    "e2e:local": "playwright test",
+    "e2e:report": "playwright show-report",
     "build": "next build",
     "start": "next start",
     "lint": "eslint .",
@@ -36,6 +42,7 @@
     "usehooks-ts": "^3.1.1"
   },
   "devDependencies": {
+    "@playwright/test": "1.65.1",
     "@tailwindcss/postcss": "^4.1.11",
     "@testing-library/dom": "^10.4.2",
     "@testing-library/jest-dom": "^8.0.0",
