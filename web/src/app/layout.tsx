@@ -1,5 +1,7 @@
 import ClientLayout from '@/common/ClientLayout/ClientLayout'
+import Monitoring from '@/common/Monitoring/Monitoring'
 import { NuqsAdapter } from 'nuqs/adapters/next/app'
+import { Suspense } from 'react'
 import './globals.css'
 
 export const metadata = {
@@ -25,6 +27,9 @@ export default function RootLayout({
         <script dangerouslySetInnerHTML={{ __html: noFlashThemeScript }} />
       </head>
       <body>
+        <Suspense>
+          <Monitoring />
+        </Suspense>
         <NuqsAdapter>
           <ClientLayout>{children}</ClientLayout>
         </NuqsAdapter>

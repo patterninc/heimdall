@@ -124,6 +124,50 @@ docker compose down --volumes  # delete the data
 
 To see the API logs, run `docker compose logs -f heimdall` from the repository root.
 
+## Browser monitoring (optional)
+
+The UI can send browser errors and real user monitoring (RUM) data to [Datadog RUM](https://docs.datadoghq.com/real_user_monitoring/browser/). **Monitoring is off by default.**
+
+When monitoring is off:
+
+- The Datadog SDK does not load. The browser does not download it.
+- The browser makes no calls to Datadog.
+- The page has no Datadog ids or tokens. The build and the Docker image also have none.
+
+### Turn it on
+
+Set `HEIMDALL_DD_RUM_APPLICATION_ID` and `HEIMDALL_DD_RUM_CLIENT_TOKEN`. Monitoring starts only when both variables have a value. Use a Datadog **client token**. A client token is public: the browser receives it. Do not use an API key.
+
+The Next.js server reads these variables **at request time**, not at build time. Thus one image works with different settings, and you set the variables when you start the container. Do not use `NEXT_PUBLIC_*` names for them: `next build` copies `NEXT_PUBLIC_*` values into the bundle, and the image would then contain them. For local development, put the variables in `web/.env.local` (see `web/.env.example`) or set them in the shell. Then restart the server.
+
+| Variable                                     | Default         | Description                                                                                                                                        |
+| -------------------------------------------- | --------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `HEIMDALL_DD_RUM_APPLICATION_ID`             | not set         | Required. The RUM application id.                                                                                                                  |
+| `HEIMDALL_DD_RUM_CLIENT_TOKEN`               | not set         | Required. The RUM client token.                                                                                                                    |
+| `HEIMDALL_DD_RUM_SITE`                       | `datadoghq.com` | The Datadog site, for example `datadoghq.eu` or `us5.datadoghq.com`.                                                                               |
+| `HEIMDALL_DD_RUM_SERVICE`                    | `heimdall-web`  | The service name in Datadog.                                                                                                                       |
+| `HEIMDALL_DD_RUM_ENV`                        | not set         | The environment tag, for example `prod`.                                                                                                           |
+| `HEIMDALL_DD_RUM_VERSION`                    | not set         | The version tag, for example the image tag.                                                                                                        |
+| `HEIMDALL_DD_RUM_SESSION_SAMPLE_RATE`        | `100`           | The percentage of sessions to monitor (0 to 100).                                                                                                  |
+| `HEIMDALL_DD_RUM_SESSION_REPLAY_SAMPLE_RATE` | `0`             | The percentage of monitored sessions to record with Session Replay (0 to 100). `0` turns Session Replay off.                                       |
+| `HEIMDALL_DD_RUM_DEFAULT_PRIVACY_LEVEL`      | `mask`          | The privacy level for Session Replay: `mask`, `mask-user-input`, `mask-unless-allowlisted` or `allow`. `mask` hides all text and all input values. |
+
+The UI ignores a sample rate that is not a number from 0 to 100, and an unknown privacy level. It then uses the default.
+
+### What the UI sends
+
+- Uncaught errors and unhandled promise rejections.
+- Errors that the Next.js error boundaries catch (`src/app/error.tsx` and `src/app/global-error.tsx`). Errors from Server Components include the Next.js `digest`. Use the digest to find the error in the server logs.
+- Page views, user actions, resources (for example API calls), long tasks and Core Web Vitals.
+
+Privacy defaults:
+
+- Session Replay is off (`0`).
+- If you turn on Session Replay, `mask` hides all text and input values.
+- Action names are also masked (`enablePrivacyForActionName`), so the text of a clicked element does not go to Datadog.
+
+The code is in `src/common/Monitoring/`. The tests are `src/common/Monitoring/*.test.ts(x)`.
+
 ## Lint, type-check and format
 
 | Command               | What it does                                                                                          |

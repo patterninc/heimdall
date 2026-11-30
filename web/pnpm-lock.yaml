@@ -166,6 +166,9 @@ importers:
 
   .:
     dependencies:
+      '@datadog/browser-rum':
+        specifier: ^7.19.0
+        version: 7.19.0
       '@patterninc/pattern-ui':
         specifier: latest
         version: 0.0.0-main.202610271737.65d5c2ce3a27(@lingui/core@6.10.1(@babel/core@7.29.7(supports-color@7.2.0)))(@lingui/react@6.10.1(@babel/core@7.29.7(supports-color@7.2.0))(react@19.3.1))(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
@@ -415,6 +418,23 @@ packages:
     resolution: {integrity: sha512-Ox2kYyxy7NoXdKWdHeDEjZxClwzO4SKM8plAaVwmAJPxHMqA0rLOoAsa+hBDwRLpctf+ZRnAd/ykguuJidnaTA==}
     peerDependencies:
       solid-js: ^1.8
+
+  '@datadog/browser-core@7.19.0':
+    resolution: {integrity: sha512-Ubxx8kg1eH892fE/skMUD9AAzlyjs6MsGOzewVdATbU44IXIJuIFufCsm+bY7a2+nB0zX85g8u26LW1T2YIvqQ==}
+
+  '@datadog/browser-rum-core@7.19.0':
+    resolution: {integrity: sha512-knyAaaiQpibS7rDDh1kTT7s2beP1xML5svHa9aGCNDWlP3Qsb+YYpFWKjSBdk4bKS53vf12/ZGN81I900htzpQ==}
+
+  '@datadog/browser-rum@7.19.0':
+    resolution: {integrity: sha512-bM7uezxt89EPbItIxwUNIf44vF0sJ3tInky3ftJkZlqNDbu9LLq4BVkxcn4bUoEmRBQWTDgRSnRvAZMPgobkIQ==}
+    peerDependencies:
+      '@datadog/browser-logs': 7.19.0
+    peerDependenciesMeta:
+      '@datadog/browser-logs':
+        optional: true
+
+  '@datadog/js-core@0.0.23':
+    resolution: {integrity: sha512-AaDluda54W3mCsRGkjUEO2LjQQP3iwQKi5Lei1WDmGGV7kSb46GnAi6kEUN5PsgOZcQfdDIXEi3Qv27eMJoEDw==}
 
   '@dual-bundle/import-meta-resolve@4.2.1':
     resolution: {integrity: sha512-id+7YRUgoUX6CgV0DtuhirQWodeeA7Lf4i2x71JS/vtA5pRb/hIGWlw+G6MeXvsM+MXrz0VAydTGElX1rAfgPg==}
@@ -4646,6 +4666,23 @@ snapshots:
     dependencies:
       '@floating-ui/dom': 1.8.0
       solid-js: 1.9.17
+
+  '@datadog/browser-core@7.19.0':
+    dependencies:
+      '@datadog/js-core': 0.0.23
+
+  '@datadog/browser-rum-core@7.19.0':
+    dependencies:
+      '@datadog/browser-core': 7.19.0
+      '@datadog/js-core': 0.0.23
+
+  '@datadog/browser-rum@7.19.0':
+    dependencies:
+      '@datadog/browser-core': 7.19.0
+      '@datadog/browser-rum-core': 7.19.0
+      '@datadog/js-core': 0.0.23
+
+  '@datadog/js-core@0.0.23': {}
 
   '@dual-bundle/import-meta-resolve@4.2.1': {}
 

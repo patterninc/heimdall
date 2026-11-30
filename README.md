@@ -32,6 +32,8 @@ Heimdall includes a web interface running alongside the API.
 
 To work on the web UI with a dev server, see [`web/README.md`](web/README.md).
 
+The web UI can send browser errors and real user monitoring (RUM) data to Datadog. This is off by default. To turn it on, set the `HEIMDALL_DD_RUM_*` environment variables on the container. See [Browser monitoring](web/README.md#browser-monitoring-optional).
+
 ---
 
 ## 🚀 Getting Started
