@@ -9,6 +9,9 @@ type BoundaryError = [error: unknown, context: object]
 let rum: Promise<DatadogRum | undefined> | undefined
 let pending: BoundaryError[] = []
 
+// List filters live in the query string (nuqs), so drop it before events leave the browser.
+const withoutQuery = (url: string) => url.split('?')[0]
+
 export const startRum = (config: RumConfig) => {
   rum ??= import('@datadog/browser-rum')
     .then(({ datadogRum }) => {
@@ -26,6 +29,14 @@ export const startRum = (config: RumConfig) => {
         trackUserInteractions: true,
         trackResources: true,
         trackLongTasks: true,
+        beforeSend: (event) => {
+          event.view.url = withoutQuery(event.view.url)
+          if (event.view.referrer)
+            event.view.referrer = withoutQuery(event.view.referrer)
+          if (event.type === 'resource')
+            event.resource.url = withoutQuery(event.resource.url)
+          return true
+        },
       })
       pending.forEach(([error, context]) => datadogRum.addError(error, context))
       return datadogRum

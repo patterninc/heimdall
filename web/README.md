@@ -165,6 +165,7 @@ Privacy defaults:
 - Session Replay is off (`0`).
 - If you turn on Session Replay, `mask` hides all text and input values.
 - Action names are also masked (`enablePrivacyForActionName`), so the text of a clicked element does not go to Datadog.
+- Query strings are removed from page URLs, referrers and resource URLs before an event is sent. The list pages keep their filters (for example `?user=` or `?name=`) in the query string, so filter values do not go to Datadog.
 
 The code is in `src/common/Monitoring/`. The tests are `src/common/Monitoring/*.test.ts(x)`.
 

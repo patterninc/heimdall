@@ -69,6 +69,47 @@ describe('rum', () => {
       trackUserInteractions: true,
       trackResources: true,
       trackLongTasks: true,
+      beforeSend: expect.any(Function),
+    })
+  })
+
+  it('removes query strings from view, referrer and resource URLs', async () => {
+    const { startRum } = await loadRum()
+    await startRum(config)
+    const [{ beforeSend }] = datadogRum.init.mock.calls[0]
+    const event = {
+      type: 'resource',
+      view: {
+        url: 'https://heimdall.test/jobs?user=alice&status=FAILED',
+        referrer: 'https://heimdall.test/commands?name=secret',
+      },
+      resource: { url: 'https://heimdall.test/api/v1/jobs?user=alice' },
+    }
+
+    expect(beforeSend(event)).toBe(true)
+    expect(event).toEqual({
+      type: 'resource',
+      view: {
+        url: 'https://heimdall.test/jobs',
+        referrer: 'https://heimdall.test/commands',
+      },
+      resource: { url: 'https://heimdall.test/api/v1/jobs' },
+    })
+  })
+
+  it('keeps an empty referrer and leaves other event types without a resource', async () => {
+    const { startRum } = await loadRum()
+    await startRum(config)
+    const [{ beforeSend }] = datadogRum.init.mock.calls[0]
+    const event = {
+      type: 'view',
+      view: { url: 'https://heimdall.test/clusters?id=c1', referrer: '' },
+    }
+
+    expect(beforeSend(event)).toBe(true)
+    expect(event).toEqual({
+      type: 'view',
+      view: { url: 'https://heimdall.test/clusters', referrer: '' },
     })
   })
 
