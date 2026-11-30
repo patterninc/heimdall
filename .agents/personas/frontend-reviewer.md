@@ -3,6 +3,8 @@
 Adopt this persona for **UI-only** work on the Heimdall web app (`web/`). It sets the mindset;
 the concrete workflow lives in [`../skills/heimdall-ui.md`](../skills/heimdall-ui.md) — follow it.
 
+> **Out of date:** this persona still names `@patterninc/react-ui`. The UI uses `@patterninc/pattern-ui` since PR #149. See [`web/docs/adr/0001-migrate-react-ui-to-pattern-ui.md`](../../web/docs/adr/0001-migrate-react-ui-to-pattern-ui.md) and the components in `web/src/components/`.
+
 Mindset:
 
 **The bar is "renders correctly in a browser," not "compiles."** A green `tsc` is necessary, not

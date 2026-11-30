@@ -185,16 +185,18 @@ Give an exact version. pnpm writes it to `package.json` with no range, the same 
 
 `react` and `react-dom` must have the same version. Upgrade `@types/react` and `@types/react-dom` at the same time.
 
+For a minor or patch version, update within the current ranges (`^19.2.4`):
+
 ```bash
-pnpm update react react-dom @types/react @types/react-dom --latest
+pnpm update react react-dom @types/react @types/react-dom
 ```
 
-`--latest` ignores the ranges in `package.json` and writes the new ranges. Without `--latest`, pnpm updates within the current ranges (`^19.2.4`).
+For a new major version, add `--latest`. It ignores the ranges in `package.json` and writes the new ranges. Check the peer ranges below before you do this.
 
 Check these areas:
 
 - **Peer ranges.** `@patterninc/pattern-ui` needs `react ^19` and `react-dom ^19`. `nuqs` and `@tanstack/react-query` also have React peer ranges. For a new major version of React, all of them must support it before you upgrade.
-- **Next.js.** Next.js bundles its own React for the App Router (`node_modules/next/dist/compiled/react`). The React version in `package.json` is used by tests and by the client code. Read the Next.js release notes for the React versions that it supports.
+- **Next.js.** The App Router (all pages are in `src/app/`) does not run the `react` and `react-dom` from `package.json`. Next.js aliases them, on the server and in the browser, to its own copy in `node_modules/next/dist/compiled/react` (`createVendoredReactAliases` in `next/dist/build/create-compiler-aliases.js`). The React version in `package.json` is used only by the tests, the types and the peer checks. So a React upgrade does not change the React that users run, and a React CVE in the shipped UI is fixed by a [Next.js upgrade](#upgrade-nextjs). Read the Next.js release notes for the React version that it bundles.
 - **React Compiler.** `next.config.ts` sets `reactCompiler: true` with `babel-plugin-react-compiler`. Upgrade the compiler plugin when the React release notes tell you to.
 - **Tests.** `@testing-library/react` must support the new React version.
 
@@ -255,7 +257,7 @@ Use this procedure when Wiz, `pnpm audit`, GitHub, the Next.js security reminder
 
 ### 2. Fix a direct dependency
 
-Upgrade to the fixed version. Use the procedure for the package above (Next.js, React, pattern-ui), or:
+Upgrade to the fixed version. For a CVE in `react` or `react-dom`, upgrade Next.js to a version that bundles the fixed React (see [Upgrade React](#upgrade-react)). For other packages, use the procedure for the package above (Next.js, pattern-ui), or:
 
 ```bash
 pnpm add <package>@<fixed-version>            # dependencies
