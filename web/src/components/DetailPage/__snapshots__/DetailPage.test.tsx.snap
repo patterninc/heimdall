@@ -6,7 +6,7 @@ exports[`DetailPage > matches the snapshot in the error state 1`] = `
     class="flex min-h-0 flex-1 flex-col"
     qa-test-id="cluster-details"
   >
-    <div
+    <header
       class="w-full overflow-hidden sticky z-30 bg-base-inverse top-14 md:top-0"
       data-name="ContentHeader"
       qa-test-id="cluster-details-header"
@@ -19,7 +19,7 @@ exports[`DetailPage > matches the snapshot in the error state 1`] = `
         >
           <button
             aria-label="Back to clusters"
-            class="relative isolate box-border flex shrink-0 items-center justify-center rounded-xl transition-colors duration-150 ease-out px-2 size-9 bg-depth-black-4 hover:bg-depth-black-8 focus:bg-depth-black-8 focus-visible:shadow-button-secondary data-[state=open]:bg-depth-black-8 aria-expanded:bg-depth-black-8 focus:outline-none cursor-pointer"
+            class="relative isolate box-border flex shrink-0 items-center justify-center rounded-xl transition-colors duration-150 ease-out px-2 size-9 bg-depth-black-4 hover:bg-depth-black-8 focus:bg-depth-black-8 focus-visible:shadow-outline-primary data-[state=open]:bg-depth-black-8 aria-expanded:bg-depth-black-8 focus:outline-none cursor-pointer"
             data-slot="tooltip-trigger"
             data-state="closed"
             qa-test-id="cluster-details-back"
@@ -58,11 +58,11 @@ exports[`DetailPage > matches the snapshot in the error state 1`] = `
           <div
             class="min-w-0"
           >
-            <p
+            <h2
               class="pui-text-label-medium truncate text-text-sub"
             >
               emr-prod
-            </p>
+            </h2>
             <p
               class="pui-text-mono-small truncate text-text-soft"
             >
@@ -86,7 +86,12 @@ exports[`DetailPage > matches the snapshot in the error state 1`] = `
           </div>
         </div>
       </div>
-    </div>
+      <div
+        aria-hidden="true"
+        class="pointer-events-none absolute inset-x-0 bottom-0 h-px bg-depth-black-4"
+        data-slot="content-header-border"
+      />
+    </header>
     <div
       class="flex flex-col gap-4 px-4 pb-6"
     >
@@ -97,7 +102,7 @@ exports[`DetailPage > matches the snapshot in the error state 1`] = `
       >
         <span
           aria-hidden="true"
-          class="pui-text-mono-small inline-flex items-center justify-center gap-0.5 whitespace-nowrap transition-colors bg-depth-black-4 text-text-soft rounded-[10px] p-2 pointer-events-none absolute z-0 -left-[22%] top-[42%] -rotate-106 opacity-35"
+          class="pui-text-mono-small inline-flex items-center justify-center gap-0.5 whitespace-nowrap transition-colors bg-depth-black-4 text-text-soft rounded-10 p-2 pointer-events-none absolute z-0 -left-[22%] top-[42%] -rotate-106 opacity-35"
           data-slot="tag"
           qa-test-id="tag"
         >
@@ -109,7 +114,7 @@ exports[`DetailPage > matches the snapshot in the error state 1`] = `
         </span>
         <span
           aria-hidden="true"
-          class="pui-text-mono-small inline-flex items-center justify-center gap-0.5 whitespace-nowrap transition-colors bg-depth-black-4 text-text-soft rounded-[10px] p-2 pointer-events-none absolute z-0 left-[2%] top-[31%] -rotate-75 opacity-50"
+          class="pui-text-mono-small inline-flex items-center justify-center gap-0.5 whitespace-nowrap transition-colors bg-depth-black-4 text-text-soft rounded-10 p-2 pointer-events-none absolute z-0 left-[2%] top-[31%] -rotate-75 opacity-50"
           data-slot="tag"
           qa-test-id="tag"
         >
@@ -121,7 +126,7 @@ exports[`DetailPage > matches the snapshot in the error state 1`] = `
         </span>
         <span
           aria-hidden="true"
-          class="pui-text-mono-small inline-flex items-center justify-center gap-0.5 whitespace-nowrap transition-colors bg-depth-black-4 text-text-soft rounded-[10px] p-2 pointer-events-none absolute z-0 left-[17%] top-[22%] -rotate-85 opacity-65"
+          class="pui-text-mono-small inline-flex items-center justify-center gap-0.5 whitespace-nowrap transition-colors bg-depth-black-4 text-text-soft rounded-10 p-2 pointer-events-none absolute z-0 left-[17%] top-[22%] -rotate-85 opacity-65"
           data-slot="tag"
           qa-test-id="tag"
         >
@@ -133,7 +138,7 @@ exports[`DetailPage > matches the snapshot in the error state 1`] = `
         </span>
         <span
           aria-hidden="true"
-          class="pui-text-mono-small inline-flex items-center justify-center gap-0.5 whitespace-nowrap transition-colors bg-depth-black-4 text-text-soft rounded-[10px] p-2 pointer-events-none absolute z-0 left-[40%] top-[28%] -rotate-92 opacity-50"
+          class="pui-text-mono-small inline-flex items-center justify-center gap-0.5 whitespace-nowrap transition-colors bg-depth-black-4 text-text-soft rounded-10 p-2 pointer-events-none absolute z-0 left-[40%] top-[28%] -rotate-92 opacity-50"
           data-slot="tag"
           qa-test-id="tag"
         >
@@ -145,7 +150,7 @@ exports[`DetailPage > matches the snapshot in the error state 1`] = `
         </span>
         <span
           aria-hidden="true"
-          class="pui-text-mono-small inline-flex items-center justify-center gap-0.5 whitespace-nowrap transition-colors bg-depth-black-4 text-text-soft rounded-[10px] p-2 pointer-events-none absolute z-0 left-[71%] top-[40%] -rotate-73 opacity-35"
+          class="pui-text-mono-small inline-flex items-center justify-center gap-0.5 whitespace-nowrap transition-colors bg-depth-black-4 text-text-soft rounded-10 p-2 pointer-events-none absolute z-0 left-[71%] top-[40%] -rotate-73 opacity-35"
           data-slot="tag"
           qa-test-id="tag"
         >
@@ -182,7 +187,7 @@ exports[`DetailPage > matches the snapshot in the error state 1`] = `
               </div>
             </div>
             <button
-              class="relative isolate box-border flex shrink-0 items-center justify-center rounded-xl transition-colors duration-150 ease-out px-2 h-9 bg-depth-black-4 hover:bg-depth-black-8 focus:bg-depth-black-8 focus-visible:shadow-button-secondary data-[state=open]:bg-depth-black-8 aria-expanded:bg-depth-black-8 focus:outline-none text-text-sub cursor-pointer"
+              class="relative isolate box-border flex shrink-0 items-center justify-center rounded-xl transition-colors duration-150 ease-out px-2 h-9 bg-depth-black-4 hover:bg-depth-black-8 focus:bg-depth-black-8 focus-visible:shadow-outline-primary data-[state=open]:bg-depth-black-8 aria-expanded:bg-depth-black-8 focus:outline-none text-text-sub cursor-pointer"
               qa-test-id="button"
               tabindex="0"
             >
@@ -207,7 +212,7 @@ exports[`DetailPage > matches the snapshot with header, status and content 1`] =
     class="flex min-h-0 flex-1 flex-col"
     qa-test-id="cluster-details"
   >
-    <div
+    <header
       class="w-full overflow-hidden sticky z-30 bg-base-inverse top-14 md:top-0"
       data-name="ContentHeader"
       qa-test-id="cluster-details-header"
@@ -220,7 +225,7 @@ exports[`DetailPage > matches the snapshot with header, status and content 1`] =
         >
           <button
             aria-label="Back to clusters"
-            class="relative isolate box-border flex shrink-0 items-center justify-center rounded-xl transition-colors duration-150 ease-out px-2 size-9 bg-depth-black-4 hover:bg-depth-black-8 focus:bg-depth-black-8 focus-visible:shadow-button-secondary data-[state=open]:bg-depth-black-8 aria-expanded:bg-depth-black-8 focus:outline-none cursor-pointer"
+            class="relative isolate box-border flex shrink-0 items-center justify-center rounded-xl transition-colors duration-150 ease-out px-2 size-9 bg-depth-black-4 hover:bg-depth-black-8 focus:bg-depth-black-8 focus-visible:shadow-outline-primary data-[state=open]:bg-depth-black-8 aria-expanded:bg-depth-black-8 focus:outline-none cursor-pointer"
             data-slot="tooltip-trigger"
             data-state="closed"
             qa-test-id="cluster-details-back"
@@ -259,11 +264,11 @@ exports[`DetailPage > matches the snapshot with header, status and content 1`] =
           <div
             class="min-w-0"
           >
-            <p
+            <h2
               class="pui-text-label-medium truncate text-text-sub"
             >
               emr-prod
-            </p>
+            </h2>
             <p
               class="pui-text-mono-small truncate text-text-soft"
             >
@@ -287,7 +292,7 @@ exports[`DetailPage > matches the snapshot with header, status and content 1`] =
           </div>
         </div>
         <div
-          class="flex shrink-0 items-center justify-end gap-3 justify-self-end"
+          class="flex shrink-0 items-center justify-end gap-2 justify-self-end"
         >
           <div
             class="flex items-center gap-2"
@@ -300,7 +305,12 @@ exports[`DetailPage > matches the snapshot with header, status and content 1`] =
           </div>
         </div>
       </div>
-    </div>
+      <div
+        aria-hidden="true"
+        class="pointer-events-none absolute inset-x-0 bottom-0 h-px bg-depth-black-4"
+        data-slot="content-header-border"
+      />
+    </header>
     <div
       class="flex flex-col gap-4 px-4 pb-6"
     >
@@ -318,7 +328,7 @@ exports[`DetailPage > matches the snapshot with only the required header props 1
     class="flex min-h-0 flex-1 flex-col"
     qa-test-id="cluster-details"
   >
-    <div
+    <header
       class="w-full overflow-hidden sticky z-30 bg-base-inverse top-14 md:top-0"
       data-name="ContentHeader"
       qa-test-id="cluster-details-header"
@@ -331,7 +341,7 @@ exports[`DetailPage > matches the snapshot with only the required header props 1
         >
           <button
             aria-label="Back to clusters"
-            class="relative isolate box-border flex shrink-0 items-center justify-center rounded-xl transition-colors duration-150 ease-out px-2 size-9 bg-depth-black-4 hover:bg-depth-black-8 focus:bg-depth-black-8 focus-visible:shadow-button-secondary data-[state=open]:bg-depth-black-8 aria-expanded:bg-depth-black-8 focus:outline-none cursor-pointer"
+            class="relative isolate box-border flex shrink-0 items-center justify-center rounded-xl transition-colors duration-150 ease-out px-2 size-9 bg-depth-black-4 hover:bg-depth-black-8 focus:bg-depth-black-8 focus-visible:shadow-outline-primary data-[state=open]:bg-depth-black-8 aria-expanded:bg-depth-black-8 focus:outline-none cursor-pointer"
             data-slot="tooltip-trigger"
             data-state="closed"
             qa-test-id="cluster-details-back"
@@ -370,22 +380,27 @@ exports[`DetailPage > matches the snapshot with only the required header props 1
           <div
             class="min-w-0 w-full"
           >
-            <p
+            <h2
               class="pui-text-label-medium truncate text-text-sub"
             >
               cluster-emr
-            </p>
+            </h2>
           </div>
         </div>
         <div
-          class="flex shrink-0 items-center justify-end gap-3 justify-self-end"
+          class="flex shrink-0 items-center justify-end gap-2 justify-self-end"
         >
           <div
             class="flex items-center gap-2"
           />
         </div>
       </div>
-    </div>
+      <div
+        aria-hidden="true"
+        class="pointer-events-none absolute inset-x-0 bottom-0 h-px bg-depth-black-4"
+        data-slot="content-header-border"
+      />
+    </header>
     <div
       class="flex flex-col gap-4 px-4 pb-6"
     >
