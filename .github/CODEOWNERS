@@ -1,4 +1,6 @@
 # Last matching pattern wins: keep any catch-all `*` line above the UI lines.
 
-/web/ @patterninc/frontend-leads
-/.agents/skills/heimdall-ui.md @patterninc/frontend-leads
+/.github/CODEOWNERS @patterninc/data-platform @patterninc/nexus
+
+/web/ @patterninc/nexus
+/.agents/skills/heimdall-ui.md @patterninc/nexus
