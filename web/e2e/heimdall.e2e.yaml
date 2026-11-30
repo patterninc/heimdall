@@ -1,9 +1,10 @@
 # Heimdall config for the E2E stack: configs/local.yaml plus a long-running `sleep` command, so the
-# cancel test has a job that stays RUNNING. Keep the shared parts in sync with configs/local.yaml.
+# cancel test has a job that stays RUNNING, and no database password (see docker-compose.e2e.yaml).
+# Keep the shared parts in sync with configs/local.yaml.
 
 # database settings
 database:
-  connection_string: 'postgres://heimdall:heimdall@postgres:5432/heimdall?sslmode=disable'
+  connection_string: 'postgres://heimdall@postgres:5432/heimdall?sslmode=disable'
   max_open_conns: 25
   max_idle_conns: 10
 

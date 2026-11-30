@@ -49,9 +49,9 @@ export const waitForJobStatus = async (
   id: string,
   statuses: string[],
 ): Promise<void> => {
-  await expect
-    .poll(() => getJobStatus(request, id), { timeout: 30_000 })
-    .toMatch(new RegExp(`^(${statuses.join('|')})$`))
+  await expect(async () => {
+    expect(statuses).toContain(await getJobStatus(request, id))
+  }).toPass({ timeout: 30_000 })
 }
 
 /** Best effort: stops a long-running job when a test fails before it cancels the job. */

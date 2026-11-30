@@ -6,6 +6,9 @@ services:
     container_name: heimdall_e2e_postgres
     # The suite reaches Postgres only through the API, so do not publish 5433 (dev:stack uses it).
     ports: !reset []
+    # The E2E database is disposable and not published, so the API connects without a password.
+    environment:
+      POSTGRES_HOST_AUTH_METHOD: trust
 
   heimdall:
     image: ${E2E_HEIMDALL_IMAGE:-heimdall-e2e:local}
