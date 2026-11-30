@@ -32,6 +32,8 @@ Heimdall includes a web interface running alongside the API.
 
 The API contract is the OpenAPI spec in [`api/openapi.yaml`](api/openapi.yaml). The web UI uses TypeScript types that are made from it. [`api/README.md`](api/README.md) tells you how to change the spec and make the types again.
 
+To work on the web UI with a dev server, see [`web/README.md`](web/README.md).
+
 ---
 
 ## 🚀 Getting Started
