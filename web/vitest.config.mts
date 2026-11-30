@@ -5,6 +5,8 @@ import { defineConfig } from 'vitest/config'
 // Dates render through the runtime time zone; pin it so snapshots and assertions match in every environment.
 process.env.TZ = 'UTC'
 
+const isGitHubActions = process.env.GITHUB_ACTIONS === 'true'
+
 export default defineConfig({
   plugins: [react()],
   resolve: {
@@ -15,6 +17,12 @@ export default defineConfig({
     setupFiles: ['./src/test/setup.ts'],
     include: ['src/**/*.test.{ts,tsx}'],
     css: false,
+    reporters: [
+      'default',
+      'junit',
+      ...(isGitHubActions ? ['github-actions'] : []),
+    ],
+    outputFile: { junit: './test-results/junit.xml' },
     server: {
       deps: {
         inline: ['@patterninc/pattern-ui'],

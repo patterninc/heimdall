@@ -41,8 +41,10 @@ install_web_deps() {
 if [ "${RUN_TESTS}" = "true" ]; then
   echo "running tests"
   (cd ${WORKING_DIR} && go test ./internal/pkg/... && go test ./pkg/...)
-  # unit, integration and snapshot tests; fails on a failing test or coverage below the threshold
   install_web_deps
+  (cd ${WORKING_DIR}/web && pnpm lint --max-warnings=0)
+  (cd ${WORKING_DIR}/web && pnpm prettier-check)
+  # unit, integration and snapshot tests; fails on a failing test or coverage below the threshold
   (cd ${WORKING_DIR}/web && pnpm test)
 fi
 

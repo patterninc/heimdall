@@ -19,7 +19,15 @@ Vitest, React Testing Library and MSW. Run from `web/`:
 | `pnpm vitest run src/test/integration -t "Jobs"` | Runs a subset by path and test name.                                                         |
 | `pnpm vitest run -u`                             | Rewrites snapshots after an intended UI change. Review the `.snap` diff before you commit.   |
 
-CI: the **Build and Test** workflow runs `./build.sh --go --ui --test`. With `--test`, `build.sh` runs `pnpm test` after the Go tests and before `pnpm run build`, so a failing test or a coverage drop fails the required `build` check.
+CI: the **Build and Test** workflow runs `./build.sh --go --ui --test`. With `--test`, `build.sh` runs `pnpm lint --max-warnings=0`, `pnpm prettier-check` and `pnpm test` after the Go tests and before `pnpm run build`. A lint warning, a format problem, a failing test or a coverage drop fails the required `build` check.
+
+Reporters: `default` in the terminal, `junit` to `test-results/junit.xml` (Git ignores this folder), and `github-actions` annotations when `GITHUB_ACTIONS=true`.
+
+## Lint rules and pre-commit hook
+
+- `eslint.config.mjs` sets `complexity` to 41, the highest value in `web/` today. Do not increase it. Split the function instead.
+- Files in `src/components/` and `src/common/` must not import from `src/modules/` (`no-restricted-imports`). Tests in those folders follow the same rule. Build test data in the test or in `src/test/fixtures/`.
+- `pnpm install` turns on a husky pre-commit hook. The hook runs lint-staged (`eslint --fix` and `prettier --write`) on the staged `web/` files. See "Pre-commit hook" in `README.md`.
 
 Layout:
 

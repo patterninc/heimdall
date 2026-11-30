@@ -17,7 +17,8 @@
     "format": "prettier --check \"**/*.{js,jsx,ts,tsx,json,css,scss,md}\"",
     "type-check": "next typegen && tsc --noEmit",
     "test": "vitest run --coverage",
-    "test:watch": "vitest"
+    "test:watch": "vitest",
+    "prepare": "cd .. && husky web/.husky"
   },
   "dependencies": {
     "@patterninc/pattern-ui": "latest",
@@ -54,7 +55,9 @@
     "eslint-config-next": "16.4.3",
     "eslint-config-prettier": "^10.0.2",
     "eslint-plugin-prettier": "^5.2.3",
+    "husky": "^9.1.7",
     "jsdom": "^31.0.1",
+    "lint-staged": "^17.6.3",
     "msw": "^3.0.7",
     "postcss": "^8",
     "prettier": "^3.5.2",
@@ -63,5 +66,14 @@
     "tailwindcss": "^4.1.11",
     "typescript": "npm:@typescript/typescript6@^6.0.2",
     "vitest": "^5.1.1"
+  },
+  "lint-staged": {
+    "*.{js,jsx,ts,tsx,mjs,cjs,mts,cts}": [
+      "eslint --fix --max-warnings=0 --no-warn-ignored",
+      "prettier --write"
+    ],
+    "*.{json,css,scss,md}": [
+      "prettier --write"
+    ]
   }
 }

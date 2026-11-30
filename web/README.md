@@ -27,6 +27,8 @@ cd web
 pnpm install
 ```
 
+`pnpm install` also turns on the Git pre-commit hook (see [Pre-commit hook](#pre-commit-hook)).
+
 ## Run the dev server
 
 ```bash
@@ -136,4 +138,26 @@ To see the API logs, run `docker compose logs -f heimdall` from the repository r
 | `pnpm prettier`       | Formats all files with Prettier. This changes files.                                                  |
 | `pnpm build`          | Makes a production build (`next build`).                                                              |
 
-CI runs `./build.sh --go --ui --test` from the repository root. That command installs the dependencies and runs `pnpm run build`.
+CI runs `./build.sh --go --ui --test` from the repository root. With `--test`, the script runs `pnpm lint --max-warnings=0`, `pnpm prettier-check` and `pnpm test`. If one of them fails, the build fails. Then the script runs `pnpm run build`.
+
+### ESLint rules for code quality
+
+`eslint.config.mjs` adds these rules to the Next.js rules:
+
+- **`complexity`**: a function can have a cyclomatic complexity of 41 or less. 41 is the highest value in `web/` today (`src/modules/Jobs/JobDetails/JobInformationPane.tsx`). Do not increase this value. When you split a complex function, decrease the value to the new highest value.
+- **`no-restricted-imports`**: files in `src/components/` and `src/common/` are shared code. They must not import from `src/modules/` (`@/modules/*` or a relative path to `modules/`). Move the shared code to `components/` or `common/`.
+
+## Pre-commit hook
+
+The pre-commit hook uses [husky](https://typicode.github.io/husky/) and [lint-staged](https://github.com/lint-staged/lint-staged). The `prepare` script in `package.json` sets `core.hooksPath` to `web/.husky/_`. `pnpm install` runs this script, so you do not have to do more steps. If the hook is not active (for example, `git config core.hooksPath` shows nothing), run `pnpm run prepare` in `web/`.
+
+When you commit, the hook runs on the staged files in `web/` only:
+
+| Files                                                                | Commands                                                 |
+| -------------------------------------------------------------------- | -------------------------------------------------------- |
+| `*.js`, `*.jsx`, `*.ts`, `*.tsx`, `*.mjs`, `*.cjs`, `*.mts`, `*.cts` | `eslint --fix --max-warnings=0`, then `prettier --write` |
+| `*.json`, `*.css`, `*.scss`, `*.md`                                  | `prettier --write`                                       |
+
+The hook adds the fixes to the commit. If ESLint finds a problem that it cannot fix, the commit stops. Fix the problem and commit again.
+
+To skip the hook for one commit, use `git commit --no-verify`. CI runs the same checks, so CI fails if the problem stays. To turn off the hook install, set `HUSKY=0` before `pnpm install`.
