@@ -11,6 +11,8 @@ demand. Read the matching entry before starting a task it covers.
 | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------- |
 | **UI-only** change to the web app (`web/`) — buttons/links, labels, layout, responsiveness, tooltips, table columns, rendering data the API already returns | [`.agents/skills/heimdall-ui.md`](.agents/skills/heimdall-ui.md) |
 | **Any** change to the web app (`web/`) — points at the Next.js docs matching the installed version, and explains how to run and write tests (`pnpm test`) | [`web/AGENTS.md`](web/AGENTS.md)                                  |
+| Dependency upgrade or CVE fix in `web/` (Next.js, React, pattern-ui, transitive packages)                                                                                 | [`web/docs/runbooks/dependency-upgrade.md`](web/docs/runbooks/dependency-upgrade.md) |
+| Why the web UI uses pattern-ui, `nuqs` URL state, its pagination and auto-refresh                                                                                       | [`web/docs/adr/`](web/docs/adr/README.md)                         |
 
 ## Personas — `.agents/personas/`
 

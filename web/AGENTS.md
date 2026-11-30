@@ -31,3 +31,8 @@ Layout:
 - `*ByTestId` queries read the `qa-test-id` attribute.
 
 Coverage thresholds are in `vitest.config.mts` (`coverage.thresholds`). Raise them when coverage goes up. Do not lower them to make a change pass.
+
+## Decisions and runbooks
+
+- Read the ADRs in [`docs/adr/`](docs/adr/README.md) before you change the UI library, the URL query parameters of a list page, pagination or auto-refresh. Write a new ADR when you change one of these decisions.
+- Follow [`docs/runbooks/dependency-upgrade.md`](docs/runbooks/dependency-upgrade.md) for each change to `package.json`, `pnpm-lock.yaml` or `pnpm-workspace.yaml`, including CVE fixes.

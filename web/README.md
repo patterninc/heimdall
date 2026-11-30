@@ -137,3 +137,10 @@ To see the API logs, run `docker compose logs -f heimdall` from the repository r
 | `pnpm build`          | Makes a production build (`next build`).                                                              |
 
 CI runs `./build.sh --go --ui --test` from the repository root. That command installs the dependencies and runs `pnpm run build`.
+
+## Docs
+
+| Document                                                                     | Content                                                                                                                          |
+| ---------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| [`docs/adr/`](docs/adr/README.md)                                            | Architecture decision records for the web UI: pattern-ui, URL state with `nuqs`, pagination and auto-refresh. How to add an ADR. |
+| [`docs/runbooks/dependency-upgrade.md`](docs/runbooks/dependency-upgrade.md) | How to upgrade Next.js, React and pattern-ui, and how to fix a CVE in a web dependency.                                          |

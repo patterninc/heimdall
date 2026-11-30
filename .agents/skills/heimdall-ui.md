@@ -36,6 +36,8 @@ needs the browser.
 
 ## Repo orientation
 
+> **Out of date:** this guide still names `@patterninc/react-ui` components. The UI uses `@patterninc/pattern-ui` since PR #149. See [`web/docs/adr/0001-migrate-react-ui-to-pattern-ui.md`](../../web/docs/adr/0001-migrate-react-ui-to-pattern-ui.md) and the components in `web/src/components/`.
+
 - Web app lives in `web/` (Next.js, React, TypeScript). UI built from `@patterninc/react-ui`
   components — e.g. `Button`, `InformationPane`, `TrimText`, `MdashCheck`, `Icon`, `Tag`.
 - Feature modules: `web/src/modules/<Feature>/` (e.g. `Jobs`, `Clusters`, `Commands`).
