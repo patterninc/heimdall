@@ -7,7 +7,8 @@
     "dev": "PORT=4000 next dev",
     "dev:stack": "sh scripts/dev-stack.sh",
     "dev:stack:down": "sh scripts/dev-stack.sh --down",
-    "build": "next build",
+    "build": "next build && pnpm check:bundle-size",
+    "check:bundle-size": "node scripts/check-bundle-size.mjs",
     "start": "next start",
     "lint": "eslint .",
     "prettier": "prettier --write .",
@@ -17,7 +18,9 @@
     "format": "prettier --check \"**/*.{js,jsx,ts,tsx,json,css,scss,md}\"",
     "type-check": "next typegen && tsc --noEmit",
     "test": "vitest run --coverage",
-    "test:watch": "vitest"
+    "test:watch": "vitest",
+    "test:quarantine": "VITEST_QUARANTINE=1 vitest run --tags-filter=flaky --passWithNoTests",
+    "test:mutation": "stryker run"
   },
   "dependencies": {
     "@patterninc/pattern-ui": "latest",
@@ -36,6 +39,8 @@
     "usehooks-ts": "^3.1.1"
   },
   "devDependencies": {
+    "@stryker-mutator/core": "^10.1.1",
+    "@stryker-mutator/vitest-runner": "^10.1.1",
     "@tailwindcss/postcss": "^4.1.11",
     "@testing-library/dom": "^10.4.2",
     "@testing-library/jest-dom": "^8.0.0",

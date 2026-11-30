@@ -15,6 +15,15 @@ export default defineConfig({
     setupFiles: ['./src/test/setup.ts'],
     include: ['src/**/*.test.{ts,tsx}'],
     css: false,
+    // Flaky-test quarantine: see AGENTS.md "Flaky tests".
+    tags: [
+      {
+        name: 'flaky',
+        description:
+          'Quarantined flaky test. Needs a linked ClickUp ticket and a fix-by date.',
+        skip: process.env.VITEST_QUARANTINE !== '1',
+      },
+    ],
     server: {
       deps: {
         inline: ['@patterninc/pattern-ui'],

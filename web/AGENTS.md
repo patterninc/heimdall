@@ -31,3 +31,43 @@ Layout:
 - `*ByTestId` queries read the `qa-test-id` attribute.
 
 Coverage thresholds are in `vitest.config.mts` (`coverage.thresholds`). Raise them when coverage goes up. Do not lower them to make a change pass.
+
+## Flaky tests
+
+A flaky test passes and fails on the same code. Do not retry it until it passes, and do not add `retry` to hide it. Quarantine it, then fix it or delete it.
+
+To quarantine a flaky test:
+
+1. Make a ClickUp ticket for the flaky test. Write the test name, the error, and how often it fails (for example a CI run link).
+2. Add the `flaky` tag to the test, and a comment with the ticket link and the fix-by date. The fix-by date is **14 days** after the day that you add the tag.
+
+   ```ts
+   // Quarantined: https://app.clickup.com/t/<ticket-id> (fix by 2026-12-14)
+   it(
+     'applies a filter typed in the filter menu',
+     { tags: ['flaky'] },
+     async () => {
+       // ...
+     },
+   )
+   ```
+
+3. Do one test per tag. Do not tag a full `describe` block, because that also hides the stable tests in it.
+
+Where quarantined tests run:
+
+- `vitest.config.mts` defines the `flaky` tag (`test.tags`). A test with this tag is skipped in `pnpm test`, in the **Build and Test** CI check, and in the mutation run. It shows as skipped in the output.
+- `pnpm test:quarantine` runs only the quarantined tests (`VITEST_QUARANTINE=1 vitest run --tags-filter=flaky`). Use it to reproduce the failure and to make sure that your fix works. No CI check runs it.
+- An unknown tag (for example `flakey`) fails the run, because Vitest checks tags against the config (`strictTags`).
+
+Before the fix-by date, do one of these:
+
+- Fix the cause (for example a missing `await`, a shared state between tests, or a timer), remove the tag, and close the ticket.
+- Delete the test if it gives no value, and close the ticket with the reason.
+
+If you cannot fix it in 14 days, write the reason in the ticket and set a new date. Do not move the date more than one time. To find all quarantined tests, search for `tags: ['flaky']` in `src/`.
+
+## Bundle size and mutation testing
+
+- `pnpm build` runs `pnpm check:bundle-size` after `next build`. It fails when a list page is over its JS budget in `bundle-budgets.json`. Read "Bundle-size budget" in `README.md` before you change a budget.
+- `pnpm test:mutation` runs StrykerJS (`stryker.config.mjs`) on `src/common` and `src/modules/*/Helper.tsx`. It is a scheduled report, not a PR check. Read "Mutation testing" in `README.md`.

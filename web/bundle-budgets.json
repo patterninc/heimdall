@@ -1,0 +1,8 @@
+{
+  "routes": {
+    "/": { "firstLoadGzipKb": 245, "totalGzipKb": 555 },
+    "/clusters": { "firstLoadGzipKb": 245, "totalGzipKb": 555 },
+    "/commands": { "firstLoadGzipKb": 245, "totalGzipKb": 555 },
+    "/jobs": { "firstLoadGzipKb": 245, "totalGzipKb": 555 }
+  }
+}

@@ -137,3 +137,53 @@ To see the API logs, run `docker compose logs -f heimdall` from the repository r
 | `pnpm build`          | Makes a production build (`next build`).                                                              |
 
 CI runs `./build.sh --go --ui --test` from the repository root. That command installs the dependencies and runs `pnpm run build`.
+
+## Bundle-size budget
+
+`pnpm build` runs `next build`, then `pnpm check:bundle-size` (`scripts/check-bundle-size.mjs`). The check fails the build when a list page has more JavaScript than its budget. CI runs `pnpm run build` in the required **Build and Test** check (`./build.sh --ui`), so a page over budget fails the check.
+
+The list pages are `/` (the jobs list), `/jobs`, `/commands` and `/clusters`. The budgets are in `bundle-budgets.json`. All sizes are gzip, in kB (1 kB = 1024 bytes).
+
+The check reads `.next/diagnostics/route-bundle-stats.json`. `next build` writes this file when it uses Turbopack (the default in Next.js 16). For each list page, the check measures two values:
+
+- **First load** (`firstLoadGzipKb`): the JS files in the page HTML. The data is from the route list that `next build` makes.
+- **With page module** (`totalGzipKb`): the first-load files and all the chunks that they refer to. The list pages load their module with `next/dynamic` and `ssr: false`, so most of the list-page code is not in the first load. The browser gets these chunks immediately after the page starts. This value is the JS that the browser downloads for the page.
+
+Baseline (measured on 2026-11-30, Next.js 16.4.3) and budgets:
+
+| Route       | First load | First-load budget | With page module | With-module budget |
+| ----------- | ---------- | ----------------- | ---------------- | ------------------ |
+| `/`         | 220.6 kB   | 245 kB            | 500.8 kB         | 555 kB             |
+| `/jobs`     | 220.6 kB   | 245 kB            | 500.8 kB         | 555 kB             |
+| `/commands` | 220.6 kB   | 245 kB            | 499.1 kB         | 555 kB             |
+| `/clusters` | 220.6 kB   | 245 kB            | 498.6 kB         | 555 kB             |
+
+Each budget is the baseline plus approximately 10%, rounded up to 5 kB.
+
+To change a budget:
+
+1. Run `pnpm build`. The check prints a table with the current sizes.
+2. If a page is over budget, first try to make the bundle smaller (for example, a large import that only one page uses, or a dependency that you can load with `next/dynamic`).
+3. If the increase is necessary, set the new budget in `bundle-budgets.json` to the new size plus approximately 10%. Write the old size, the new size, and the reason in the PR description.
+4. If you add a list page, add its route to `bundle-budgets.json`. The check fails when a route in the file is not in the build.
+
+To run only the check on an existing build, run `pnpm check:bundle-size`.
+
+## Mutation testing
+
+[StrykerJS](https://stryker-mutator.io/) with the Vitest runner changes (mutates) the code and runs the tests on each change. A change that no test catches ("survived") shows a missing assertion. The configuration is `stryker.config.mjs`. It mutates:
+
+- `src/common/**` (not the test files)
+- `src/modules/*/Helper.tsx`
+
+Run it locally:
+
+```bash
+pnpm test:mutation
+```
+
+A full run takes approximately 4 minutes (measured on 2026-11-30 with `concurrency: 4`). The HTML report is `reports/mutation/mutation.html` and the JSON report is `reports/mutation/mutation.json`. Git ignores `reports/`.
+
+The **Mutation Testing** workflow (`.github/workflows/mutation.yml`) runs every Monday at 04:00 UTC, and you can start it manually (`workflow_dispatch`). It uploads the HTML and JSON reports as the `mutation-report` artifact. It is not a PR check, and a low score does not fail it (`thresholds.break` is `null`). Do not make it a required check.
+
+Stryker runs 4 Vitest processes at the same time (`concurrency: 4`). With more processes, the integration tests that wait for a debounced filter can time out in the initial test run.
