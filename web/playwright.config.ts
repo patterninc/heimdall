@@ -1,12 +1,15 @@
 import { defineConfig, devices } from '@playwright/test'
 
 // Where the Heimdall API listens. `pnpm e2e` sets it to the compose service; `pnpm e2e:local`
-// uses the port that e2e/docker-compose.e2e.yaml publishes.
-const apiUrl = process.env.E2E_API_URL ?? 'http://localhost:9190'
+// uses the port that e2e/docker-compose.e2e.yaml publishes (E2E_API_PORT).
+const apiUrl =
+  process.env.E2E_API_URL ??
+  `http://localhost:${process.env.E2E_API_PORT || 9190}`
 
 // Set E2E_BASE_URL to test a UI that already runs (for example http://localhost:9190, the UI that
-// the heimdall container serves). When it is not set, Playwright builds this working tree and
-// starts `next start` on port 4100, with its /api/v1 calls sent to apiUrl.
+// the heimdall container serves). `pnpm e2e` sets it in the container from E2E_DOCKER_BASE_URL.
+// When it is not set, Playwright builds this working tree and starts `next start` on port 4100,
+// with its /api/v1 calls sent to apiUrl.
 const externalBaseUrl = process.env.E2E_BASE_URL
 const localPort = Number(process.env.E2E_PORT ?? 4100)
 const baseURL = externalBaseUrl || `http://localhost:${localPort}`

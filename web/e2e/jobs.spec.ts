@@ -94,12 +94,12 @@ test.describe('Jobs', () => {
       await expect(page.getByTestId('job-details-status')).toHaveText(
         /^(CANCELING|CANCELED)$/,
       )
-      await expect(page.getByTestId('job-details-overview')).toContainText(
-        'Canceled by',
-      )
-      await expect(page.getByTestId('job-details-overview')).toContainText(
-        'e2e-user',
-      )
+      await expect(
+        page
+          .getByTestId('job-details-overview')
+          .getByText('Canceled by', { exact: true })
+          .locator('xpath=following-sibling::dd[1]'),
+      ).toHaveText('e2e-user')
       expect(await getJobStatus(request, job.id)).toMatch(
         /^(CANCELING|CANCELED)$/,
       )
