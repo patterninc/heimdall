@@ -11,6 +11,7 @@ import (
 	"io"
 	"os"
 	"strings"
+	"time"
 
 	sf "github.com/snowflakedb/gosnowflake"
 
@@ -29,8 +30,9 @@ const (
 	s3Prefix            = `s3://`
 	resultFilename      = `result.json` // the file heimdall serves for a job, under its result directory
 
-	// result_limit picks the user's most recent queries before the where clause runs, so it is set to the maximum
-	queryByTagSelect = `select query_id from table(information_schema.query_history_by_user(result_limit => 10000)) where query_tag = ? order by start_time desc limit 1`
+	// the table function keeps queries that ended after end_time_range_start or are still running, then applies
+	// result_limit before the where clause runs, so the window starts at the job and the limit is the maximum
+	queryByTagSelect = `select query_id from table(information_schema.query_history_by_user(end_time_range_start => to_timestamp_ltz(?), result_limit => 10000)) where query_tag = ? order by start_time desc limit 1`
 	queryCancel      = `select system$cancel_query(?)`
 )
 
@@ -163,14 +165,6 @@ func (s *commandContext) StreamResult(ctx context.Context, w io.Writer, r *plugi
 // submitted runs now.
 func (s *commandContext) Resume(ctx context.Context, r *plugin.Runtime, j *job.Job, c *cluster.Cluster) error {
 
-	return writeResult(ctx, r, func(w io.Writer) error {
-		return s.resume(ctx, w, r, j, c)
-	})
-
-}
-
-func (s *commandContext) resume(ctx context.Context, w io.Writer, r *plugin.Runtime, j *job.Job, c *cluster.Cluster) error {
-
 	jobContext := &jobContext{}
 	if err := j.Context.Unmarshal(jobContext); err != nil {
 		return err
@@ -182,32 +176,24 @@ func (s *commandContext) resume(ctx context.Context, w io.Writer, r *plugin.Runt
 	}
 	defer db.Close()
 
-	queryID, err := queryByTag(ctx, db, j.ID)
+	queryID, err := queryByTag(ctx, db, j.ID, int64(j.CreatedAt))
 	if err != nil {
 		return err
-	}
-	if queryID == `` {
-		return streamQuery(ctx, w, db, j.ID, jobContext.Query)
 	}
 
 	// the driver polls a running query until it finishes; a failed or canceled query returns its error
-	rows, err := db.QueryContext(sf.WithFetchResultByID(ctx, queryID), ``)
-	if err != nil {
-		return err
+	queryCtx, query := sf.WithFetchResultByID(ctx, queryID), ``
+	if queryID == `` {
+		queryCtx, query = sf.WithQueryTag(ctx, queryTag(j.ID)), jobContext.Query
 	}
 
-	return result.StreamRows(w, rows)
-
-}
-
-func streamQuery(ctx context.Context, w io.Writer, db *sql.DB, jobID, query string) error {
-
-	rows, err := db.QueryContext(sf.WithQueryTag(ctx, queryTag(jobID)), query)
-	if err != nil {
-		return err
-	}
-
-	return result.StreamRows(w, rows)
+	return writeResult(ctx, r, func(w io.Writer) error {
+		rows, err := db.QueryContext(queryCtx, query)
+		if err != nil {
+			return err
+		}
+		return result.StreamRows(w, rows)
+	})
 
 }
 
@@ -238,11 +224,12 @@ func queryTag(jobID string) string {
 	return fmt.Sprintf(formatQueryTag, jobID)
 }
 
-// queryByTag returns the ID of the job's query, or an empty string if it was never submitted.
-func queryByTag(ctx context.Context, db *sql.DB, jobID string) (string, error) {
+// queryByTag returns the ID of the job's latest query that ended after since (unix seconds) or is still running,
+// or an empty string if there is none.
+func queryByTag(ctx context.Context, db *sql.DB, jobID string, since int64) (string, error) {
 
 	var queryID string
-	if err := db.QueryRowContext(ctx, queryByTagSelect, queryTag(jobID)).Scan(&queryID); err != nil && !errors.Is(err, sql.ErrNoRows) {
+	if err := db.QueryRowContext(ctx, queryByTagSelect, since, queryTag(jobID)).Scan(&queryID); err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return ``, err
 	}
 
@@ -405,7 +392,8 @@ func (s *commandContext) Cleanup(ctx context.Context, jobID string, c *cluster.C
 	}
 	defer db.Close()
 
-	queryID, err := queryByTag(ctx, db, jobID)
+	// only a query that is still running needs canceling
+	queryID, err := queryByTag(ctx, db, jobID, time.Now().Unix())
 	if err != nil || queryID == `` {
 		return err
 	}
