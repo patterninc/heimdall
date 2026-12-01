@@ -10,12 +10,10 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"strings"
 	"time"
 
 	sf "github.com/snowflakedb/gosnowflake"
 
-	"github.com/patterninc/heimdall/internal/pkg/aws"
 	heimdallContext "github.com/patterninc/heimdall/pkg/context"
 	"github.com/patterninc/heimdall/pkg/object/cluster"
 	"github.com/patterninc/heimdall/pkg/object/job"
@@ -27,8 +25,6 @@ const (
 	privateKeyType      = `PRIVATE KEY`
 	snowflakeDriverName = `snowflake`
 	formatQueryTag      = `heimdall-job-%s`
-	s3Prefix            = `s3://`
-	resultFilename      = `result.json` // the file heimdall serves for a job, under its result directory
 
 	// the table function keeps queries that ended after end_time_range_start or are still running, then applies
 	// result_limit before the where clause runs, so the window starts at the job and the limit is the maximum
@@ -187,36 +183,13 @@ func (s *commandContext) Resume(ctx context.Context, r *plugin.Runtime, j *job.J
 		queryCtx, query = sf.WithQueryTag(ctx, queryTag(j.ID)), jobContext.Query
 	}
 
-	return writeResult(ctx, r, func(w io.Writer) error {
+	return r.WriteResult(ctx, func(w io.Writer) error {
 		rows, err := db.QueryContext(queryCtx, query)
 		if err != nil {
 			return err
 		}
 		return result.StreamRows(w, rows)
 	})
-
-}
-
-// writeResult streams the result to the file heimdall serves for the job.
-func writeResult(ctx context.Context, r *plugin.Runtime, write func(io.Writer) error) error {
-
-	name := r.ResultDirectory + "/" + resultFilename
-	if strings.HasPrefix(r.ResultDirectory, s3Prefix) {
-		return aws.StreamToS3(ctx, name, write)
-	}
-
-	f, err := os.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0600)
-	if err != nil {
-		return err
-	}
-
-	writeErr := write(f)
-	closeErr := f.Close()
-	if writeErr != nil {
-		return writeErr
-	}
-
-	return closeErr
 
 }
 
