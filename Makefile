@@ -45,14 +45,17 @@ all: tidy fmt exe plugins web
 
 exe: $(EXES)
 
-$(BIN_DIR)/%: cmd/%
+.PHONY: force-build
+force-build:
+
+$(BIN_DIR)/%: cmd/% force-build
 	@mkdir -p $(@D)
 	$(GO) build -ldflags="$(LDFLAGS)" -o $@ ./$<
 	@echo "[EXE] Built $@ (version=$(VERSION), commit=$(COMMIT))"
 
 plugins: $(PLUGINS)
 
-$(PLUGIN_DIR)/%.so: plugins/%
+$(PLUGIN_DIR)/%.so: plugins/% force-build
 	@mkdir -p $(@D)
 	$(GO) build -buildmode=plugin -ldflags="$(LDFLAGS)" -o $@ ./$<
 	@echo "[PLUGIN] Built $@ (version=$(VERSION), commit=$(COMMIT))"
