@@ -31,3 +31,7 @@ Layout:
 - `*ByTestId` queries read the `qa-test-id` attribute.
 
 Coverage thresholds are in `vitest.config.mts` (`coverage.thresholds`). Raise them when coverage goes up. Do not lower them to make a change pass.
+
+## Best-practices audit
+
+[`docs/engineering-best-practices-audit.md`](docs/engineering-best-practices-audit.md) scores `web/` against the gauge-repo checklist. When a change adds or removes a practice it tracks (for example lint in CI, Playwright, CODEOWNERS), update that item's status and evidence, the scorecard counts and adjusted compliance, and the prioritized recommendations in the same PR.
