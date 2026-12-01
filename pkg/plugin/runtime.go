@@ -3,7 +3,6 @@ package plugin
 import (
 	"context"
 	"fmt"
-	"io"
 	"io/fs"
 	"os"
 	"path"
@@ -28,7 +27,6 @@ type Runtime struct {
 	UserAgent        string
 	Stdout           *os.File
 	Stderr           *os.File
-	WriteResult      func(ctx context.Context, write func(io.Writer) error) error // streams the job's result to the file heimdall serves for it
 }
 
 func (r *Runtime) Set() (err error) {

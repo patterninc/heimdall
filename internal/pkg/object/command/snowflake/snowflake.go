@@ -159,7 +159,7 @@ func (s *commandContext) StreamResult(ctx context.Context, w io.Writer, r *plugi
 // Resume implements plugin.Resumer. Snowflake keeps running a query after its client disconnects,
 // so the job's query is found by its query tag and its result fetched by query ID; a query that was never
 // submitted runs now.
-func (s *commandContext) Resume(ctx context.Context, r *plugin.Runtime, j *job.Job, c *cluster.Cluster) error {
+func (s *commandContext) Resume(ctx context.Context, w io.Writer, r *plugin.Runtime, j *job.Job, c *cluster.Cluster) error {
 
 	jobContext := &jobContext{}
 	if err := j.Context.Unmarshal(jobContext); err != nil {
@@ -183,13 +183,12 @@ func (s *commandContext) Resume(ctx context.Context, r *plugin.Runtime, j *job.J
 		queryCtx, query = sf.WithQueryTag(ctx, queryTag(j.ID)), jobContext.Query
 	}
 
-	return r.WriteResult(ctx, func(w io.Writer) error {
-		rows, err := db.QueryContext(queryCtx, query)
-		if err != nil {
-			return err
-		}
-		return result.StreamRows(w, rows)
-	})
+	rows, err := db.QueryContext(queryCtx, query)
+	if err != nil {
+		return err
+	}
+
+	return result.StreamRows(w, rows)
 
 }
 

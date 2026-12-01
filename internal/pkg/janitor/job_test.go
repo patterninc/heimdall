@@ -2,6 +2,7 @@ package janitor
 
 import (
 	"context"
+	"io"
 	"testing"
 
 	"github.com/patterninc/heimdall/pkg/object/cluster"
@@ -19,7 +20,9 @@ func (handler) Cleanup(context.Context, string, *cluster.Cluster) error { return
 
 type resumer struct{ handler }
 
-func (resumer) Resume(context.Context, *plugin.Runtime, *job.Job, *cluster.Cluster) error { return nil }
+func (resumer) Resume(context.Context, io.Writer, *plugin.Runtime, *job.Job, *cluster.Cluster) error {
+	return nil
+}
 
 func TestSplitResumable(t *testing.T) {
 
