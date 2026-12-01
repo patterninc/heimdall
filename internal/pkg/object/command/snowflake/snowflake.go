@@ -6,9 +6,11 @@ import (
 	"crypto/x509"
 	"database/sql"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"io"
 	"os"
+	"time"
 
 	sf "github.com/snowflakedb/gosnowflake"
 
@@ -22,6 +24,12 @@ import (
 const (
 	privateKeyType      = `PRIVATE KEY`
 	snowflakeDriverName = `snowflake`
+	formatQueryTag      = `heimdall-job-%s`
+
+	// the table function keeps queries that ended after end_time_range_start or are still running, then applies
+	// result_limit before the where clause runs, so the window starts at the job and the limit is the maximum
+	queryByTagSelect = `select query_id from table(information_schema.query_history_by_user(end_time_range_start => to_timestamp_ltz(?), result_limit => 10000)) where query_tag = ? order by start_time desc limit 1`
+	queryCancel      = `select system$cancel_query(?)`
 )
 
 var (
@@ -139,12 +147,106 @@ func (s *commandContext) StreamResult(ctx context.Context, w io.Writer, r *plugi
 	}
 	defer db.Close()
 
-	rows, err := db.QueryContext(ctx, jobContext.Query)
+	rows, err := db.QueryContext(sf.WithQueryTag(ctx, queryTag(j.ID)), jobContext.Query)
 	if err != nil {
 		return err
 	}
 
 	return result.StreamRows(w, rows)
+
+}
+
+// Resume implements plugin.Resumer. Snowflake keeps running a query after its client disconnects,
+// so the job's query is found by its query tag and its result fetched by query ID; a query that was never
+// submitted runs now.
+func (s *commandContext) Resume(ctx context.Context, w io.Writer, r *plugin.Runtime, j *job.Job, c *cluster.Cluster) error {
+
+	jobContext := &jobContext{}
+	if err := j.Context.Unmarshal(jobContext); err != nil {
+		return err
+	}
+
+	db, err := s.open(c, r.UserAgent)
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+
+	queryID, err := queryByTag(ctx, db, j.ID, int64(j.CreatedAt))
+	if err != nil {
+		return err
+	}
+
+	// the driver polls a running query until it finishes; a failed or canceled query returns its error
+	queryCtx, query := sf.WithFetchResultByID(ctx, queryID), ``
+	if queryID == `` {
+		queryCtx, query = sf.WithQueryTag(ctx, queryTag(j.ID)), jobContext.Query
+	}
+
+	rows, err := db.QueryContext(queryCtx, query)
+	if err != nil {
+		return err
+	}
+
+	return result.StreamRows(w, rows)
+
+}
+
+func queryTag(jobID string) string {
+	return fmt.Sprintf(formatQueryTag, jobID)
+}
+
+// queryByTag returns the ID of the job's latest query that ended after since (unix seconds) or is still running,
+// or an empty string if there is none.
+func queryByTag(ctx context.Context, db *sql.DB, jobID string, since int64) (string, error) {
+
+	var queryID string
+	if err := db.QueryRowContext(ctx, queryByTagSelect, since, queryTag(jobID)).Scan(&queryID); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return ``, err
+	}
+
+	return queryID, nil
+
+}
+
+// open connects to the cluster's warehouse as its user, with the command's role.
+func (s *commandContext) open(c *cluster.Cluster, application string) (*sql.DB, error) {
+
+	clusterContext := &clusterContext{}
+	if c.Context != nil {
+		if err := c.Context.Unmarshal(clusterContext); err != nil {
+			return nil, err
+		}
+	}
+
+	// prepare snowflake config
+	privateKeyBytes, err := os.ReadFile(clusterContext.PrivateKey)
+	if err != nil {
+		return nil, err
+	}
+
+	// Parse the private key
+	privateKey, err := parsePrivateKey(privateKeyBytes)
+	if err != nil {
+		return nil, err
+	}
+
+	// s.Role from command context; empty string = Snowflake uses user's default role
+	dsn, err := sf.DSN(&sf.Config{
+		Account:       clusterContext.Account,
+		User:          clusterContext.User,
+		Database:      clusterContext.Database,
+		Warehouse:     clusterContext.Warehouse,
+		Role:          s.Role,
+		Authenticator: sf.AuthTypeJwt,
+		PrivateKey:    privateKey,
+		Application:   application,
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	return sql.Open(snowflakeDriverName, dsn)
 
 }
 
@@ -253,7 +355,23 @@ func scanToString(v any) string {
 	}
 }
 
+// Cleanup cancels the job's query if it is still running. The janitor calls it when a job is canceled or failed as AWOL,
+// and runJob after a failed Resume; either way no agent may be attached to the query any more.
 func (s *commandContext) Cleanup(ctx context.Context, jobID string, c *cluster.Cluster) error {
-	// TODO: Implement cleanup if needed
-	return nil
+
+	db, err := s.open(c, ``)
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+
+	// only a query that is still running needs canceling
+	queryID, err := queryByTag(ctx, db, jobID, time.Now().Unix())
+	if err != nil || queryID == `` {
+		return err
+	}
+
+	_, err = db.ExecContext(ctx, queryCancel, queryID)
+	return err
+
 }
