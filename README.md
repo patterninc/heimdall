@@ -89,16 +89,24 @@ GET /api/v1/job/<job_id>/stderr
 
 ## 🛠️ Building from Source
 
-`build.sh` compiles the Go binaries + plugins and builds the web UI. It builds **only what you ask for** via flags (no defaults):
+`make` compiles the Go binaries + plugins and builds the web UI. It builds **what you ask for** or everything if no parameters are passed:
 
 ```bash
-./build.sh --go          # build Go binaries (cmd/*) + plugins (plugins/*.so)
-./build.sh --ui          # build the Next.js web UI
-./build.sh --test        # run all tests: the Go test suites and the web tests (pnpm test)
-./build.sh --go --ui --test   # do everything (what CI runs)
+make exe plugins    # build Go binaries (cmd/*) + plugins (plugins/*.so)
+make web            # build the Next.js web UI
+make test           # run all tests: the Go test suites and the web tests (pnpm test)
+make clean all test # do everything (what CI runs)
 ```
 
-Passing no flag builds nothing. Unknown flags fail fast. Outputs land in `dist/` (binaries in `dist/`, plugins in `dist/plugins/`).
+---
+
+## 🚀 Running heimdall commands
+
+```bash
+heimdall validate -conf /path/to/config.yaml # validates syntax of the passed config file
+heimdall print -conf /path/to/config.yaml    # validates and prints heimdall config file
+heimdall server -conf /path/to/config.yaml   # runs heimdall server
+```
 
 ---
 

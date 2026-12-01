@@ -66,8 +66,9 @@ web-deps:
 web: web-deps
 	pnpm --dir $(WEB_SRC) run build
 
-test:
+test: web-deps
 	$(GO) test -race -v ./...
+	pnpm --dir $(WEB_SRC) test
 
 test-cover:
 	@mkdir -p $(DIST_DIR)
@@ -91,7 +92,7 @@ help:
 	@echo "  all        - Build default artifacts (exe, plugins, web)"
 	@echo "  exe        - Build all ./cmd/* binaries into $(BIN_DIR)/"
 	@echo "  plugins    - Build all ./plugins/* modules into $(PLUGIN_DIR)/"
-	@echo "  web        - Build web assets into $(WEB_DIR)/"
+	@echo "  web        - Build web assets"
 	@echo ""
 	@echo "Quality & Maintenance:"
 	@echo "  test       - Run unit tests with race detector"
