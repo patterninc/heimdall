@@ -3,6 +3,13 @@ import type { NextConfig } from 'next'
 const nextConfig: NextConfig = {
   reactCompiler: true,
 
+  experimental: {
+    // Limits `next dev` / `next build` upgrade reminders (and the default `next upgrade --agent`
+    // policy) to releases that fix a published security advisory, not every new minor/major.
+    // Pinned explicitly so a change to Next.js's default doesn't silently widen it.
+    agentUpgrade: 'security',
+  },
+
   async rewrites() {
     const apiUrl = process.env.API_URL || 'http://localhost:9090'
 
