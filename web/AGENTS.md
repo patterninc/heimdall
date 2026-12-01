@@ -34,4 +34,4 @@ Coverage thresholds are in `vitest.config.mts` (`coverage.thresholds`). Raise th
 
 ## Best-practices audit
 
-[`docs/engineering-best-practices-audit.md`](docs/engineering-best-practices-audit.md) scores `web/` against the gauge-repo checklist. When a change adds or removes a practice it tracks (for example lint in CI, Playwright, CODEOWNERS), update that item's status and evidence, the scorecard counts and adjusted compliance, and the prioritized recommendations in the same PR.
+[`docs/engineering-best-practices-audit.md`](docs/engineering-best-practices-audit.md) scores `web/` against the gauge-repo checklist. When a change adds or removes a practice it tracks (for example lint in CI, Playwright, CODEOWNERS), update that item's status and evidence, the scorecard counts and adjusted compliance, and the prioritized recommendations in the same PR. Leave **Audit date** and **Commit audited** alone (they mark the last full re-audit) and add a dated line under "Changes since last audit" naming the item and PR.
