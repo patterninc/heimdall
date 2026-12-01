@@ -356,7 +356,8 @@ func scanToString(v any) string {
 	}
 }
 
-// Cleanup cancels the job's query if it is still running, so a query left by an agent that died stops using the warehouse.
+// Cleanup cancels the job's query if it is still running. The janitor calls it when a job is canceled or failed as AWOL,
+// and runJob after a failed Resume; either way no agent may be attached to the query any more.
 func (s *commandContext) Cleanup(ctx context.Context, jobID string, c *cluster.Cluster) error {
 
 	db, err := s.open(c, ``)
