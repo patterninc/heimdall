@@ -117,6 +117,9 @@ func (h *Heimdall) runJob(ctx context.Context, j *job.Job, command *command.Comm
 		Version:          h.Version,
 		UserAgent:        fmt.Sprintf(formatUserAgent, h.Version),
 	}
+	runtime.WriteResult = func(ctx context.Context, write func(io.Writer) error) error {
+		return h.writeResultToDestination(ctx, runtime, write)
+	}
 
 	// we're done with funtime...
 	defer runtime.Close()

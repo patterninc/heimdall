@@ -18,7 +18,6 @@ const (
 	stderrName                          = `stderr`
 	s3Prefix                            = `s3://`
 	separator                           = `/`
-	resultFilename                      = `result.json`
 )
 
 type Runtime struct {
@@ -29,6 +28,7 @@ type Runtime struct {
 	UserAgent        string
 	Stdout           *os.File
 	Stderr           *os.File
+	WriteResult      func(ctx context.Context, write func(io.Writer) error) error // streams the job's result to the file heimdall serves for it
 }
 
 func (r *Runtime) Set() (err error) {
@@ -57,29 +57,6 @@ func (r *Runtime) Set() (err error) {
 	// fmt.Println(r.WorkingDirectory)
 
 	return nil
-
-}
-
-// WriteResult streams the job's result to the file heimdall serves for it, on S3 when the result directory is an s3:// path.
-func (r *Runtime) WriteResult(ctx context.Context, write func(io.Writer) error) error {
-
-	name := r.ResultDirectory + separator + resultFilename
-	if strings.HasPrefix(r.ResultDirectory, s3Prefix) {
-		return aws.StreamToS3(ctx, name, write)
-	}
-
-	f, err := os.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0600)
-	if err != nil {
-		return err
-	}
-
-	writeErr := write(f)
-	closeErr := f.Close()
-
-	if writeErr != nil {
-		return writeErr
-	}
-	return closeErr
 
 }
 
