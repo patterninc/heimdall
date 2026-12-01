@@ -1,7 +1,7 @@
 # ==============================================================================
 # Build Metadata & Linker Flags
 # ==============================================================================
-VERSION := $(shell git describe --tags --match "*[0-9]*.[0-9]*.[0-9]*" --dirty 2>/dev/null || echo "dev")
+VERSION    ?= $(shell git describe --tags --match "*[0-9]*.[0-9]*.[0-9]*" --dirty 2>/dev/null || echo "dev")
 COMMIT     := $(shell git rev-parse --short HEAD 2>/dev/null || echo "none")
 BUILD_DATE := $(shell date -u +"%Y%m%d%H%M%S")
 
@@ -34,7 +34,7 @@ LDFLAGS := -s -w \
 	-X $(BUILD_PKG).Commit=$(COMMIT) \
 	-X $(BUILD_PKG).Date=$(BUILD_DATE)
 
-.PHONY: all exe plugins web test test-cover fmt tidy clean help
+.PHONY: all exe plugins web test test-cover fmt tidy clean help docker-up
 
 # Default target builds executables and plugins
 all: tidy fmt exe plugins web
@@ -87,6 +87,9 @@ tidy:
 
 clean:
 	rm -rf $(DIST_DIR)
+
+docker-up:
+	BUILD_VERSION=$(VERSION) docker compose up --build -d
 
 help:
 	@echo "Usage: make [target1] [target2] ..."

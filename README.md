@@ -48,7 +48,7 @@ cd heimdall
 Ensure you have Docker or a compatible alternative installed.
 
 ```bash
-docker compose up --build -d
+make docker-up
 ```
 
 This starts:
