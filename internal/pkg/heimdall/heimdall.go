@@ -165,11 +165,6 @@ func (h *Heimdall) Init() error {
 
 		h.commandHandlers[c.ID] = handler
 
-		// let's record command in the database
-		if err := h.commandUpsert(c); err != nil {
-			return err
-		}
-
 	}
 
 	// process commands / add default values if missing, write commands to db
@@ -180,10 +175,6 @@ func (h *Heimdall) Init() error {
 			return err
 		}
 
-		// let's record command in the database
-		if err := h.clusterUpsert(c); err != nil {
-			return err
-		}
 		// set RBACs for the cluster
 		if len(c.RBACNames) > 0 {
 			for _, rbacName := range c.RBACNames {
@@ -197,13 +188,7 @@ func (h *Heimdall) Init() error {
 
 	}
 
-	// start janitor
-	if err := h.Janitor.Start(h.Database, h.commandHandlers, h.Clusters); err != nil {
-		return err
-	}
-
-	// let's start the agent
-	return h.Pool.Start(h.runAsyncJob, h.getAsyncJobs)
+	return nil
 
 }
 
@@ -272,6 +257,31 @@ func (h *Heimdall) Run(args []string) error {
 
 // Start serves the API until ctx is done, then drains in-flight work for up to ShutdownTimeout seconds.
 func (h *Heimdall) start(ctx context.Context) error {
+
+	// register commands to db
+	for _, c := range h.Commands {
+		if err := h.commandUpsert(c); err != nil {
+			return err
+		}
+	}
+
+	// register clusters to db
+	for _, c := range h.Clusters {
+		if err := h.clusterUpsert(c); err != nil {
+			return err
+		}
+	}
+
+	// start janitor
+	if err := h.Janitor.Start(h.Database, h.commandHandlers, h.Clusters); err != nil {
+		return err
+	}
+
+	// let's start the pool
+	if err := h.Pool.Start(h.runAsyncJob, h.getAsyncJobs); err != nil {
+		return err
+	}
+
 	// set routes
 	router := mux.NewRouter()
 
