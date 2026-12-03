@@ -1,4 +1,4 @@
-FROM golang:1.27.3 AS go-builder
+FROM golang:1.27.4 AS go-builder
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
       build-essential \
@@ -13,6 +13,7 @@ COPY go.mod go.sum ./
 RUN go mod download
 
 COPY build.sh ./
+COPY Makefile ./
 COPY cmd ./cmd
 COPY internal ./internal
 COPY pkg ./pkg
@@ -20,9 +21,16 @@ COPY plugins ./plugins
 
 # Declared right before its only consumer so it invalidates as little as possible.
 ARG BUILD_VERSION=dev
-RUN BUILD_VERSION="${BUILD_VERSION}" ./build.sh --go
+RUN BUILD_VERSION="${BUILD_VERSION}" make exe plugins
 
 FROM node:26-bookworm-slim AS web-builder
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      build-essential \
+      binutils \
+      binutils-gold \
+      pkg-config \
+ && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
 
@@ -30,8 +38,9 @@ COPY web/package.json web/pnpm-lock.yaml web/pnpm-workspace.yaml ./web/
 RUN npm install --global "$(node -p "require('./web/package.json').packageManager")" && (cd web && pnpm fetch)
 
 COPY build.sh ./
+COPY Makefile ./
 COPY web/ ./web/
-RUN ./build.sh --ui
+RUN make web
 
 FROM node:26-bookworm-slim AS runtime
 

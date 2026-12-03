@@ -12,7 +12,7 @@ jobs:
       - name: Setup Go
         uses: actions/setup-go@v7
         with:
-          go-version: 1.27.3 # keep this in sync with the golang image in the Dockerfile
+          go-version: 1.27.4 # keep this in sync with the golang image in the Dockerfile
           # setup-go caches the module + build cache keyed on go.sum by default.
       - name: Setup pnpm and Node
         # Gets node version from web/.nvmrc and pnpm version from `packageManager` in web/package.json
@@ -23,4 +23,4 @@ jobs:
           install: false # build.sh runs the install
 
       - name: Build and Test
-        run: ./build.sh --go --ui --test
+        run: make clean all test

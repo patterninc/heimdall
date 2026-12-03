@@ -19,7 +19,10 @@ services:
     restart: always
 
   heimdall:
-    build: .
+    build:
+      context: .
+      args:
+        BUILD_VERSION: ${BUILD_VERSION:-dev}
     ports:
       - "9090:9090"
     container_name: heimdall_server
