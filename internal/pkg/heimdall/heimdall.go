@@ -2,16 +2,23 @@ package heimdall
 
 import (
 	"context"
+	"flag"
 	"fmt"
 	"net/http"
 	"net/http/httputil"
 	"net/http/pprof"
 	"net/url"
 	"os"
+	"os/signal"
+	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
+	"github.com/babourine/x/pkg/build"
+	"github.com/babourine/x/pkg/config"
 	"github.com/gorilla/mux"
+	"gopkg.in/yaml.v3"
 
 	"github.com/patterninc/heimdall/internal/pkg/auth"
 	"github.com/patterninc/heimdall/internal/pkg/database"
@@ -28,19 +35,30 @@ import (
 )
 
 const (
-	defaultJobsDirectory    = `/tmp/heimdall`
-	defaultArchiveDirectory = defaultJobsDirectory + `/archive`
-	defaultResultDirectory  = defaultJobsDirectory + `/result`
-	formatErrUnknownPlugin  = "unknown plugin: %s"
-	defaultAPIPrefix        = `/api/v1`
-	methodPOST              = `POST`
-	methodPUT               = `PUT`
-	methodGET               = `GET`
-	webUIProxyScheme        = `http`
-	webUIProxyHost          = `127.0.0.1:3000`
-	webUIUsernameHeader     = `X-Heimdall-User`
-	webUIVersionHeader      = `X-Heimdall-Version`
-	defaultUsername         = `user@heimdall`
+	defaultJobsDirectory     = `/tmp/heimdall`
+	defaultArchiveDirectory  = defaultJobsDirectory + `/archive`
+	defaultResultDirectory   = defaultJobsDirectory + `/result`
+	formatErrUnknownPlugin   = "unknown plugin: %s"
+	defaultAPIPrefix         = `/api/v1`
+	methodPOST               = `POST`
+	methodPUT                = `PUT`
+	methodGET                = `GET`
+	webUIProxyScheme         = `http`
+	webUIProxyHost           = `127.0.0.1:3000`
+	webUIUsernameHeader      = `X-Heimdall-User`
+	webUIVersionHeader       = `X-Heimdall-Version`
+	defaultUsername          = `user@heimdall`
+	defaultAddress           = `0.0.0.0:9090`
+	defaultReadTimeout       = 15   // seconds
+	defaultWriteTimeout      = 15   // seconds
+	defaultIdleTimeout       = 30   // seconds
+	defaultReadHeaderTimeout = 2    // seconds
+	defaultJanitorKeepalive  = 5    // seconds
+	defaultStaleJob          = 45   // seconds
+	defaultAWOLTimeout       = 3600 // seconds
+	defaultCleanInterval     = 60   // seconds
+	defaultShutdownTimeout   = 30   // seconds
+	shutdownTimeoutEnvVar    = `HEIMDALL_SHUTDOWN_TIMEOUT`
 )
 
 type Heimdall struct {
@@ -59,9 +77,29 @@ type Heimdall struct {
 	HealthCheck          *healthCheckConfig   `yaml:"health_check,omitempty" json:"health_check,omitempty"`
 	SensitiveContextKeys []string             `yaml:"sensitive_context_keys,omitempty" json:"sensitive_context_keys,omitempty"`
 	ShutdownTimeout      int                  `yaml:"shutdown_timeout,omitempty" json:"shutdown_timeout,omitempty"`
-	Version              string               `yaml:"-" json:"-"`
+	Build                *build.Build         `yaml:"-" json:"-"`
 	agentName            string
 	commandHandlers      map[string]plugin.Handler
+}
+
+func New() *Heimdall {
+	return &Heimdall{
+		Server: &server.Server{
+			Address:           defaultAddress,
+			ReadTimeout:       defaultReadTimeout,
+			WriteTimeout:      defaultWriteTimeout,
+			IdleTimeout:       defaultIdleTimeout,
+			ReadHeaderTimeout: defaultReadHeaderTimeout,
+		},
+		Janitor: &janitor.Janitor{
+			Keepalive:     defaultJanitorKeepalive,
+			StaleJob:      defaultStaleJob,
+			AWOLTimeout:   defaultAWOLTimeout,
+			CleanInterval: defaultCleanInterval,
+		},
+		ShutdownTimeout: defaultShutdownTimeout,
+		Build:           build.Info(),
+	}
 }
 
 func (h *Heimdall) Init() error {
@@ -127,11 +165,6 @@ func (h *Heimdall) Init() error {
 
 		h.commandHandlers[c.ID] = handler
 
-		// let's record command in the database
-		if err := h.commandUpsert(c); err != nil {
-			return err
-		}
-
 	}
 
 	// process commands / add default values if missing, write commands to db
@@ -142,10 +175,6 @@ func (h *Heimdall) Init() error {
 			return err
 		}
 
-		// let's record command in the database
-		if err := h.clusterUpsert(c); err != nil {
-			return err
-		}
 		// set RBACs for the cluster
 		if len(c.RBACNames) > 0 {
 			for _, rbacName := range c.RBACNames {
@@ -159,18 +188,100 @@ func (h *Heimdall) Init() error {
 
 	}
 
+	return nil
+
+}
+
+// Run heimdall service
+func (h *Heimdall) Run(args []string) error {
+
+	if len(args) < 2 {
+		printUsage()
+		return nil
+	}
+
+	switch cmd := args[1]; cmd {
+	case "version":
+		fmt.Println(h.Build)
+	case "validate", "print", "server":
+		fs := flag.NewFlagSet(cmd, flag.ExitOnError)
+		conf := fs.String("conf", "/etc/heimdall/heimdall.yaml", "config file")
+		fs.Parse(args[2:])
+
+		err := config.LoadYAMLStrict(*conf, h)
+		switch cmd {
+		case `validate`:
+			checkResult := `ok`
+			if err != nil {
+				checkResult = `check failed`
+			}
+			fmt.Printf("heimdall: config file %s syntax %s\n", *conf, checkResult)
+			return err
+		case `print`:
+			if err != nil {
+				return err
+			}
+			data, err := yaml.Marshal(h)
+			if err != nil {
+				return err
+			}
+			fmt.Println(string(data))
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+
+		// size the drain to the container's stop timeout when the deployment passes it in
+		if v, err := strconv.Atoi(os.Getenv(shutdownTimeoutEnvVar)); err == nil && v > 0 {
+			h.ShutdownTimeout = v
+		}
+
+		// the first SIGTERM or interrupt starts a graceful drain; a second one exits immediately
+		ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
+		go func() {
+			<-ctx.Done()
+			stop()
+		}()
+
+		// finally start heimdall
+		return h.start(ctx)
+
+	default:
+		return fmt.Errorf("unknown command %s", cmd)
+	}
+
+	return nil
+
+}
+
+// Start serves the API until ctx is done, then drains in-flight work for up to ShutdownTimeout seconds.
+func (h *Heimdall) start(ctx context.Context) error {
+
+	// register commands to db
+	for _, c := range h.Commands {
+		if err := h.commandUpsert(c); err != nil {
+			return err
+		}
+	}
+
+	// register clusters to db
+	for _, c := range h.Clusters {
+		if err := h.clusterUpsert(c); err != nil {
+			return err
+		}
+	}
+
 	// start janitor
 	if err := h.Janitor.Start(h.Database, h.commandHandlers, h.Clusters); err != nil {
 		return err
 	}
 
-	// let's start the agent
-	return h.Pool.Start(h.runAsyncJob, h.getAsyncJobs)
+	// let's start the pool
+	if err := h.Pool.Start(h.runAsyncJob, h.getAsyncJobs); err != nil {
+		return err
+	}
 
-}
-
-// Start serves the API until ctx is done, then drains in-flight work for up to ShutdownTimeout seconds.
-func (h *Heimdall) Start(ctx context.Context) error {
 	// set routes
 	router := mux.NewRouter()
 
@@ -230,7 +341,7 @@ func (h *Heimdall) Start(ctx context.Context) error {
 			}
 
 			r.Header.Set(webUIUsernameHeader, username)
-			r.Header.Set(webUIVersionHeader, h.Version)
+			r.Header.Set(webUIVersionHeader, h.Build.Version)
 
 			proxy.ServeHTTP(w, r)
 
@@ -259,4 +370,13 @@ func (h *Heimdall) Start(ctx context.Context) error {
 
 	return nil
 
+}
+
+func printUsage() {
+	fmt.Fprintln(os.Stderr, "Usage: heimdall <command> [flags]")
+	fmt.Fprintln(os.Stderr, "Commands:")
+	fmt.Fprintln(os.Stderr, "  version               Print version information")
+	fmt.Fprintln(os.Stderr, "  validate [-conf path] Validate configuration file")
+	fmt.Fprintln(os.Stderr, "  print    [-conf path] Prints configuration file")
+	fmt.Fprintln(os.Stderr, "  server   [-conf path] Start the heimdall server")
 }
