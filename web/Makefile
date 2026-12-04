@@ -10,7 +10,7 @@ STAMP := node_modules/.make-install-stamp
 
 .DEFAULT_GOAL := build
 
-.PHONY: all deps build test cover lint clean help
+.PHONY: all deps build test cover lint clean dev start help
 
 all: ## Clean, install, build, then test with coverage
 	@$(MAKE) --no-print-directory clean
@@ -37,6 +37,15 @@ cover: deps ## Run tests with coverage
 
 lint: deps ## Run the "lint" script
 	$(PNPM) run lint
+
+# API location for `dev`; next.config.ts rewrites /api/v1 there (read at dev-server start)
+API_URL ?= http://localhost:9090
+
+dev: deps ## next dev on :4000 with hot reload, API at API_URL
+	API_URL=$(API_URL) $(PNPM) run dev
+
+start: ## Serve the last build on :3000 (where heimdall proxies the UI)
+	PORT=3000 $(PNPM) run start
 
 clean: ## Remove node_modules and build output (forces reinstall)
 	rm -rf node_modules .next coverage $(OUT_DIR)

@@ -19,9 +19,13 @@ COPY internal ./internal
 COPY pkg ./pkg
 COPY plugins ./plugins
 
-# Declared right before its only consumer so it invalidates as little as possible.
+# Declared right before their only consumer so they invalidate as little as possible.
+# .git is not in the build context, so make can't run `git describe`; pass the values on the
+# make command line (env vars would lose to the Makefile's own VERSION/COMMIT assignments).
+# The :- fallbacks cover a build arg passed as an empty string.
 ARG BUILD_VERSION=dev
-RUN BUILD_VERSION="${BUILD_VERSION}" make exe plugins
+ARG BUILD_COMMIT=none
+RUN make go-exe go-plugins VERSION="${BUILD_VERSION:-dev}" COMMIT="${BUILD_COMMIT:-none}"
 
 FROM node:26-bookworm-slim AS web-builder
 

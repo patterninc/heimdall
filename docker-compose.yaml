@@ -13,20 +13,24 @@ services:
       - postgres-db:/var/lib/postgresql/data
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -d heimdall -U heimdall"]
-      interval: 10s
-      retries: 5
+      interval: 5s
+      timeout: 3s
+      retries: 10
       start_period: 5s
-    restart: always
+    # unless-stopped: a container stopped on purpose (make db-down) stays stopped after a Docker restart
+    restart: unless-stopped
 
   heimdall:
     build:
       context: .
       args:
         BUILD_VERSION: ${BUILD_VERSION:-dev}
+        BUILD_COMMIT: ${BUILD_COMMIT:-none}
     ports:
       - "9090:9090"
     container_name: heimdall_server
-    restart: always
+    # unless-stopped: `make svc-stop` frees :9090 for `make dev`, and a Docker restart doesn't take it back
+    restart: unless-stopped
     environment:
       - AWS_ACCESS_KEY_ID=${AWS_ACCESS_KEY_ID}
       - AWS_SECRET_ACCESS_KEY=${AWS_SECRET_ACCESS_KEY}
@@ -37,7 +41,14 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
-    # command: ["bash", "-c", "./dist/deploydb -conf /etc/heimdall/heimdall.yaml assets/databases/heimdall/build/heimdall.lst && ./dist/heimdall -conf /etc/heimdall/heimdall.yaml"]
+    # healthy once the API answers; `docker compose up --wait` (make docker-up / svc-up) blocks on this
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS -o /dev/null http://localhost:9090/api/v1/commands"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+      start_period: 20s
+    # command: ["bash", "-c", "cd ./dist/bin && ./deploydb ../../assets/databases/heimdall/build/heimdall.lst && exec ./heimdall server"]
 
 volumes:
   postgres-db:

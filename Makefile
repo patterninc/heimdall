@@ -1,12 +1,24 @@
 # ------------------------------------------------------------------------------
 # Build metadata & linker flags
 # ------------------------------------------------------------------------------
-VERSION    ?= $(shell git describe --tags --match "*[0-9]*.[0-9]*.[0-9]*" --dirty 2>/dev/null || echo "dev")
+# Tags are vX.Y.Z; the leading "v" is dropped so the UI (which renders "v<version>") doesn't show "vv".
+# Docker builds have no .git, so the Dockerfile passes VERSION/COMMIT in on the make command line.
+VERSION    ?= $(patsubst v%,%,$(shell git describe --tags --match "*[0-9]*.[0-9]*.[0-9]*" --dirty 2>/dev/null || echo "dev"))
 COMMIT     := $(shell git rev-parse --short HEAD 2>/dev/null || echo "none")
 BUILD_DATE := $(shell date -u +"%Y%m%d%H%M%S")
 
 BUILD_PKG  := github.com/babourine/x/pkg/build
-LDFLAGS    := -s -w \
+# DEBUG=1 keeps symbols and disables optimizations (for dlv). It applies to binaries, plugins
+# and `make dev` alike: Go plugins only load into a host built with the same flags.
+DEBUG      ?=
+ifeq ($(DEBUG),1)
+STRIP_FLAGS    :=
+GO_BUILD_FLAGS ?= -gcflags=all=-N\ -l
+else
+STRIP_FLAGS    := -s -w
+GO_BUILD_FLAGS ?=
+endif
+LDFLAGS    := $(STRIP_FLAGS) \
 	-X $(BUILD_PKG).Version=$(VERSION) \
 	-X $(BUILD_PKG).Commit=$(COMMIT) \
 	-X $(BUILD_PKG).Date=$(BUILD_DATE)
@@ -24,6 +36,20 @@ GO            ?= go
 PKG           ?= ./...
 GO_TEST_FLAGS ?= -race
 
+# Pinned lint tool version (run via `go run`, so nothing is added to go.mod)
+STATICCHECK_VERSION ?= 2026.2.1
+# Generated code excluded from the coverage summary and ratchet
+COVER_EXCLUDE ?= /internal/pkg/sql/parser/trino/grammar/
+COVER_BASELINE := scripts/ci/coverage-baseline.txt
+
+# Local dev: postgres in docker, heimdall from source
+COMPOSE     := BUILD_VERSION=$(VERSION) BUILD_COMMIT=$(COMMIT) docker compose
+DB_SERVICE  := postgres
+SVC_SERVICE := heimdall
+DEV_CONF    ?= configs/local-cli.yaml
+DB_LIST     := assets/databases/heimdall/build/heimdall.lst
+DEV_API_URL ?= http://localhost:9090
+
 CMD_DIRS    := $(wildcard cmd/*)
 EXES        := $(patsubst cmd/%, $(BIN_DIR)/%, $(CMD_DIRS))
 PLUGIN_DIRS := $(wildcard plugins/*)
@@ -37,7 +63,7 @@ WEB_MAKE    := $(MAKE) --no-print-directory -C $(WEB_DIR)
 # ==============================================================================
 ##@ Whole project
 # ==============================================================================
-.PHONY: all build test cover fmt tidy clean docker-up help
+.PHONY: all build test cover fmt tidy clean help
 
 all: ## tidy + fmt (Go), then build everything
 	@$(MAKE) --no-print-directory go-tidy go-fmt
@@ -56,19 +82,17 @@ tidy: go-tidy ## go mod tidy
 clean: ## Remove dist/
 	rm -rf $(DIST_DIR)
 
-docker-up: ## Build and start the docker compose stack
-	BUILD_VERSION=$(VERSION) docker compose up --build -d
-
 help: ## Show this help
 	@echo "Usage: make [target ...] [VAR=value ...]"
 	@awk 'BEGIN {FS = ":.*## "} \
 		/^##@/ { printf "\n%s:\n", substr($$0, 5); next } \
-		/^[a-zA-Z0-9_-]+:.*## / { printf "  %-14s %s\n", $$1, $$2 }' $(firstword $(MAKEFILE_LIST))
+		/^[a-zA-Z0-9_-]+:.*## / { printf "  %-18s %s\n", $$1, $$2 }' $(firstword $(MAKEFILE_LIST))
 
 # ==============================================================================
 ##@ Go
 # ==============================================================================
-.PHONY: go-all go-build go-exe go-plugins go-test go-cover go-fmt go-tidy go-vet go-clean FORCE
+.PHONY: go-all go-build go-exe go-plugins go-test go-cover go-fmt go-tidy go-vet go-clean FORCE \
+	go-lint go-fmt-check go-tidy-check go-cover-summary go-cover-check go-cover-baseline
 
 go-all: ## Clean, tidy, fmt, build, then test with coverage (Go only)
 	@$(MAKE) --no-print-directory go-clean
@@ -87,12 +111,12 @@ FORCE:
 
 $(BIN_DIR)/%: cmd/% FORCE
 	@mkdir -p $(@D)
-	$(GO) build -ldflags="$(LDFLAGS)" -o $@ ./$<
+	$(GO) build $(GO_BUILD_FLAGS) -ldflags="$(LDFLAGS)" -o $@ ./$<
 	@echo "[EXE] Built $@ (version=$(VERSION), commit=$(COMMIT))"
 
 $(PLUGIN_DIR)/%.so: plugins/% FORCE
 	@mkdir -p $(@D)
-	$(GO) build -buildmode=plugin -ldflags="$(LDFLAGS)" -o $@ ./$<
+	$(GO) build -buildmode=plugin $(GO_BUILD_FLAGS) -ldflags="$(LDFLAGS)" -o $@ ./$<
 	@echo "[PLUGIN] Built $@ (version=$(VERSION), commit=$(COMMIT))"
 
 go-test: ## Run Go tests with race detector (PKG=./... to narrow)
@@ -113,13 +137,32 @@ go-tidy: ## go mod tidy
 go-vet: ## go vet
 	$(GO) vet ./...
 
+go-lint: ## staticcheck (pinned via STATICCHECK_VERSION)
+	$(GO) run honnef.co/go/tools/cmd/staticcheck@$(STATICCHECK_VERSION) ./...
+
+go-fmt-check: ## Fail if any Go file is not gofmt-formatted
+	@out="$$(gofmt -l $$(git ls-files '*.go'))"; \
+	if [ -n "$$out" ]; then echo "[FMT] not formatted:"; echo "$$out"; exit 1; fi
+
+go-tidy-check: ## Fail if go.mod/go.sum are not tidy
+	$(GO) mod tidy -diff
+
+go-cover-summary: ## Per-package coverage table (markdown) from the last go-cover run
+	@scripts/ci/coverage.sh summary $(GO_COVER).out "$(COVER_EXCLUDE)"
+
+go-cover-check: ## Fail if total coverage dropped below the recorded baseline
+	@scripts/ci/coverage.sh check $(GO_COVER).out "$(COVER_EXCLUDE)" $(COVER_BASELINE)
+
+go-cover-baseline: ## Record the current total coverage as the new baseline
+	@scripts/ci/coverage.sh baseline $(GO_COVER).out "$(COVER_EXCLUDE)" $(COVER_BASELINE)
+
 go-clean: ## Remove Go build outputs and coverage
 	rm -rf $(BIN_DIR) $(PLUGIN_DIR) $(GO_COVER).out $(GO_COVER).html
 
 # ==============================================================================
 ##@ Web (delegates to web/Makefile)
 # ==============================================================================
-.PHONY: web-all web-deps web-build web-test web-cover web-lint web-clean
+.PHONY: web-all web-deps web-build web-test web-cover web-lint web-clean web-dev web-start
 
 web-all: ## Clean, install, build, then test with coverage (web only)
 	@$(WEB_MAKE) all
@@ -142,6 +185,12 @@ web-lint: ## Lint web sources
 web-clean: ## Remove web node_modules and build output
 	@$(WEB_MAKE) clean
 
+web-dev: ## next dev on :4000 against DEV_API_URL (hot reload)
+	@$(WEB_MAKE) dev API_URL=$(DEV_API_URL)
+
+web-start: ## Serve the built UI on :3000, where heimdall proxies it (run web-build first)
+	@$(WEB_MAKE) start
+
 # ------------------------------------------------------------------------------
 # Backward-compatible aliases (old target names)
 # ------------------------------------------------------------------------------
@@ -150,3 +199,55 @@ exe: go-exe
 plugins: go-plugins
 web: web-build
 test-cover: cover
+
+# ==============================================================================
+##@ Docker stack
+# ==============================================================================
+.PHONY: docker-up docker-down docker-reset docker-logs docker-ps docker-smoke
+
+docker-up: ## Build and start postgres + heimdall (with UI); waits until healthy
+	$(COMPOSE) up --build -d --wait
+
+docker-down: ## Stop and remove the stack (keeps the database volume)
+	$(COMPOSE) down
+
+docker-reset: ## Stop the stack AND delete the database volume
+	$(COMPOSE) down -v
+
+docker-logs: ## Follow logs (SVC=heimdall|postgres to narrow)
+	$(COMPOSE) logs -f $(SVC)
+
+docker-ps: ## Show stack containers
+	$(COMPOSE) ps
+
+docker-smoke: ## Smoke-test a running stack (BASE_URL to override)
+	@scripts/ci/smoke.sh
+
+# ==============================================================================
+##@ Local dev (postgres in docker, heimdall from source)
+# ==============================================================================
+.PHONY: db-up db-down db-schema db-psql svc-stop svc-up dev dev-validate
+
+db-up: ## Start only postgres and wait until it's healthy (host port 5433)
+	$(COMPOSE) up -d --wait $(DB_SERVICE)
+
+db-down: ## Stop postgres (data is kept)
+	$(COMPOSE) stop $(DB_SERVICE)
+
+db-schema: ## Deploy/upgrade the schema into the local postgres (idempotent)
+	$(GO) run ./cmd/deploydb -conf $(DEV_CONF) $(DB_LIST)
+
+db-psql: ## psql shell into the local database
+	$(COMPOSE) exec $(DB_SERVICE) psql -U heimdall heimdall
+
+svc-stop: ## Stop the heimdall container so :9090 is free for `make dev`
+	$(COMPOSE) stop $(SVC_SERVICE)
+
+svc-up: ## Rebuild and start the heimdall container again
+	$(COMPOSE) up --build -d --wait $(SVC_SERVICE)
+
+dev: svc-stop db-up db-schema go-plugins ## Run heimdall from source against docker postgres (DEBUG=1 for dlv builds)
+	$(GO) run $(GO_BUILD_FLAGS) -ldflags="$(LDFLAGS)" ./cmd/heimdall server -conf $(DEV_CONF)
+
+dev-validate: go-plugins ## Validate DEV_CONF (loads plugins, so builds them first)
+	$(GO) run $(GO_BUILD_FLAGS) -ldflags="$(LDFLAGS)" ./cmd/heimdall validate -conf $(DEV_CONF)
