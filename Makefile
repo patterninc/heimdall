@@ -38,8 +38,10 @@ GO_TEST_FLAGS ?= -race
 
 # Pinned lint tool version (run via `go run`, so nothing is added to go.mod)
 STATICCHECK_VERSION ?= 2026.2.1
+# ANTLR-generated parser (regenerated from the grammar, never edited by hand)
+GENERATED_PKG := internal/pkg/sql/parser/trino/grammar
 # Generated code excluded from the coverage summary and ratchet
-COVER_EXCLUDE ?= /internal/pkg/sql/parser/trino/grammar/
+COVER_EXCLUDE ?= /$(GENERATED_PKG)/
 COVER_BASELINE := scripts/ci/coverage-baseline.txt
 
 # Local dev: postgres in docker, heimdall from source
@@ -134,8 +136,9 @@ go-fmt: ## go fmt
 go-tidy: ## go mod tidy
 	$(GO) mod tidy
 
-go-vet: ## go vet
-	$(GO) vet ./...
+go-vet: ## go vet (generated parser: every check except "unreachable")
+	$(GO) vet $$($(GO) list ./... | grep -v '/$(GENERATED_PKG)$$')
+	$(GO) vet -unreachable=false ./$(GENERATED_PKG)
 
 go-lint: ## staticcheck (pinned via STATICCHECK_VERSION)
 	$(GO) run honnef.co/go/tools/cmd/staticcheck@$(STATICCHECK_VERSION) ./...

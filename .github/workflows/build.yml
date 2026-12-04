@@ -20,7 +20,11 @@ jobs:
         with:
           working-directory: web
           cache: true
-          install: false # build.sh runs the install
+          install: false # make web-deps runs the install
+
+      # check targets fail on unformatted code or an untidy go.mod instead of rewriting files
+      - name: Check formatting, modules and vet
+        run: make go-fmt-check go-tidy-check go-vet
 
       - name: Build and Test
-        run: make clean all test
+        run: make clean build test
