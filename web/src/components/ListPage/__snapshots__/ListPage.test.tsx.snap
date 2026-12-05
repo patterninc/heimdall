@@ -6,7 +6,7 @@ exports[`ListPage > matches the snapshot for the empty state 1`] = `
     class="flex min-h-0 flex-1 flex-col"
     qa-test-id="clusters-page"
   >
-    <div
+    <header
       class="w-full overflow-hidden sticky z-30 bg-base-inverse top-14 md:top-0"
       data-name="ContentHeader"
       qa-test-id="clusters-page-header"
@@ -20,11 +20,11 @@ exports[`ListPage > matches the snapshot for the empty state 1`] = `
           <div
             class="min-w-0 w-full"
           >
-            <p
+            <h2
               class="pui-text-label-medium truncate text-text-sub"
             >
               Clusters
-            </p>
+            </h2>
             <p
               class="pui-text-mono-small truncate text-text-soft"
             >
@@ -33,7 +33,7 @@ exports[`ListPage > matches the snapshot for the empty state 1`] = `
           </div>
         </div>
         <div
-          class="flex shrink-0 items-center justify-end gap-3 justify-self-end"
+          class="flex shrink-0 items-center justify-end gap-2 justify-self-end"
         >
           <div
             class="min-w-0"
@@ -44,7 +44,7 @@ exports[`ListPage > matches the snapshot for the empty state 1`] = `
               aria-expanded="false"
               aria-haspopup="dialog"
               aria-label="Auto-refresh interval"
-              class="inline-flex w-full items-center gap-3 rounded-xl border transition-colors outline-none border-transparent bg-base-inverse hover:bg-depth-black-4 focus:bg-depth-black-4 focus-visible:border-depth-black-4 disabled:bg-depth-black-4 data-[disabled]:bg-depth-black-4 data-[state=open]:border-depth-black-4 data-[state=open]:bg-depth-black-4 h-10 px-2.5 focus-visible:shadow-outline-secondary group cursor-pointer"
+              class="inline-flex w-full items-center gap-2 rounded-xl border transition-colors outline-none border-transparent bg-base-inverse hover:bg-depth-black-4 focus:bg-depth-black-4 focus-visible:border-depth-black-4 disabled:bg-depth-black-4 data-[disabled]:bg-depth-black-4 data-[state=open]:border-depth-black-4 data-[state=open]:bg-depth-black-4 h-10 px-2.5 focus-visible:shadow-outline-primary group cursor-pointer"
               data-base-ui-click-trigger=""
               data-slot="select-control"
               data-state="closed"
@@ -56,6 +56,7 @@ exports[`ListPage > matches the snapshot for the empty state 1`] = `
             >
               <div
                 class="inline-flex items-center justify-center shrink-0 size-icon-md"
+                data-slot="select-prefix"
                 qa-test-id="prefix"
               >
                 <svg
@@ -108,7 +109,7 @@ exports[`ListPage > matches the snapshot for the empty state 1`] = `
                 Auto-refresh off
               </span>
               <svg
-                class="shrink-0 transition-transform duration-200"
+                class="shrink-0 transition-transform duration-200 ml-1"
                 color="var(--color-icon-sub)"
                 data-slot="select-suffix"
                 fill="transparent"
@@ -129,7 +130,12 @@ exports[`ListPage > matches the snapshot for the empty state 1`] = `
           </div>
         </div>
       </div>
-    </div>
+      <div
+        aria-hidden="true"
+        class="pointer-events-none absolute inset-x-0 bottom-0 h-px bg-depth-black-4"
+        data-slot="content-header-border"
+      />
+    </header>
     <div
       class="bg-base-inverse sticky top-30 z-20 flex justify-end px-4 pb-3 md:top-16"
     >
@@ -203,7 +209,7 @@ exports[`ListPage > matches the snapshot for the empty state 1`] = `
                             Name
                           </p>
                           <button
-                            aria-label="Sort column descending"
+                            aria-label="Sort column"
                             class="relative flex size-5 shrink-0 items-center justify-center cursor-pointer"
                             tabindex="0"
                             type="button"
@@ -246,7 +252,7 @@ exports[`ListPage > matches the snapshot for the empty state 1`] = `
                             Version
                           </p>
                           <button
-                            aria-label="Sort column descending"
+                            aria-label="Sort column"
                             class="relative flex size-5 shrink-0 items-center justify-center cursor-pointer"
                             tabindex="0"
                             type="button"
@@ -289,7 +295,7 @@ exports[`ListPage > matches the snapshot for the empty state 1`] = `
                             User
                           </p>
                           <button
-                            aria-label="Sort column descending"
+                            aria-label="Sort column"
                             class="relative flex size-5 shrink-0 items-center justify-center cursor-pointer"
                             tabindex="0"
                             type="button"
@@ -332,7 +338,7 @@ exports[`ListPage > matches the snapshot for the empty state 1`] = `
                             Created At
                           </p>
                           <button
-                            aria-label="Sort column descending"
+                            aria-label="Sort column"
                             class="relative flex size-5 shrink-0 items-center justify-center cursor-pointer"
                             tabindex="0"
                             type="button"
@@ -375,7 +381,7 @@ exports[`ListPage > matches the snapshot for the empty state 1`] = `
                             Updated At
                           </p>
                           <button
-                            aria-label="Sort column descending"
+                            aria-label="Sort column"
                             class="relative flex size-5 shrink-0 items-center justify-center cursor-pointer"
                             tabindex="0"
                             type="button"
@@ -418,7 +424,7 @@ exports[`ListPage > matches the snapshot for the empty state 1`] = `
                             Status
                           </p>
                           <button
-                            aria-label="Sort column descending"
+                            aria-label="Sort column"
                             class="relative flex size-5 shrink-0 items-center justify-center cursor-pointer"
                             tabindex="0"
                             type="button"
@@ -494,7 +500,7 @@ exports[`ListPage > matches the snapshot for the empty state 1`] = `
                               </p>
                             </div>
                             <button
-                              class="relative isolate box-border flex shrink-0 items-center justify-center rounded-10 transition-colors duration-150 ease-out px-1.5 h-8 bg-depth-black-4 hover:bg-depth-black-8 focus:bg-depth-black-8 focus-visible:shadow-button-secondary data-[state=open]:bg-depth-black-8 aria-expanded:bg-depth-black-8 focus:outline-none text-text-sub cursor-pointer"
+                              class="relative isolate box-border flex shrink-0 items-center justify-center rounded-10 transition-colors duration-150 ease-out px-1.5 h-8 bg-depth-black-4 hover:bg-depth-black-8 focus:bg-depth-black-8 focus-visible:shadow-outline-primary data-[state=open]:bg-depth-black-8 aria-expanded:bg-depth-black-8 focus:outline-none text-text-sub cursor-pointer"
                               qa-test-id="empty-state-clear-filters"
                               tabindex="0"
                             >
@@ -527,7 +533,7 @@ exports[`ListPage > matches the snapshot with rows 1`] = `
     class="flex min-h-0 flex-1 flex-col"
     qa-test-id="clusters-page"
   >
-    <div
+    <header
       class="w-full overflow-hidden sticky z-30 bg-base-inverse top-14 md:top-0"
       data-name="ContentHeader"
       qa-test-id="clusters-page-header"
@@ -541,11 +547,11 @@ exports[`ListPage > matches the snapshot with rows 1`] = `
           <div
             class="min-w-0 w-full"
           >
-            <p
+            <h2
               class="pui-text-label-medium truncate text-text-sub"
             >
               Clusters
-            </p>
+            </h2>
             <p
               class="pui-text-mono-small truncate text-text-soft"
             >
@@ -554,7 +560,7 @@ exports[`ListPage > matches the snapshot with rows 1`] = `
           </div>
         </div>
         <div
-          class="flex shrink-0 items-center justify-end gap-3 justify-self-end"
+          class="flex shrink-0 items-center justify-end gap-2 justify-self-end"
         >
           <div
             class="min-w-0"
@@ -565,7 +571,7 @@ exports[`ListPage > matches the snapshot with rows 1`] = `
               aria-expanded="false"
               aria-haspopup="dialog"
               aria-label="Auto-refresh interval"
-              class="inline-flex w-full items-center gap-3 rounded-xl border transition-colors outline-none border-transparent bg-base-inverse hover:bg-depth-black-4 focus:bg-depth-black-4 focus-visible:border-depth-black-4 disabled:bg-depth-black-4 data-[disabled]:bg-depth-black-4 data-[state=open]:border-depth-black-4 data-[state=open]:bg-depth-black-4 h-10 px-2.5 focus-visible:shadow-outline-secondary group cursor-pointer"
+              class="inline-flex w-full items-center gap-2 rounded-xl border transition-colors outline-none border-transparent bg-base-inverse hover:bg-depth-black-4 focus:bg-depth-black-4 focus-visible:border-depth-black-4 disabled:bg-depth-black-4 data-[disabled]:bg-depth-black-4 data-[state=open]:border-depth-black-4 data-[state=open]:bg-depth-black-4 h-10 px-2.5 focus-visible:shadow-outline-primary group cursor-pointer"
               data-base-ui-click-trigger=""
               data-slot="select-control"
               data-state="closed"
@@ -577,6 +583,7 @@ exports[`ListPage > matches the snapshot with rows 1`] = `
             >
               <div
                 class="inline-flex items-center justify-center shrink-0 size-icon-md"
+                data-slot="select-prefix"
                 qa-test-id="prefix"
               >
                 <svg
@@ -629,7 +636,7 @@ exports[`ListPage > matches the snapshot with rows 1`] = `
                 Auto-refresh off
               </span>
               <svg
-                class="shrink-0 transition-transform duration-200"
+                class="shrink-0 transition-transform duration-200 ml-1"
                 color="var(--color-icon-sub)"
                 data-slot="select-suffix"
                 fill="transparent"
@@ -650,7 +657,12 @@ exports[`ListPage > matches the snapshot with rows 1`] = `
           </div>
         </div>
       </div>
-    </div>
+      <div
+        aria-hidden="true"
+        class="pointer-events-none absolute inset-x-0 bottom-0 h-px bg-depth-black-4"
+        data-slot="content-header-border"
+      />
+    </header>
     <div
       class="bg-base-inverse sticky top-30 z-20 flex justify-end px-4 pb-3 md:top-16"
     >
@@ -726,6 +738,7 @@ exports[`ListPage > matches the snapshot with rows 1`] = `
                   <thead>
                     <tr>
                       <th
+                        aria-sort="ascending"
                         class="sticky top-0 z-10 border-0 p-0 align-middle table-header-bg-weak"
                       >
                         <div
@@ -739,7 +752,7 @@ exports[`ListPage > matches the snapshot with rows 1`] = `
                             Name
                           </p>
                           <button
-                            aria-label="Sort column ascending"
+                            aria-label="Sort column, currently ascending"
                             class="relative flex size-5 shrink-0 items-center justify-center cursor-pointer"
                             tabindex="0"
                             type="button"
@@ -782,7 +795,7 @@ exports[`ListPage > matches the snapshot with rows 1`] = `
                             Version
                           </p>
                           <button
-                            aria-label="Sort column descending"
+                            aria-label="Sort column"
                             class="relative flex size-5 shrink-0 items-center justify-center cursor-pointer"
                             tabindex="0"
                             type="button"
@@ -825,7 +838,7 @@ exports[`ListPage > matches the snapshot with rows 1`] = `
                             User
                           </p>
                           <button
-                            aria-label="Sort column descending"
+                            aria-label="Sort column"
                             class="relative flex size-5 shrink-0 items-center justify-center cursor-pointer"
                             tabindex="0"
                             type="button"
@@ -868,7 +881,7 @@ exports[`ListPage > matches the snapshot with rows 1`] = `
                             Created At
                           </p>
                           <button
-                            aria-label="Sort column descending"
+                            aria-label="Sort column"
                             class="relative flex size-5 shrink-0 items-center justify-center cursor-pointer"
                             tabindex="0"
                             type="button"
@@ -911,7 +924,7 @@ exports[`ListPage > matches the snapshot with rows 1`] = `
                             Updated At
                           </p>
                           <button
-                            aria-label="Sort column descending"
+                            aria-label="Sort column"
                             class="relative flex size-5 shrink-0 items-center justify-center cursor-pointer"
                             tabindex="0"
                             type="button"
@@ -954,7 +967,7 @@ exports[`ListPage > matches the snapshot with rows 1`] = `
                             Status
                           </p>
                           <button
-                            aria-label="Sort column descending"
+                            aria-label="Sort column"
                             class="relative flex size-5 shrink-0 items-center justify-center cursor-pointer"
                             tabindex="0"
                             type="button"
@@ -1010,7 +1023,7 @@ exports[`ListPage > matches the snapshot with rows 1`] = `
                         class="border-0 p-0 align-middle"
                       >
                         <div
-                          class="relative box-border flex h-full w-full items-center border-solid border-depth-black-4 min-h-14 px-4 py-2 gap-2.5 min-w-0 flex-1"
+                          class="relative box-border flex h-full w-full border-solid border-depth-black-4 items-center min-h-14 px-4 py-2 gap-2.5 min-w-0 flex-1"
                           data-slot="table-row-cell"
                           qa-test-id="table-row-cell"
                         >
@@ -1029,7 +1042,7 @@ exports[`ListPage > matches the snapshot with rows 1`] = `
                         class="border-0 p-0 align-middle"
                       >
                         <div
-                          class="relative box-border flex h-full w-full items-center border-solid border-depth-black-4 min-h-14 px-4 py-2 gap-2.5 min-w-0 flex-1"
+                          class="relative box-border flex h-full w-full border-solid border-depth-black-4 items-center min-h-14 px-4 py-2 gap-2.5 min-w-0 flex-1"
                           data-slot="table-row-cell"
                           qa-test-id="table-row-cell"
                         >
@@ -1048,7 +1061,7 @@ exports[`ListPage > matches the snapshot with rows 1`] = `
                         class="border-0 p-0 align-middle"
                       >
                         <div
-                          class="relative box-border flex h-full w-full items-center border-solid border-depth-black-4 min-h-14 px-4 py-2 gap-2.5 min-w-0 flex-1"
+                          class="relative box-border flex h-full w-full border-solid border-depth-black-4 items-center min-h-14 px-4 py-2 gap-2.5 min-w-0 flex-1"
                           data-slot="table-row-cell"
                           qa-test-id="table-row-cell"
                         >
@@ -1067,7 +1080,7 @@ exports[`ListPage > matches the snapshot with rows 1`] = `
                         class="border-0 p-0 align-middle"
                       >
                         <div
-                          class="relative box-border flex h-full w-full items-center border-solid border-depth-black-4 min-h-14 px-4 py-2 gap-2.5 min-w-0 flex-1 whitespace-nowrap"
+                          class="relative box-border flex h-full w-full border-solid border-depth-black-4 items-center min-h-14 px-4 py-2 gap-2.5 min-w-0 flex-1 whitespace-nowrap"
                           data-slot="table-row-cell"
                           qa-test-id="table-row-cell"
                         >
@@ -1086,7 +1099,7 @@ exports[`ListPage > matches the snapshot with rows 1`] = `
                         class="border-0 p-0 align-middle"
                       >
                         <div
-                          class="relative box-border flex h-full w-full items-center border-solid border-depth-black-4 min-h-14 px-4 py-2 gap-2.5 min-w-0 flex-1 whitespace-nowrap"
+                          class="relative box-border flex h-full w-full border-solid border-depth-black-4 items-center min-h-14 px-4 py-2 gap-2.5 min-w-0 flex-1 whitespace-nowrap"
                           data-slot="table-row-cell"
                           qa-test-id="table-row-cell"
                         >
@@ -1105,7 +1118,7 @@ exports[`ListPage > matches the snapshot with rows 1`] = `
                         class="border-0 p-0 align-middle"
                       >
                         <div
-                          class="relative box-border flex h-full w-full items-center border-solid border-depth-black-4 min-h-14 px-4 py-2 gap-2.5 min-w-0 flex-1"
+                          class="relative box-border flex h-full w-full border-solid border-depth-black-4 items-center min-h-14 px-4 py-2 gap-2.5 min-w-0 flex-1"
                           data-slot="table-row-cell"
                           qa-test-id="table-row-cell"
                         >
@@ -1131,7 +1144,7 @@ exports[`ListPage > matches the snapshot with rows 1`] = `
                         style="inset-inline-end: 0px;"
                       >
                         <div
-                          class="relative box-border flex h-full w-full items-center border-solid border-depth-black-4 min-h-14 px-4 py-2 gap-2.5 min-w-0 flex-1"
+                          class="relative box-border flex h-full w-full border-solid border-depth-black-4 items-center min-h-14 px-4 py-2 gap-2.5 min-w-0 flex-1"
                           data-slot="table-row-cell"
                           qa-test-id="table-row-cell"
                         >
@@ -1144,7 +1157,7 @@ exports[`ListPage > matches the snapshot with rows 1`] = `
                               tabindex="0"
                             >
                               <a
-                                class="relative isolate box-border flex shrink-0 items-center justify-center rounded-10 transition-colors duration-150 ease-out px-1.5 h-8 bg-depth-black-4 hover:bg-depth-black-8 focus:bg-depth-black-8 focus-visible:shadow-button-secondary data-[state=open]:bg-depth-black-8 aria-expanded:bg-depth-black-8 focus:outline-none text-text-sub cursor-pointer"
+                                class="relative isolate box-border flex shrink-0 items-center justify-center rounded-10 transition-colors duration-150 ease-out px-1.5 h-8 bg-depth-black-4 hover:bg-depth-black-8 focus:bg-depth-black-8 focus-visible:shadow-outline-primary data-[state=open]:bg-depth-black-8 aria-expanded:bg-depth-black-8 focus:outline-none text-text-sub cursor-pointer"
                                 href="/clusters/cluster-emr"
                                 role="button"
                                 tabindex="0"
@@ -1170,7 +1183,7 @@ exports[`ListPage > matches the snapshot with rows 1`] = `
                         class="border-0 p-0 align-middle"
                       >
                         <div
-                          class="relative box-border flex h-full w-full items-center border-solid border-depth-black-4 min-h-14 px-4 py-2 gap-2.5 rounded-bl-2xl min-w-0 flex-1"
+                          class="relative box-border flex h-full w-full border-solid border-depth-black-4 items-center min-h-14 px-4 py-2 gap-2.5 rounded-bl-2xl min-w-0 flex-1"
                           data-slot="table-row-cell"
                           qa-test-id="table-row-cell"
                         >
@@ -1189,7 +1202,7 @@ exports[`ListPage > matches the snapshot with rows 1`] = `
                         class="border-0 p-0 align-middle"
                       >
                         <div
-                          class="relative box-border flex h-full w-full items-center border-solid border-depth-black-4 min-h-14 px-4 py-2 gap-2.5 min-w-0 flex-1"
+                          class="relative box-border flex h-full w-full border-solid border-depth-black-4 items-center min-h-14 px-4 py-2 gap-2.5 min-w-0 flex-1"
                           data-slot="table-row-cell"
                           qa-test-id="table-row-cell"
                         >
@@ -1208,7 +1221,7 @@ exports[`ListPage > matches the snapshot with rows 1`] = `
                         class="border-0 p-0 align-middle"
                       >
                         <div
-                          class="relative box-border flex h-full w-full items-center border-solid border-depth-black-4 min-h-14 px-4 py-2 gap-2.5 min-w-0 flex-1"
+                          class="relative box-border flex h-full w-full border-solid border-depth-black-4 items-center min-h-14 px-4 py-2 gap-2.5 min-w-0 flex-1"
                           data-slot="table-row-cell"
                           qa-test-id="table-row-cell"
                         >
@@ -1227,7 +1240,7 @@ exports[`ListPage > matches the snapshot with rows 1`] = `
                         class="border-0 p-0 align-middle"
                       >
                         <div
-                          class="relative box-border flex h-full w-full items-center border-solid border-depth-black-4 min-h-14 px-4 py-2 gap-2.5 min-w-0 flex-1 whitespace-nowrap"
+                          class="relative box-border flex h-full w-full border-solid border-depth-black-4 items-center min-h-14 px-4 py-2 gap-2.5 min-w-0 flex-1 whitespace-nowrap"
                           data-slot="table-row-cell"
                           qa-test-id="table-row-cell"
                         >
@@ -1246,7 +1259,7 @@ exports[`ListPage > matches the snapshot with rows 1`] = `
                         class="border-0 p-0 align-middle"
                       >
                         <div
-                          class="relative box-border flex h-full w-full items-center border-solid border-depth-black-4 min-h-14 px-4 py-2 gap-2.5 min-w-0 flex-1 whitespace-nowrap"
+                          class="relative box-border flex h-full w-full border-solid border-depth-black-4 items-center min-h-14 px-4 py-2 gap-2.5 min-w-0 flex-1 whitespace-nowrap"
                           data-slot="table-row-cell"
                           qa-test-id="table-row-cell"
                         >
@@ -1265,7 +1278,7 @@ exports[`ListPage > matches the snapshot with rows 1`] = `
                         class="border-0 p-0 align-middle"
                       >
                         <div
-                          class="relative box-border flex h-full w-full items-center border-solid border-depth-black-4 min-h-14 px-4 py-2 gap-2.5 min-w-0 flex-1"
+                          class="relative box-border flex h-full w-full border-solid border-depth-black-4 items-center min-h-14 px-4 py-2 gap-2.5 min-w-0 flex-1"
                           data-slot="table-row-cell"
                           qa-test-id="table-row-cell"
                         >
@@ -1291,7 +1304,7 @@ exports[`ListPage > matches the snapshot with rows 1`] = `
                         style="inset-inline-end: 0px;"
                       >
                         <div
-                          class="relative box-border flex h-full w-full items-center border-solid border-depth-black-4 min-h-14 px-4 py-2 gap-2.5 rounded-br-2xl min-w-0 flex-1"
+                          class="relative box-border flex h-full w-full border-solid border-depth-black-4 items-center min-h-14 px-4 py-2 gap-2.5 rounded-br-2xl min-w-0 flex-1"
                           data-slot="table-row-cell"
                           qa-test-id="table-row-cell"
                         >
@@ -1304,7 +1317,7 @@ exports[`ListPage > matches the snapshot with rows 1`] = `
                               tabindex="0"
                             >
                               <a
-                                class="relative isolate box-border flex shrink-0 items-center justify-center rounded-10 transition-colors duration-150 ease-out px-1.5 h-8 bg-depth-black-4 hover:bg-depth-black-8 focus:bg-depth-black-8 focus-visible:shadow-button-secondary data-[state=open]:bg-depth-black-8 aria-expanded:bg-depth-black-8 focus:outline-none text-text-sub cursor-pointer"
+                                class="relative isolate box-border flex shrink-0 items-center justify-center rounded-10 transition-colors duration-150 ease-out px-1.5 h-8 bg-depth-black-4 hover:bg-depth-black-8 focus:bg-depth-black-8 focus-visible:shadow-outline-primary data-[state=open]:bg-depth-black-8 aria-expanded:bg-depth-black-8 focus:outline-none text-text-sub cursor-pointer"
                                 href="/clusters/cluster-local"
                                 role="button"
                                 tabindex="0"

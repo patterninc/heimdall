@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"strings"
-	"sync"
 
 	"github.com/patterninc/heimdall/internal/pkg/database"
 	pkgcontext "github.com/patterninc/heimdall/pkg/context"
@@ -28,7 +27,7 @@ type postgresClusterContext struct {
 }
 
 type postgresCommandContext struct {
-	mu sync.Mutex
+	// mu sync.Mutex // unused
 }
 
 // New creates a new PostgreSQL plugin handler.
@@ -121,9 +120,9 @@ func (p *postgresCommandContext) executeAsyncQueries(db *database.Database, quer
 				Name: "error",
 				Type: column.Type("string"),
 			}},
-			Data: [][]any{{fmt.Sprintf("Async PostgreSQL connection error: %v", err)}},
+			Data: [][]any{{fmt.Sprintf("async PostgreSQL connection error: %v", err)}},
 		}
-		return fmt.Errorf("Async PostgreSQL connection error: %v", err)
+		return fmt.Errorf("async PostgreSQL connection error: %w", err)
 	}
 	defer sess.Close()
 
@@ -134,9 +133,9 @@ func (p *postgresCommandContext) executeAsyncQueries(db *database.Database, quer
 				Name: "error",
 				Type: column.Type("string"),
 			}},
-			Data: [][]any{{fmt.Sprintf("Async PostgreSQL query execution error: %v", err)}},
+			Data: [][]any{{fmt.Sprintf("async PostgreSQL query execution error: %v", err)}},
 		}
-		return fmt.Errorf("Async PostgreSQL query execution error: %v", err)
+		return fmt.Errorf("async PostgreSQL query execution error: %w", err)
 	}
 
 	j.Result = &result.Result{
