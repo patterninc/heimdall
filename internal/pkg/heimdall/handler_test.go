@@ -77,6 +77,19 @@ func TestApplyQuery(t *testing.T) {
 			want: queryPayload{User: testUser},
 		},
 		{
+			name:   `writes ignore the query, keep the body`,
+			method: http.MethodPut, target: `/api/v1/command/a?id=b&name=from-query`,
+			vars: map[string]string{`id`: `a`}, user: testUser,
+			body: queryPayload{Name: `from body`},
+			want: queryPayload{ID: `a`, Name: `from body`, User: testUser},
+		},
+		{
+			name:   `path wins over the query on reads`,
+			method: http.MethodGet, target: `/api/v1/command/a?id=b&name=n1`,
+			vars: map[string]string{`id`: `a`},
+			want: queryPayload{ID: `a`, Name: `n1`},
+		},
+		{
 			name:   `read without a caller`,
 			method: http.MethodGet, target: `/api/v1/jobs`,
 			body: queryPayload{User: `mallory@heimdall`},
@@ -103,44 +116,24 @@ func TestApplyQuery(t *testing.T) {
 	}
 }
 
-// WHAT: path variables win over query parameters. In handler.go applyQuery, merge the URL query
-// into a fresh map first, then the path vars, then the caller:
-//
-//	values := map[string]string{}
-//	for k, vs := range r.URL.Query() { for _, v := range vs { values[k] = v } }
-//	for k, v := range mux.Vars(r) { values[k] = v }
-//	values[jsonUserKey] = username
-//
-// WHY: today the query is applied on top of the path vars, so PUT /api/v1/command/a?id=b upserts
-// command b, and GET /api/v1/job/a?id=b reads job b. Anything that trusts the path (access logs,
-// a proxy rule, Phase 3 per-object authorization) sees one object while another is changed.
-func TestWantPathVariablesWinOverQuery(t *testing.T) {
-	t.Skip("want: path variables win over query parameters")
-
+// The path always names the object. The query used to be applied on top of the path vars, so
+// GET /api/v1/job/a?id=b read job b, and anything trusting the path (access logs, a proxy rule,
+// per-object authorization) saw one object while another was used.
+func TestPathVariablesWinOverQuery(t *testing.T) {
 	var got queryPayload
-	r := newQueryRequest(http.MethodPut, `/api/v1/command/a?id=b`, map[string]string{`id`: `a`}, testUser)
+	r := newQueryRequest(http.MethodGet, `/api/v1/job/a?id=b`, map[string]string{`id`: `a`}, testUser)
 	if err := applyQuery(&got, r); err != nil {
 		t.Fatalf("applyQuery: %v", err)
 	}
 	if got.ID != `a` {
-		t.Errorf("PUT /command/a?id=b targets %q, want a", got.ID)
+		t.Errorf("GET /job/a?id=b targets %q, want a", got.ID)
 	}
 }
 
-// WHAT: writes take their fields from the JSON body and the path only. In handler.go applyQuery,
-// merge r.URL.Query() only for GET (filters and paging live there); no write endpoint reads one:
-//
-//	if r.Method == http.MethodGet {
-//		for k, vs := range r.URL.Query() { ... }
-//	}
-//
-// WHY: any field can be mass-assigned through the URL on a write. POST /api/v1/job?canceled_by=x&error=y
-// stores both, because insertJob writes j.CanceledBy and j.Error as given (job_dal.go). The
-// planned fix for body mass assignment (explicit request types) doesn't cover this path unless
-// the query merge goes too.
-func TestWantWritesIgnoreQueryParameters(t *testing.T) {
-	t.Skip("want: writes ignore query parameters")
-
+// Writes take their fields from the JSON body, the path and the caller, never the query: any field
+// used to be settable through the URL (POST /api/v1/job?canceled_by=x&error=y stored both, and
+// PUT /api/v1/command/a?id=b wrote command b).
+func TestWritesIgnoreQueryParameters(t *testing.T) {
 	var got job.Job
 	r := newQueryRequest(http.MethodPost, `/api/v1/job?canceled_by=mallory&error=fake`, nil, testUser)
 	if err := applyQuery(&got, r); err != nil {

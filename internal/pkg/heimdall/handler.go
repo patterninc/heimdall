@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"time"
 
@@ -136,15 +137,17 @@ func payloadHandler[T any](fn func(context.Context, *T) (any, error)) http.Handl
 
 func applyQuery[T any](obj *T, r *http.Request) error {
 
-	// let's get the vars
-	vars := mux.Vars(r)
-
-	// let's apply URL query
-	for k, values := range r.URL.Query() {
-		for _, v := range values {
-			vars[k] = v
+	// build a fresh map, lowest precedence first, so the path always names the object: the query
+	// (GET only: filters and paging; writes take their fields from the body), then the path vars
+	vars := map[string]string{}
+	if r.Method == http.MethodGet {
+		for k, values := range r.URL.Query() {
+			for _, v := range values {
+				vars[k] = v
+			}
 		}
 	}
+	maps.Copy(vars, mux.Vars(r))
 
 	// inject caller's username
 	// we want this to be the last assignment to overwrite anything user passes
