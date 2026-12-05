@@ -131,25 +131,10 @@ func TestRenderTemplateErrors(t *testing.T) {
 	}
 }
 
-// WHAT: Render must not share a template between calls. In filter.go, drop the package-level
-// queryTemplateParser / sliceTemplateParser and parse per call, or cache parsed templates by text:
-//
-//	var parsedTemplates sync.Map // template text -> *template.Template
-//	func parse(text string) (*template.Template, error) {
-//		if t, ok := parsedTemplates.Load(text); ok { return t.(*template.Template), nil }
-//		t, err := template.New(``).Parse(text)
-//		if err != nil { return nil, err }
-//		parsedTemplates.Store(text, t)
-//		return t, nil
-//	}
-//
-// WHY: every call Parses into the same *template.Template and then Executes it. Two concurrent
-// list requests (GET /jobs and GET /commands) race on it, and one can execute the other's query
-// text: the client gets rows from the wrong table, or a query with the wrong placeholders.
-// Production serves requests concurrently, so this is live, not theoretical.
-func TestWantFilterRenderConcurrent(t *testing.T) {
-	t.Skip("want: concurrent Render calls don't share a template")
-
+// Concurrent list requests (GET /jobs and GET /commands) render different query templates at the
+// same time. Render used to Parse into one shared *template.Template, so a request could execute
+// another endpoint's query: rows from the wrong table, or the wrong placeholders. Run with -race.
+func TestFilterRenderConcurrent(t *testing.T) {
 	var wg sync.WaitGroup
 	start := make(chan struct{})
 	for i := range 50 {
