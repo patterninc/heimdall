@@ -6,8 +6,10 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/babourine/x/pkg/set"
 
@@ -45,13 +47,17 @@ func (fakeHandler) Execute(context.Context, *plugin.Runtime, *job.Job, *cluster.
 
 func (fakeHandler) Cleanup(context.Context, string, *cluster.Cluster) error { return nil }
 
-// fakeChecker is a command plugin whose health check returns err.
+// fakeChecker is a command plugin whose health check takes delay, then returns err.
 type fakeChecker struct {
 	fakeHandler
-	err error
+	err   error
+	delay time.Duration
 }
 
-func (c fakeChecker) HealthCheck(context.Context, *cluster.Cluster) error { return c.err }
+func (c fakeChecker) HealthCheck(context.Context, *cluster.Cluster) error {
+	time.Sleep(c.delay)
+	return c.err
+}
 
 // testSetup describes the one command and one cluster a test server gets.
 type testSetup struct {
@@ -314,5 +320,67 @@ func TestWantMalformedBodyReturns400(t *testing.T) {
 	h := newTestHeimdall(t, testSetup{auth: fakeAuth{user: testUser}})
 	if rec := serve(t, h, http.MethodPost, `/api/v1/job`, `{"name":`); rec.Code != http.StatusBadRequest {
 		t.Errorf("POST with a malformed body: status %d, want 400; body: %s", rec.Code, rec.Body)
+	}
+}
+
+// WHAT: request bodies are capped; an oversized one is refused with 413 before it's read in full.
+// In internal/pkg/heimdall/handler.go payloadHandler, with a new server setting:
+//
+//	// server.Server: MaxRequestBytes int64 `yaml:"max_request_bytes"` (default 1 MiB)
+//	r.Body = http.MaxBytesReader(w, r.Body, maxRequestBytes)
+//	data, err := io.ReadAll(r.Body)
+//	// statusForError: if _, ok := errors.AsType[*http.MaxBytesError](err); ok { return http.StatusRequestEntityTooLarge }
+//
+// WHY: payloadHandler does io.ReadAll(r.Body) with no limit, and the server only has timeouts.
+// One client, authenticated or not (the body is read before the caller check), can make the
+// server buffer as much memory as it can send within the read timeout, and a few in parallel
+// can take the process down.
+func TestWantRequestBodyLimited(t *testing.T) {
+	t.Skip("want: oversized request bodies are refused with 413")
+
+	h := newTestHeimdall(t, testSetup{auth: fakeAuth{user: testUser}})
+	// valid JSON whose criteria match nothing, so today's path never reaches the (nil) database
+	body := `{"name":"j","command_criteria":["type:nope"],"description":"` + strings.Repeat(`x`, 2<<20) + `"}`
+	if rec := serve(t, h, http.MethodPost, `/api/v1/job`, body); rec.Code != http.StatusRequestEntityTooLarge {
+		t.Errorf("POST with a 2 MiB body: status %d, want 413", rec.Code)
+	}
+}
+
+// WHAT: payload_handler latency is recorded once per request, measuring that request. In
+// handler.go payloadHandler, the timer moves inside the returned handler:
+//
+//	return func(w http.ResponseWriter, r *http.Request) {
+//		defer payloadHandlerMethod.RecordLatency(time.Now()) // today: one level up, at construction
+//		...
+//
+// This lands with the planned move to github.com/babourine/x/pkg/telemetry: create the Method
+// once, call `defer m.Latency(time.Now())` inside the closure. That migration also replaces
+// observedLatencies (which parses hladush/go-telemetry's console output) with a /metrics scrape:
+// the ..._duration_microseconds histogram count +1 per request, sum >= 50000.
+//
+// WHY: the defer runs when payloadHandler(...) is called, which is while the router is built.
+// Every route records one ~0ms observation at startup and nothing per request, so the
+// payload_handler latency metric has never measured a request: dashboards and latency alerts
+// built on it see a flat line however slow the API gets.
+func TestWantPayloadLatencyPerRequest(t *testing.T) {
+	t.Skip("want: payload_handler latency measures each request")
+	if emitter := os.Getenv(`METRICS_EMITTER`); emitter != `` && emitter != `console` {
+		t.Skipf("METRICS_EMITTER=%s: latency observations aren't on stdout", emitter)
+	}
+
+	h := newTestHeimdall(t, testSetup{handler: fakeChecker{delay: 50 * time.Millisecond}, healthCheck: true})
+	router := h.router() // build outside the capture: construction-time observations don't count
+
+	out := captureStdout(t, func() {
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, `/api/v1/cluster/`+testClusterID+`/health`, nil))
+		if rec.Code != http.StatusOK {
+			t.Errorf("health: status %d; body: %s", rec.Code, rec.Body)
+		}
+	})
+
+	got := observedLatencies(t, out, `payload_handler_latency`)
+	if len(got) != 1 || got[0] < 50 {
+		t.Errorf("payload_handler latency observations for one 50ms request = %v (ms), want exactly one >= 50", got)
 	}
 }
