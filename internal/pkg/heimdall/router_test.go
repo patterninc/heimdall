@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/babourine/x/pkg/set"
+	"github.com/gorilla/mux"
 
 	"github.com/patterninc/heimdall/internal/pkg/auth"
 	"github.com/patterninc/heimdall/pkg/object/cluster"
@@ -267,20 +268,106 @@ func TestClusterHealth(t *testing.T) {
 	})
 }
 
-func TestRoutingErrors(t *testing.T) {
-	for _, path := range []string{
-		`/api/v1/no-such-endpoint`,
-		`/api/v1/job/some-id/passwd`, // file not in the stdout/stderr/result allowlist
+// TestRouteTable pins which route every API request resolves to, without calling handlers (so no
+// database is needed). It covers each route plus the web UI's calls (web/src/app/api).
+func TestRouteTable(t *testing.T) {
+	router := newTestHeimdall(t, testSetup{}).router()
+
+	for _, tt := range []struct{ method, path, route string }{
+		{http.MethodGet, `/api/v1/job/statuses`, `/api/v1/job/statuses`},
+		{http.MethodGet, `/api/v1/job/j1/status`, `/api/v1/job/{id}/status`},
+		{http.MethodPost, `/api/v1/job/j1/cancel`, `/api/v1/job/{id}/cancel`},
+		{http.MethodGet, `/api/v1/job/j1/stdout`, `/api/v1/job/{id}/{file}`},
+		{http.MethodGet, `/api/v1/job/j1/stderr`, `/api/v1/job/{id}/{file}`},
+		{http.MethodGet, `/api/v1/job/j1/result`, `/api/v1/job/{id}/{file}`},
+		{http.MethodGet, `/api/v1/job/j1`, `/api/v1/job/{id}`},
+		{http.MethodGet, `/api/v1/jobs`, `/api/v1/jobs`},
+		{http.MethodGet, `/api/v1/jobs?name=j1&limit=10`, `/api/v1/jobs`},
+		{http.MethodPost, `/api/v1/job`, `/api/v1/job`},
+		{http.MethodGet, `/api/v1/command/statuses`, `/api/v1/command/statuses`},
+		{http.MethodGet, `/api/v1/command/c1/status`, `/api/v1/command/{id}/status`},
+		{http.MethodPut, `/api/v1/command/c1/status`, `/api/v1/command/{id}/status`},
+		{http.MethodPut, `/api/v1/command/c1`, `/api/v1/command/{id}`},
+		{http.MethodGet, `/api/v1/command/c1`, `/api/v1/command/{id}`},
+		{http.MethodGet, `/api/v1/commands`, `/api/v1/commands`},
+		{http.MethodGet, `/api/v1/cluster/statuses`, `/api/v1/cluster/statuses`},
+		{http.MethodGet, `/api/v1/clusters/health`, `/api/v1/clusters/health`},
+		{http.MethodGet, `/api/v1/cluster/k1/health`, `/api/v1/cluster/{id}/health`},
+		{http.MethodGet, `/api/v1/cluster/k1/status`, `/api/v1/cluster/{id}/status`},
+		{http.MethodPut, `/api/v1/cluster/k1/status`, `/api/v1/cluster/{id}/status`},
+		{http.MethodPut, `/api/v1/cluster/k1`, `/api/v1/cluster/{id}`},
+		{http.MethodGet, `/api/v1/cluster/k1`, `/api/v1/cluster/{id}`},
+		{http.MethodGet, `/api/v1/clusters`, `/api/v1/clusters`},
 	} {
-		t.Run(strings.TrimPrefix(path, `/api/v1/`), func(t *testing.T) {
-			h := newTestHeimdall(t, testSetup{})
-			rec := serve(t, h, http.MethodGet, path, ``)
+		t.Run(tt.method+` `+tt.path, func(t *testing.T) {
+			var match mux.RouteMatch
+			if !router.Match(httptest.NewRequest(tt.method, tt.path, nil), &match) || match.MatchErr != nil {
+				t.Fatalf("no route (match error: %v)", match.MatchErr)
+			}
+			if got, err := match.Route.GetPathTemplate(); err != nil || got != tt.route {
+				t.Errorf("route = %q (err %v), want %q", got, err, tt.route)
+			}
+		})
+	}
+}
+
+// API routes match exact paths: a typo or an extra path segment is an error, never a call to the
+// nearest handler (POST /jobs used to submit a job; PUT /command/x/anything reached submitCommand).
+// Every API error is JSON, so none of these fall through to the web UI proxy.
+func TestRoutingErrors(t *testing.T) {
+	for _, tt := range []struct {
+		method, path string
+		want         int // 0: any error status
+	}{
+		{http.MethodGet, `/api/v1/no-such-endpoint`, http.StatusNotFound},
+		{http.MethodGet, `/api/v1/jobsXYZ`, http.StatusNotFound},
+		{http.MethodGet, `/api/v1/clusters/`, http.StatusNotFound},
+		{http.MethodGet, `/api/v1/job/j1/stdout/extra`, http.StatusNotFound},
+		{http.MethodPut, `/api/v1/command/c1/anything`, http.StatusNotFound},
+		{http.MethodPost, `/api/v1/jobs`, http.StatusNotFound}, // wrong method: 404, see router()
+		{http.MethodDelete, `/api/v1/job/j1`, http.StatusNotFound},
+		{http.MethodGet, `/api/v1/job/some-id/passwd`, 0}, // file not in the stdout/stderr/result allowlist
+	} {
+		t.Run(tt.method+` `+tt.path, func(t *testing.T) {
+			h := newTestHeimdall(t, testSetup{auth: fakeAuth{user: testUser}})
+			rec := serve(t, h, tt.method, tt.path, ``)
 			apiError(t, rec)
-			if rec.Code < 400 {
+			switch {
+			case tt.want != 0 && rec.Code != tt.want:
+				t.Errorf("status %d, want %d", rec.Code, tt.want)
+			case rec.Code < 400:
 				t.Errorf("status %d, want an error", rec.Code)
 			}
 		})
 	}
+}
+
+// WHAT: a known API path called with the wrong method returns 405 with an Allow header. Planned
+// for Phase 2: replace gorilla/mux with the standard library's ServeMux, which has method patterns
+// since Go 1.22 and answers 405 + Allow itself:
+//
+//	api := http.NewServeMux()
+//	api.HandleFunc("GET /api/v1/jobs", payloadHandler(h.getJobs))
+//	api.HandleFunc("POST /api/v1/job", payloadHandler(h.submitJob))
+//	api.HandleFunc("GET /api/v1/job/{id}", payloadHandler(h.getJob)) // r.PathValue("id") replaces mux.Vars
+//	// wrap api so its plain-text 404/405 bodies become JSON API errors
+//
+// WHY: 405 + Allow is the HTTP convention (RFC 9110 15.5.6): it tells a client the path is right and
+// which methods it takes, where 404 sends them hunting for a typo in the path. Fix 4 had to settle
+// for 404 because gorilla/mux 1.8.1 subrouters drop the method mismatch (each later route's
+// inherited /api/v1 matcher clears it). The move also removes a dependency.
+func TestWantWrongMethodReturns405(t *testing.T) {
+	t.Skip("want: wrong method on a known API path returns 405 with Allow")
+
+	h := newTestHeimdall(t, testSetup{auth: fakeAuth{user: testUser}})
+	rec := serve(t, h, http.MethodPost, `/api/v1/jobs`, ``)
+	if rec.Code != http.StatusMethodNotAllowed {
+		t.Errorf("POST /api/v1/jobs: status %d, want 405", rec.Code)
+	}
+	if allow := rec.Header().Get(`Allow`); !strings.Contains(allow, http.MethodGet) {
+		t.Errorf("POST /api/v1/jobs: Allow %q, want it to list GET", allow)
+	}
+	apiError(t, rec)
 }
 
 // WHAT: when the auth plugin returns an error, the request is rejected with 401, reads included.

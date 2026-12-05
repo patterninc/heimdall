@@ -35,41 +35,22 @@ func TestWantSubmitJobIgnoresClientStatus(t *testing.T) {
 	}
 }
 
-// WHAT: API routes must match exact paths, not prefixes. In internal/pkg/heimdall/heimdall.go:
-//
-//	apiRouter.Methods(methodPOST).Path(`/job`).HandlerFunc(payloadHandler(h.submitJob))
-//	// ...and Path instead of PathPrefix for every other API route
-//
-// WHY: with PathPrefix, POST /api/v1/jobs (or /jobsXYZ) matches `/job` and submits a job.
-// A typo in a client turns into a real job instead of a 404/405.
-func TestWantExactRouteMatching(t *testing.T) {
-	t.Skip("want: API routes match exact paths")
-	c := newClient(t)
-
-	status, data := c.do(t, http.MethodPost, `/jobs`, pingJob(uniqueName(t)))
-	if status != http.StatusNotFound && status != http.StatusMethodNotAllowed {
-		t.Errorf("POST /jobs: status %d, want 404 or 405; body: %s", status, data)
-	}
-}
-
-// WHAT: unknown endpoints, job, command and cluster ids, and job files return 404. In
-// internal/pkg/heimdall:
+// WHAT: unknown job, command and cluster ids, and job files return 404 (unknown endpoints already
+// do: TestExactRouteMatching). In internal/pkg/heimdall:
 //
 //	// handler.go statusForError
 //	case errors.Is(err, ErrUnknownJobID), errors.Is(err, ErrUnknownCommandID),
-//		errors.Is(err, ErrUnknownClusterID), errors.Is(err, ErrUnknownEndpoint), errors.Is(err, ErrFileNotFound):
+//		errors.Is(err, ErrUnknownClusterID), errors.Is(err, ErrFileNotFound):
 //		return http.StatusNotFound
-//	// heimdall.go catch-all: writeAPIError(w, fmt.Errorf("%w: %s %s", ErrUnknownEndpoint, r.Method, r.URL.Path), nil)
 //	// job.go getJobFile: fmt.Errorf("%w: %s", ErrFileNotFound, filename)
 //
 // WHY: all of these return 500 today. Clients and alerting can't tell "you asked for
 // something that doesn't exist" from "the server is broken", and 5xx alerts fire on typos.
 func TestWantNotFoundReturns404(t *testing.T) {
-	t.Skip("want: unknown endpoints, ids and files return 404")
+	t.Skip("want: unknown ids and files return 404")
 	c := newClient(t)
 
 	for _, path := range []string{
-		`/no-such-endpoint`,
 		`/job/00000000-0000-0000-0000-000000000000`,
 		`/job/00000000-0000-0000-0000-000000000000/stdout`,
 		`/job/00000000-0000-0000-0000-000000000000/no-such-file`,

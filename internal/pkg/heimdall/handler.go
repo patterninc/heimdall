@@ -24,6 +24,7 @@ const (
 
 var (
 	ErrNoCaller          = fmt.Errorf(`cannot identify caller -- access denied`)
+	ErrUnknownEndpoint   = fmt.Errorf(`unknown endpoint`)
 	payloadHandlerMethod = telemetry.NewMethod("payload_handler", "heimdall")
 )
 
@@ -57,7 +58,7 @@ func statusForError(err error) int {
 		return http.StatusForbidden
 	case errors.Is(err, ErrNoCaller):
 		return http.StatusUnauthorized
-	case errors.Is(err, ErrResultNotReady):
+	case errors.Is(err, ErrResultNotReady), errors.Is(err, ErrUnknownEndpoint):
 		return http.StatusNotFound
 	case errors.As(err, &tooLarge):
 		return http.StatusRequestEntityTooLarge
