@@ -96,6 +96,7 @@ func newTestHeimdall(t *testing.T, s testSetup) *Heimdall {
 	}
 
 	h := &Heimdall{
+		Server:          New().Server, // production defaults
 		Commands:        command.Commands{cmd.ID: cmd},
 		Clusters:        cluster.Clusters{cl.ID: cl},
 		commandHandlers: map[string]plugin.Handler{cmd.ID: handler},
@@ -323,26 +324,45 @@ func TestWantMalformedBodyReturns400(t *testing.T) {
 	}
 }
 
-// WHAT: request bodies are capped; an oversized one is refused with 413 before it's read in full.
-// In internal/pkg/heimdall/handler.go payloadHandler, with a new server setting:
-//
-//	// server.Server: MaxRequestBytes int64 `yaml:"max_request_bytes"` (default 1 MiB)
-//	r.Body = http.MaxBytesReader(w, r.Body, maxRequestBytes)
-//	data, err := io.ReadAll(r.Body)
-//	// statusForError: if _, ok := errors.AsType[*http.MaxBytesError](err); ok { return http.StatusRequestEntityTooLarge }
-//
-// WHY: payloadHandler does io.ReadAll(r.Body) with no limit, and the server only has timeouts.
-// One client, authenticated or not (the body is read before the caller check), can make the
-// server buffer as much memory as it can send within the read timeout, and a few in parallel
-// can take the process down.
-func TestWantRequestBodyLimited(t *testing.T) {
-	t.Skip("want: oversized request bodies are refused with 413")
+// API request bodies are capped at server.max_request_bytes: one client used to be able to make
+// the server buffer as much as it could send. At the cap a request behaves like any other; one
+// byte over gets 413 before the handler sees it.
+func TestRequestBodyLimited(t *testing.T) {
+	// submitBody is a valid job request of exactly n bytes whose criteria match no command,
+	// so it is rejected before the (nil) database either way.
+	submitBody := func(n int) string {
+		prefix, suffix := `{"name":"j","command_criteria":["type:nope"],"description":"`, `"}`
+		return prefix + strings.Repeat(`x`, n-len(prefix)-len(suffix)) + suffix
+	}
 
-	h := newTestHeimdall(t, testSetup{auth: fakeAuth{user: testUser}})
-	// valid JSON whose criteria match nothing, so today's path never reaches the (nil) database
-	body := `{"name":"j","command_criteria":["type:nope"],"description":"` + strings.Repeat(`x`, 2<<20) + `"}`
-	if rec := serve(t, h, http.MethodPost, `/api/v1/job`, body); rec.Code != http.StatusRequestEntityTooLarge {
-		t.Errorf("POST with a 2 MiB body: status %d, want 413", rec.Code)
+	tests := []struct {
+		name     string
+		limit    int64 // server.max_request_bytes; 0 means unset
+		size     int
+		tooLarge bool
+	}{
+		{name: `at the configured cap`, limit: 1024, size: 1024},
+		{name: `over the configured cap`, limit: 1024, size: 1025, tooLarge: true},
+		{name: `at the default cap`, size: defaultMaxRequestBytes},
+		{name: `over the default cap`, size: defaultMaxRequestBytes + 1, tooLarge: true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			h := newTestHeimdall(t, testSetup{auth: fakeAuth{user: testUser}})
+			h.Server.MaxRequestBytes = tt.limit
+			baseline := serve(t, h, http.MethodPost, `/api/v1/job`, submitBody(200))
+
+			rec := serve(t, h, http.MethodPost, `/api/v1/job`, submitBody(tt.size))
+			switch {
+			case tt.tooLarge && rec.Code != http.StatusRequestEntityTooLarge:
+				t.Errorf("%d-byte body: status %d, want 413", tt.size, rec.Code)
+			case tt.tooLarge && apiError(t, rec) == ``:
+				t.Errorf("%d-byte body: 413 without a JSON error; body: %s", tt.size, rec.Body)
+			case !tt.tooLarge && rec.Code != baseline.Code:
+				t.Errorf("%d-byte body: status %d, want %d like a small body", tt.size, rec.Code, baseline.Code)
+			}
+		})
 	}
 }
 

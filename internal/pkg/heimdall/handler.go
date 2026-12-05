@@ -51,6 +51,7 @@ func writeAPIError(w http.ResponseWriter, err error, obj any) {
 }
 
 func statusForError(err error) int {
+	var tooLarge *http.MaxBytesError
 	switch {
 	case errors.Is(err, ErrCallerNotAllowed):
 		return http.StatusForbidden
@@ -58,9 +59,25 @@ func statusForError(err error) int {
 		return http.StatusUnauthorized
 	case errors.Is(err, ErrResultNotReady):
 		return http.StatusNotFound
+	case errors.As(err, &tooLarge):
+		return http.StatusRequestEntityTooLarge
 	default:
 		return http.StatusInternalServerError
 	}
+}
+
+// limitRequestBody caps request bodies at server.max_request_bytes. Reading past the cap fails
+// with *http.MaxBytesError, which statusForError maps to 413. A zero or negative setting falls
+// back to the default, so a partial server block in the config can't switch the cap off.
+func (h *Heimdall) limitRequestBody(next http.Handler) http.Handler {
+	limit := h.Server.MaxRequestBytes
+	if limit <= 0 {
+		limit = defaultMaxRequestBytes
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		r.Body = http.MaxBytesReader(w, r.Body, limit)
+		next.ServeHTTP(w, r)
+	})
 }
 
 func payloadHandler[T any](fn func(context.Context, *T) (any, error)) http.HandlerFunc {

@@ -59,6 +59,9 @@ const (
 	defaultCleanInterval     = 60   // seconds
 	defaultShutdownTimeout   = 30   // seconds
 	shutdownTimeoutEnvVar    = `HEIMDALL_SHUTDOWN_TIMEOUT`
+
+	// API request bodies above this get 413; heimdall's largest expected body is ~100 KiB
+	defaultMaxRequestBytes = 1 << 20
 )
 
 type Heimdall struct {
@@ -90,6 +93,7 @@ func New() *Heimdall {
 			WriteTimeout:      defaultWriteTimeout,
 			IdleTimeout:       defaultIdleTimeout,
 			ReadHeaderTimeout: defaultReadHeaderTimeout,
+			MaxRequestBytes:   defaultMaxRequestBytes,
 		},
 		Janitor: &janitor.Janitor{
 			Keepalive:     defaultJanitorKeepalive,
@@ -319,6 +323,7 @@ func (h *Heimdall) router() *mux.Router {
 
 	// set API routes
 	apiRouter := router.PathPrefix(defaultAPIPrefix).Subrouter()
+	apiRouter.Use(h.limitRequestBody)
 
 	// job(s) endpoints...
 	apiRouter.Methods(methodGET).PathPrefix(`/job/statuses`).HandlerFunc(payloadHandler(h.getJobStatuses))
