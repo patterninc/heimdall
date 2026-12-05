@@ -3,8 +3,11 @@ package context
 import (
 	"encoding/json"
 	"reflect"
+	"strings"
 	"sync"
 	"testing"
+
+	"gopkg.in/yaml.v3"
 )
 
 // marshal returns c's JSON as a generic value, the way an API client sees it.
@@ -210,5 +213,35 @@ func TestWantRedactsCommonSecretNames(t *testing.T) {
 		if got[key] != redactedValue {
 			t.Errorf("%s = %v, want %s", key, got[key], redactedValue)
 		}
+	}
+}
+
+// YAML output (heimdall print) redacts with the same rules as the JSON API: built-in keys, at any
+// depth, and keys registered through AddSensitiveKeys.
+func TestMarshalYAMLRedacts(t *testing.T) {
+	AddSensitiveKeys([]string{`ctxtest_yaml_secret`})
+	c := Context{
+		`host`:                `db.local`,
+		`password`:            `pw-top`,
+		`nested`:              map[string]any{`token`: `tok-nested`, `port`: 5432},
+		`list`:                []any{map[string]any{`private_key`: `key-in-list`}},
+		`ctxtest_yaml_secret`: `custom-value`,
+	}
+	out, err := yaml.Marshal(c)
+	if err != nil {
+		t.Fatalf("yaml.Marshal: %v", err)
+	}
+	for _, secret := range []string{`pw-top`, `tok-nested`, `key-in-list`, `custom-value`} {
+		if strings.Contains(string(out), secret) {
+			t.Errorf("YAML contains %q:\n%s", secret, out)
+		}
+	}
+	for _, kept := range []string{`db.local`, `5432`} {
+		if !strings.Contains(string(out), kept) {
+			t.Errorf("YAML lacks %q:\n%s", kept, out)
+		}
+	}
+	if c[`password`] != `pw-top` {
+		t.Errorf("MarshalYAML changed the context itself: password = %v", c[`password`])
 	}
 }

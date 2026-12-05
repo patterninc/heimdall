@@ -65,7 +65,8 @@ func runPrint(t *testing.T) string {
 func TestPrintRoundTrips(t *testing.T) {
 	var got struct {
 		Database struct {
-			MaxOpenConns int `yaml:"max_open_conns"`
+			ConnectionString string `yaml:"connection_string"`
+			MaxOpenConns     int    `yaml:"max_open_conns"`
 		} `yaml:"database"`
 		Clusters map[string]struct {
 			Version string         `yaml:"version"`
@@ -80,28 +81,20 @@ func TestPrintRoundTrips(t *testing.T) {
 	if got.Database.MaxOpenConns != 7 {
 		t.Errorf("database.max_open_conns = %d, want 7", got.Database.MaxOpenConns)
 	}
+	if !strings.Contains(got.Database.ConnectionString, `@127.0.0.1:5433/heimdall`) {
+		t.Errorf("database.connection_string = %q, want the host and database still visible", got.Database.ConnectionString)
+	}
 	cl, found := got.Clusters[`print-cluster-0.0.1`]
 	if !found || cl.Version != `0.0.1` || cl.Context[`host`] != `db.local` {
 		t.Errorf("clusters = %+v, want print-cluster-0.0.1 with version 0.0.1 and context host db.local", got.Clusters)
 	}
 }
 
-// WHAT: `heimdall print` redacts secrets the same way the JSON API does. In pkg/context, give
-// Context a YAML marshaller that reuses redactMap, and print the database DSN without its password:
-//
-//	func (c Context) MarshalYAML() (any, error) { return redactMap(c), nil }
-//	// database.Database: MarshalYAML prints ConnectionString via url.Parse(dsn).Redacted()
-//
-// (Nothing else YAML-marshals a Context: auth.go marshals its raw config map, not a Context.)
-// The same fix should cover RBAC (Ranger) credentials and add the missing
-// duration.Duration MarshalYAML, so print output can be loaded back.
-//
-// WHY: print is yaml.Marshal(h), and Context only redacts in MarshalJSON. Context passwords,
-// custom sensitive_context_keys values and the database password all print in plain text, and
-// print output is exactly what ends up in terminals, CI logs and support threads.
-func TestWantPrintRedactsSecrets(t *testing.T) {
-	t.Skip("want: heimdall print redacts secrets")
-
+// `heimdall print` redacts secrets the way the JSON API does. print is yaml.Marshal of the loaded
+// config, and only Context's JSON form used to redact, so context passwords, custom
+// sensitive_context_keys values and the database password printed in plain text: into terminals,
+// CI logs and support threads. (The Ranger client password is covered in package ranger.)
+func TestPrintRedactsSecrets(t *testing.T) {
 	out := runPrint(t)
 	for name, secret := range map[string]string{
 		`context password`:             printContextPassword,
