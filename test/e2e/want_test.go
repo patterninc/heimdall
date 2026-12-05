@@ -151,3 +151,25 @@ func TestWantBadCursorReturns400(t *testing.T) {
 
 	c.mustDo(t, http.MethodGet, `/jobs?cursor=not-a-cursor`, nil, http.StatusBadRequest)
 }
+
+// WHAT: a sync job is recorded before submit returns. In internal/pkg/heimdall/job.go submitJob:
+//
+//	err = h.runJob(ctx, j, command, cluster, false)
+//	if _, insertErr := h.insertJob(j, cluster.ID, command.ID); insertErr != nil {
+//		return j, errors.Join(err, fmt.Errorf("record sync job: %w", insertErr))
+//	}
+//	return j, err
+//
+// (today: `go h.insertJob(...)`, with the error dropped)
+//
+// WHY: the client gets a job id back before the job exists in the database, so an immediate
+// GET /job/{id} fails (TestSyncJob needs a retry), and if the insert fails the job's record is
+// lost silently: no history, no files listing, nothing to debug with. Phase 3 "fire-and-forget
+// insert for sync jobs".
+func TestWantSyncJobRecordedBeforeReturn(t *testing.T) {
+	t.Skip("want: a sync job is in the database when submit returns")
+	c := newClient(t)
+
+	done := c.submitJob(t, shellJob(uniqueName(t), `echo-sync`, `hello`))
+	c.mustDo(t, http.MethodGet, `/job/`+done.ID, nil, http.StatusOK)
+}

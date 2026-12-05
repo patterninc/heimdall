@@ -282,6 +282,35 @@ func (h *Heimdall) start(ctx context.Context) error {
 		return err
 	}
 
+	// on shutdown, stop claiming async jobs while sync requests drain
+	context.AfterFunc(ctx, func() {
+		fmt.Printf("shutdown: %v, draining, timeout %d seconds\n", context.Cause(ctx), h.ShutdownTimeout)
+		h.Pool.Stop()
+	})
+
+	timeout := time.Duration(h.ShutdownTimeout) * time.Second
+	if err := h.Server.Start(ctx, h.router(), timeout); err != nil {
+		return err
+	}
+	fmt.Println(`shutdown: http requests drained`)
+
+	waitCtx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+
+	if err := h.Pool.Wait(waitCtx); err != nil {
+		return fmt.Errorf("shutdown: async jobs: %w", err)
+	}
+	fmt.Println(`shutdown: async jobs drained`)
+
+	return nil
+
+}
+
+// router builds the HTTP handler: auth middleware, API routes, metrics, pprof (ENABLE_DEBUG=true),
+// the API catch-all, and the web UI proxy for everything else. Route order matters: mux matches
+// in registration order.
+func (h *Heimdall) router() *mux.Router {
+
 	// set routes
 	router := mux.NewRouter()
 
@@ -348,27 +377,7 @@ func (h *Heimdall) start(ctx context.Context) error {
 		}),
 	))
 
-	// on shutdown, stop claiming async jobs while sync requests drain
-	context.AfterFunc(ctx, func() {
-		fmt.Printf("shutdown: %v, draining, timeout %d seconds\n", context.Cause(ctx), h.ShutdownTimeout)
-		h.Pool.Stop()
-	})
-
-	timeout := time.Duration(h.ShutdownTimeout) * time.Second
-	if err := h.Server.Start(ctx, router, timeout); err != nil {
-		return err
-	}
-	fmt.Println(`shutdown: http requests drained`)
-
-	waitCtx, cancel := context.WithTimeout(context.Background(), timeout)
-	defer cancel()
-
-	if err := h.Pool.Wait(waitCtx); err != nil {
-		return fmt.Errorf("shutdown: async jobs: %w", err)
-	}
-	fmt.Println(`shutdown: async jobs drained`)
-
-	return nil
+	return router
 
 }
 
