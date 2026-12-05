@@ -51,6 +51,7 @@ SVC_SERVICE := heimdall
 DEV_CONF    ?= configs/local-cli.yaml
 DB_LIST     := assets/databases/heimdall/build/heimdall.lst
 DEV_API_URL ?= http://localhost:9090
+E2E_BASE_URL ?= http://localhost:9090
 
 CMD_DIRS    := $(wildcard cmd/*)
 EXES        := $(patsubst cmd/%, $(BIN_DIR)/%, $(CMD_DIRS))
@@ -206,7 +207,7 @@ test-cover: cover
 # ==============================================================================
 ##@ Docker stack
 # ==============================================================================
-.PHONY: docker-up docker-down docker-reset docker-logs docker-ps docker-smoke
+.PHONY: docker-up docker-down docker-reset docker-logs docker-ps docker-smoke test-e2e
 
 docker-up: ## Build and start postgres + heimdall (with UI); waits until healthy
 	$(COMPOSE) up --build -d --wait
@@ -225,6 +226,10 @@ docker-ps: ## Show stack containers
 
 docker-smoke: ## Smoke-test a running stack (BASE_URL to override)
 	@scripts/ci/smoke.sh
+
+# -count=1: never cache results from a live stack; no -race: the server runs in another process
+test-e2e: ## e2e API tests against a running stack (make docker-up first; E2E_BASE_URL to override)
+	HEIMDALL_E2E_BASE_URL=$(E2E_BASE_URL) $(GO) test -count=1 -v ./test/e2e/...
 
 # ==============================================================================
 ##@ Local dev (postgres in docker, heimdall from source)

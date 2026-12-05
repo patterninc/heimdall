@@ -1,0 +1,210 @@
+// Package e2e tests the heimdall HTTP API end to end, as a black box, against a running
+// stack (make docker-up, then make test-e2e). Tests skip unless HEIMDALL_E2E_BASE_URL is set.
+package e2e
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"strings"
+	"testing"
+	"time"
+)
+
+const (
+	baseURLEnvVar = `HEIMDALL_E2E_BASE_URL`
+	apiPrefix     = `/api/v1`
+	userHeader    = `X-Heimdall-User`
+	testUser      = `e2e@heimdall`
+
+	// ids from configs/local.yaml, loaded into the database at startup
+	pingCommandID      = `ping-0.0.1`
+	localhostClusterID = `localhost-0.0.1`
+
+	jobTimeout     = 90 * time.Second
+	pollInterval   = 2 * time.Second
+	requestTimeout = 30 * time.Second
+)
+
+// terminal job statuses, as the API spells them
+var terminalStatuses = map[string]bool{
+	`SUCCEEDED`: true,
+	`FAILED`:    true,
+	`KILLED`:    true,
+	`CANCELED`:  true,
+}
+
+// client calls the API as a given user; an empty user sends no caller header.
+type client struct {
+	baseURL string
+	user    string
+	http    *http.Client
+}
+
+// jobResponse holds the job fields the tests look at.
+type jobResponse struct {
+	ID     string `json:"id"`
+	Name   string `json:"name"`
+	User   string `json:"user"`
+	Status string `json:"status"`
+	Error  string `json:"error"`
+}
+
+// objectResponse holds the command and cluster fields the tests look at.
+type objectResponse struct {
+	ID      string `json:"id"`
+	Name    string `json:"name"`
+	Version string `json:"version"`
+	Status  string `json:"status"`
+}
+
+// listResponse is the envelope of the list endpoints (/commands, /clusters, /jobs).
+type listResponse[T any] struct {
+	Data []T `json:"data"`
+}
+
+// errorResponse is the body of every API error.
+type errorResponse struct {
+	Error string `json:"error"`
+	ID    string `json:"id"`
+}
+
+// newClient returns a client for testUser, or skips the test when no stack is configured.
+func newClient(t *testing.T) *client {
+	t.Helper()
+	baseURL := os.Getenv(baseURLEnvVar)
+	if baseURL == `` {
+		t.Skipf("%s is not set; run make docker-up, then make test-e2e", baseURLEnvVar)
+	}
+	return &client{
+		baseURL: strings.TrimRight(baseURL, `/`),
+		user:    testUser,
+		http:    &http.Client{Timeout: requestTimeout},
+	}
+}
+
+// as returns a copy of c that calls the API as user ("" for no caller header).
+func (c *client) as(user string) *client {
+	cp := *c
+	cp.user = user
+	return &cp
+}
+
+// do sends a request to an API path (without the /api/v1 prefix) and returns the status and body.
+func (c *client) do(t *testing.T, method, path string, body any) (int, []byte) {
+	t.Helper()
+
+	var reader io.Reader
+	if body != nil {
+		data, err := json.Marshal(body)
+		if err != nil {
+			t.Fatalf("marshal %s %s body: %v", method, path, err)
+		}
+		reader = bytes.NewReader(data)
+	}
+
+	req, err := http.NewRequest(method, c.baseURL+apiPrefix+path, reader)
+	if err != nil {
+		t.Fatalf("new request %s %s: %v", method, path, err)
+	}
+	if body != nil {
+		req.Header.Set(`Content-Type`, `application/json`)
+	}
+	if c.user != `` {
+		req.Header.Set(userHeader, c.user)
+	}
+
+	resp, err := c.http.Do(req)
+	if err != nil {
+		t.Fatalf("%s %s: %v", method, path, err)
+	}
+	defer resp.Body.Close()
+
+	data, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatalf("read %s %s response: %v", method, path, err)
+	}
+	return resp.StatusCode, data
+}
+
+// mustDo is do that fails the test unless the response status is want.
+func (c *client) mustDo(t *testing.T, method, path string, body any, want int) []byte {
+	t.Helper()
+	got, data := c.do(t, method, path, body)
+	if got != want {
+		t.Fatalf("%s %s: status %d, want %d; body: %s", method, path, got, want, data)
+	}
+	return data
+}
+
+// decode unmarshals a response body into T, failing the test on error.
+func decode[T any](t *testing.T, data []byte) T {
+	t.Helper()
+	var v T
+	if err := json.Unmarshal(data, &v); err != nil {
+		t.Fatalf("decode %T: %v; body: %s", v, err, data)
+	}
+	return v
+}
+
+// uniqueName returns a job name that won't collide with earlier runs against the same database.
+func uniqueName(t *testing.T) string {
+	return fmt.Sprintf("e2e-%s-%d", strings.ReplaceAll(t.Name(), `/`, `-`), time.Now().UnixNano())
+}
+
+// pingJob is the body of an async ping job on the local cluster.
+func pingJob(name string) map[string]any {
+	return map[string]any{
+		`name`:             name,
+		`version`:          `0.0.1`,
+		`command_criteria`: []string{`type:ping`},
+		`cluster_criteria`: []string{`type:localhost`},
+	}
+}
+
+// submitPing submits an async ping job and returns the API's response to the submit.
+func (c *client) submitPing(t *testing.T) jobResponse {
+	t.Helper()
+	j := decode[jobResponse](t, c.mustDo(t, http.MethodPost, `/job`, pingJob(uniqueName(t)), http.StatusOK))
+	if j.ID == `` {
+		t.Fatalf("job submit returned no id: %+v", j)
+	}
+	return j
+}
+
+// waitForJob polls a job's status until it is terminal and returns that status.
+func (c *client) waitForJob(t *testing.T, id string) jobResponse {
+	t.Helper()
+	deadline := time.Now().Add(jobTimeout)
+	for {
+		j := decode[jobResponse](t, c.mustDo(t, http.MethodGet, `/job/`+id+`/status`, nil, http.StatusOK))
+		if terminalStatuses[j.Status] {
+			return j
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("job %s still %q after %s", id, j.Status, jobTimeout)
+		}
+		time.Sleep(pollInterval)
+	}
+}
+
+// getWithRetry retries a GET until it returns 200. Job files are archived in the background
+// after the job finishes, so they can lag the terminal status by a moment.
+func (c *client) getWithRetry(t *testing.T, path string) []byte {
+	t.Helper()
+	var (
+		status int
+		data   []byte
+	)
+	for range 10 {
+		if status, data = c.do(t, http.MethodGet, path, nil); status == http.StatusOK {
+			return data
+		}
+		time.Sleep(time.Second)
+	}
+	t.Fatalf("GET %s: status %d after retries; body: %s", path, status, data)
+	return nil
+}
