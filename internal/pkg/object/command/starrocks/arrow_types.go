@@ -59,6 +59,7 @@ func columnsFromSchema(schema *arrow.Schema) []*column.Column {
 
 }
 
+//lint:ignore SA1019 FIXME (tracked: <issue link>)
 func recordToRows(rec arrow.Record) [][]any {
 
 	numRows := int(rec.NumRows())

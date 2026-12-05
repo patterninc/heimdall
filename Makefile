@@ -37,7 +37,7 @@ PKG           ?= ./...
 GO_TEST_FLAGS ?= -race
 
 # Pinned lint tool version (run via `go run`, so nothing is added to go.mod)
-STATICCHECK_VERSION ?= 2026.2.1
+STATICCHECK_VERSION ?= 2026.2.2
 # ANTLR-generated parser (regenerated from the grammar, never edited by hand)
 GENERATED_PKG := internal/pkg/sql/parser/trino/grammar
 # Generated code excluded from the coverage summary and ratchet
@@ -140,8 +140,8 @@ go-vet: ## go vet (generated parser: every check except "unreachable")
 	$(GO) vet $$($(GO) list ./... | grep -v '/$(GENERATED_PKG)$$')
 	$(GO) vet -unreachable=false ./$(GENERATED_PKG)
 
-go-lint: ## staticcheck (pinned via STATICCHECK_VERSION)
-	$(GO) run honnef.co/go/tools/cmd/staticcheck@$(STATICCHECK_VERSION) ./...
+go-lint: ## staticcheck (pinned via STATICCHECK_VERSION; skips the generated parser)
+	$(GO) run honnef.co/go/tools/cmd/staticcheck@$(STATICCHECK_VERSION) $$($(GO) list ./... | grep -v '/$(GENERATED_PKG)$$')
 
 go-fmt-check: ## Fail if any Go file is not gofmt-formatted
 	@out="$$(gofmt -l $$(git ls-files '*.go'))"; \

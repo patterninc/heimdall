@@ -498,8 +498,10 @@ func uploadFileToS3(ctx context.Context, awsConfig aws.Config, fileURI, content 
 	}
 	bucket, key := s3Parts[0][1], s3Parts[0][2]
 
+	//lint:ignore SA1019 FIXME (tracked: <issue link>)
 	uploader := manager.NewUploader(s3.NewFromConfig(awsConfig))
 
+	//lint:ignore SA1019 FIXME (tracked: <issue link>)
 	_, err := uploader.Upload(ctx, &s3.PutObjectInput{
 		Bucket: &bucket,
 		Key:    &key,

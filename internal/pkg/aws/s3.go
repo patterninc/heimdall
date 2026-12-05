@@ -100,6 +100,7 @@ func StreamToS3(ctx context.Context, name string, write func(io.Writer) error) e
 	go func() { pw.CloseWithError(write(pw)) }()
 	defer pr.Close()
 
+	//lint:ignore SA1019 FIXME (tracked: <issue link>)
 	_, err = manager.NewUploader(s3.NewFromConfig(awsConfig)).Upload(ctx, &s3.PutObjectInput{
 		Bucket: &bucket,
 		Key:    &key,

@@ -12,7 +12,6 @@ import (
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/config"
-	"github.com/aws/aws-sdk-go-v2/service/cloudwatchlogs"
 	"github.com/aws/aws-sdk-go-v2/service/ecs"
 	"github.com/aws/aws-sdk-go-v2/service/ecs/types"
 	smithy "github.com/aws/smithy-go"
@@ -106,9 +105,9 @@ type executionContext struct {
 	MaxFailCount    int               `json:"max_fail_count"`
 	Tags            map[string]string `json:"tags,omitempty"`
 
-	runtime       *plugin.Runtime
-	ecsClient     *ecs.Client
-	logsClient    *cloudwatchlogs.Client
+	runtime   *plugin.Runtime
+	ecsClient *ecs.Client
+	// logsClient    *cloudwatchlogs.Client // unused
 	taskDefARN    *string
 	tasks         map[string]*taskTracker
 	failureReason FailureReason
