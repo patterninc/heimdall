@@ -131,6 +131,10 @@ func apiError(t *testing.T, rec *httptest.ResponseRecorder) string {
 const testJobBody = `{"name":"j","version":"0.0.1","command_criteria":["type:test"],"cluster_criteria":["type:local"]}`
 
 func TestAuthMiddleware(t *testing.T) {
+	// the /metrics proxy targets 127.0.0.1$PROMETHEUS_ADDRESS; port 1 has no listener anywhere, so a
+	// scrape that gets past auth deterministically ends in 502
+	t.Setenv(`PROMETHEUS_ADDRESS`, `:1`)
+
 	tests := []struct {
 		name   string
 		auth   plugin.Auth
@@ -162,6 +166,14 @@ func TestAuthMiddleware(t *testing.T) {
 			auth:   fakeAuth{},
 			method: http.MethodGet, path: `/api/v1/clusters/health`,
 			want: http.StatusOK,
+		},
+		{
+			// a proxy may pass /metrics unauthenticated: no credentials is anonymous, not an error.
+			// 502 is the metrics proxy finding no exporter in tests: the scrape got past auth.
+			name:   `metrics scrape without credentials`,
+			auth:   fakeAuth{},
+			method: http.MethodGet, path: `/metrics`,
+			want: http.StatusBadGateway,
 		},
 	}
 
@@ -370,24 +382,27 @@ func TestWantWrongMethodReturns405(t *testing.T) {
 	apiError(t, rec)
 }
 
-// WHAT: when the auth plugin returns an error, the request is rejected with 401, reads included.
-// In internal/pkg/heimdall/auth.go:
-//
-//	username, err := h.Auth.GetUser(r)
-//	if err != nil {
-//		writeAPIError(w, fmt.Errorf("%w: %w", ErrNoCaller, err), nil)
-//		return
-//	}
-//
-// WHY: today the error is dropped (`// TODO: process error here...`) and the request carries on
-// as anonymous. Reads need no caller, so an expired or forged token still reads every job,
-// command and cluster. Phase 3 identity: "reject requests when the auth plugin errors".
-func TestWantAuthPluginErrorRejected(t *testing.T) {
-	t.Skip("want: auth plugin errors reject the request")
+// When the auth plugin rejects a request's credentials, the request gets 401 on every route, reads
+// and the web UI included. The middleware used to drop the error and carry on as anonymous, so a
+// rejected token still read everything. The plugin's error text must not reach the client.
+func TestAuthPluginErrorRejected(t *testing.T) {
+	const pluginErr = `token expired`
 
-	h := newTestHeimdall(t, testSetup{auth: fakeAuth{err: errors.New(`token expired`)}})
-	if rec := serve(t, h, http.MethodGet, `/api/v1/clusters/health`, ``); rec.Code != http.StatusUnauthorized {
-		t.Errorf("GET with a failing auth plugin: status %d, want 401; body: %s", rec.Code, rec.Body)
+	for _, tt := range []struct{ name, method, path, body string }{
+		{name: `API read`, method: http.MethodGet, path: `/api/v1/clusters/health`},
+		{name: `API write`, method: http.MethodPost, path: `/api/v1/job`, body: testJobBody},
+		{name: `web UI`, method: http.MethodGet, path: `/`},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			h := newTestHeimdall(t, testSetup{auth: fakeAuth{err: errors.New(pluginErr)}})
+			rec := serve(t, h, tt.method, tt.path, tt.body)
+			if rec.Code != http.StatusUnauthorized {
+				t.Errorf("%s %s: status %d, want 401; body: %s", tt.method, tt.path, rec.Code, rec.Body)
+			}
+			if msg := apiError(t, rec); strings.Contains(msg, pluginErr) {
+				t.Errorf("error %q leaks the plugin's error", msg)
+			}
+		})
 	}
 }
 
