@@ -16,7 +16,7 @@ func TestErrorsAreJSON(t *testing.T) {
 		`/job/00000000-0000-0000-0000-000000000000/stdout`,
 		`/job/00000000-0000-0000-0000-000000000000/no-such-file`,
 	} {
-		t.Run(path, func(t *testing.T) {
+		t.Run(pathName(path), func(t *testing.T) {
 			status, data := c.do(t, http.MethodGet, path, nil)
 			if status < 400 {
 				t.Fatalf("GET %s: status %d, want an error; body: %s", path, status, data)

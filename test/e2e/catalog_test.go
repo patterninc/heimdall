@@ -49,7 +49,7 @@ func TestStatuses(t *testing.T) {
 	c := newClient(t)
 
 	for _, path := range []string{`/job/statuses`, `/command/statuses`, `/cluster/statuses`} {
-		t.Run(path, func(t *testing.T) {
+		t.Run(pathName(path), func(t *testing.T) {
 			statuses := decode[[]any](t, c.mustDo(t, http.MethodGet, path, nil, http.StatusOK))
 			if len(statuses) == 0 {
 				t.Errorf("GET %s returned no statuses", path)

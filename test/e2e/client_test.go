@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -27,7 +28,21 @@ const (
 	jobTimeout     = 90 * time.Second
 	pollInterval   = 2 * time.Second
 	requestTimeout = 30 * time.Second
+	probeTimeout   = 5 * time.Second
 )
+
+// reachable checks once per run that the stack answers, so an unreachable stack fails with
+// one clear message instead of a connection error in every test.
+var reachable = sync.OnceValue(func() error {
+	baseURL := strings.TrimRight(os.Getenv(baseURLEnvVar), `/`)
+	resp, err := (&http.Client{Timeout: probeTimeout}).Get(baseURL + apiPrefix + `/commands`)
+	if err != nil {
+		return fmt.Errorf("can't reach %s: stack down (make docker-up), or running inside the "+
+			"sandbox (restart the session after editing excludedCommands): %w", baseURL, err)
+	}
+	resp.Body.Close()
+	return nil
+})
 
 // terminal job statuses, as the API spells them
 var terminalStatuses = map[string]bool{
@@ -46,11 +61,12 @@ type client struct {
 
 // jobResponse holds the job fields the tests look at.
 type jobResponse struct {
-	ID     string `json:"id"`
-	Name   string `json:"name"`
-	User   string `json:"user"`
-	Status string `json:"status"`
-	Error  string `json:"error"`
+	ID         string `json:"id"`
+	Name       string `json:"name"`
+	User       string `json:"user"`
+	Status     string `json:"status"`
+	Error      string `json:"error"`
+	CanceledBy string `json:"canceled_by"`
 }
 
 // objectResponse holds the command and cluster fields the tests look at.
@@ -63,7 +79,9 @@ type objectResponse struct {
 
 // listResponse is the envelope of the list endpoints (/commands, /clusters, /jobs).
 type listResponse[T any] struct {
-	Data []T `json:"data"`
+	Data       []T    `json:"data"`
+	HasMore    bool   `json:"has_more"`
+	NextCursor string `json:"next_cursor"`
 }
 
 // errorResponse is the body of every API error.
@@ -78,6 +96,9 @@ func newClient(t *testing.T) *client {
 	baseURL := os.Getenv(baseURLEnvVar)
 	if baseURL == `` {
 		t.Skipf("%s is not set; run make docker-up, then make test-e2e", baseURLEnvVar)
+	}
+	if err := reachable(); err != nil {
+		t.Fatal(err)
 	}
 	return &client{
 		baseURL: strings.TrimRight(baseURL, `/`),
@@ -155,6 +176,12 @@ func uniqueName(t *testing.T) string {
 	return fmt.Sprintf("e2e-%s-%d", strings.ReplaceAll(t.Name(), `/`, `-`), time.Now().UnixNano())
 }
 
+// pathName turns an API path into a subtest name: "/job/statuses" -> "job/statuses", so -run
+// patterns don't need a double slash.
+func pathName(path string) string {
+	return strings.TrimPrefix(path, `/`)
+}
+
 // pingJob is the body of an async ping job on the local cluster.
 func pingJob(name string) map[string]any {
 	return map[string]any{
@@ -165,27 +192,61 @@ func pingJob(name string) map[string]any {
 	}
 }
 
-// submitPing submits an async ping job and returns the API's response to the submit.
-func (c *client) submitPing(t *testing.T) jobResponse {
+// shellJob is the body of a job for one of the shell e2e fixtures in configs/local.yaml
+// (type:sleep, type:echo-sync); args become the shell command's arguments.
+func shellJob(name, commandType string, args ...string) map[string]any {
+	return map[string]any{
+		`name`:             name,
+		`version`:          `0.0.1`,
+		`command_criteria`: []string{`type:` + commandType},
+		`cluster_criteria`: []string{`type:localhost`},
+		`context`:          map[string]any{`arguments`: args},
+	}
+}
+
+// submitJob submits a job and returns the API's response to the submit.
+func (c *client) submitJob(t *testing.T, body map[string]any) jobResponse {
 	t.Helper()
-	j := decode[jobResponse](t, c.mustDo(t, http.MethodPost, `/job`, pingJob(uniqueName(t)), http.StatusOK))
+	j := decode[jobResponse](t, c.mustDo(t, http.MethodPost, `/job`, body, http.StatusOK))
 	if j.ID == `` {
 		t.Fatalf("job submit returned no id: %+v", j)
 	}
 	return j
 }
 
+// submitPing submits an async ping job and returns the API's response to the submit.
+func (c *client) submitPing(t *testing.T) jobResponse {
+	t.Helper()
+	return c.submitJob(t, pingJob(uniqueName(t)))
+}
+
 // waitForJob polls a job's status until it is terminal and returns that status.
 func (c *client) waitForJob(t *testing.T, id string) jobResponse {
 	t.Helper()
-	deadline := time.Now().Add(jobTimeout)
+	return c.waitUntil(t, id, jobTimeout, func(status string) bool { return terminalStatuses[status] })
+}
+
+// waitForStatus polls a job's status until it is want, failing if the job ends in another status.
+func (c *client) waitForStatus(t *testing.T, id, want string, timeout time.Duration) jobResponse {
+	t.Helper()
+	j := c.waitUntil(t, id, timeout, func(status string) bool { return status == want || terminalStatuses[status] })
+	if j.Status != want {
+		t.Fatalf("job %s ended as %s (%s), want %s", id, j.Status, j.Error, want)
+	}
+	return j
+}
+
+// waitUntil polls a job's status until done(status) is true or the timeout passes.
+func (c *client) waitUntil(t *testing.T, id string, timeout time.Duration, done func(status string) bool) jobResponse {
+	t.Helper()
+	deadline := time.Now().Add(timeout)
 	for {
 		j := decode[jobResponse](t, c.mustDo(t, http.MethodGet, `/job/`+id+`/status`, nil, http.StatusOK))
-		if terminalStatuses[j.Status] {
+		if done(j.Status) {
 			return j
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("job %s still %q after %s", id, j.Status, jobTimeout)
+			t.Fatalf("job %s still %q after %s", id, j.Status, timeout)
 		}
 		time.Sleep(pollInterval)
 	}

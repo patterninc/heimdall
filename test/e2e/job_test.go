@@ -38,9 +38,11 @@ func TestAsyncJobLifecycle(t *testing.T) {
 		}
 	})
 
-	t.Run(`stdout`, func(t *testing.T) {
-		c.getWithRetry(t, `/job/`+submitted.ID+`/stdout`)
-	})
+	for _, file := range []string{`stdout`, `stderr`} {
+		t.Run(file, func(t *testing.T) {
+			c.getWithRetry(t, `/job/`+submitted.ID+`/`+file)
+		})
+	}
 
 	t.Run(`result for owner`, func(t *testing.T) {
 		c.getWithRetry(t, `/job/`+submitted.ID+`/result`)
