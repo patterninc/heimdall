@@ -31,8 +31,7 @@ func runValidate(t *testing.T, config string) error {
 }
 
 // `heimdall validate` rejects a catalog without routing tags, naming the object, so a bad config
-// is caught before a deploy. It works because config.LoadYAMLStrict runs the full startup Init;
-// this pins that, should config loading ever change.
+// is caught before a deploy. validate runs the same catalog checks as server startup.
 func TestValidateRejectsUntaggedCatalog(t *testing.T) {
 	tests := []struct {
 		name   string
@@ -74,5 +73,40 @@ clusters:
 	// no commands, so no plugin is needed
 	if err := runValidate(t, "clusters:\n  - name: localhost-0.0.1\n    version: 0.0.1\n    tags: [type:localhost]\n"); err != nil {
 		t.Errorf("validate a tagged cluster: %v", err)
+	}
+}
+
+// validate resolves every plugin the config names, so a typo in a plugin name fails before a
+// deploy, naming the command.
+func TestValidateResolvesPlugins(t *testing.T) {
+	err := runValidate(t, `
+commands:
+  - name: ping-0.0.1
+    version: 0.0.1
+    plugin: no-such-plugin
+    tags: [type:ping]
+    cluster_tags: [type:localhost]
+`)
+	if err == nil || !strings.Contains(err.Error(), `command ping-0.0.1: unknown plugin: no-such-plugin`) {
+		t.Errorf("got error %v, want it to name the command and the missing plugin", err)
+	}
+}
+
+// validate doesn't build anything: no plugin constructors, no RBAC Init. Ranger's Init syncs over
+// the network, so an unreachable Ranger must not fail validation.
+func TestValidateDoesNotInitRBAC(t *testing.T) {
+	err := runValidate(t, `
+rbacs:
+  - type: apache_ranger
+    name: ranger
+    service_name: trino
+    client:
+      endpoint: http://127.0.0.1:1
+    parser:
+      type: trino
+      default_catalog: hive
+`)
+	if err != nil {
+		t.Errorf("validate: %v", err)
 	}
 }

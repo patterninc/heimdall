@@ -106,7 +106,17 @@ func New() *Heimdall {
 	}
 }
 
-func (h *Heimdall) Init() error {
+// Startup runs in four stages, each doing only its own job:
+//
+//   - parse: config.LoadYAMLStrict decodes the config. Heimdall has no Init method, so the loader
+//     does nothing else.
+//   - validate: defaults and catalog checks, no I/O. `heimdall print` stops here; `heimdall
+//     validate` also resolves plugin references.
+//   - build: loads plugins, runs RBAC Init (Ranger syncs over the network), wires command handlers.
+//   - start: database, janitor, pool and the API.
+
+// validate applies defaults and checks commands and clusters. It does no I/O.
+func (h *Heimdall) validate() error {
 
 	heimdallContext.AddSensitiveKeys(h.SensitiveContextKeys)
 
@@ -125,6 +135,51 @@ func (h *Heimdall) Init() error {
 		h.ResultDirectory = defaultResultDirectory
 	}
 
+	// routing tags, defaults and caller patterns
+	for _, c := range h.Commands {
+		if err := c.Init(); err != nil {
+			return fmt.Errorf("command %s: %w", c.ID, err)
+		}
+	}
+
+	for _, c := range h.Clusters {
+		if err := c.Init(); err != nil {
+			return fmt.Errorf("cluster %s: %w", c.ID, err)
+		}
+	}
+
+	return nil
+
+}
+
+// resolvePlugins loads the command plugins and checks that every plugin the config names exists,
+// without constructing any. It returns the command plugin constructors by name.
+func (h *Heimdall) resolvePlugins() (map[string]func(*heimdallContext.Context) (plugin.Handler, error), error) {
+
+	plugins, err := h.loadPlugins()
+	if err != nil {
+		return nil, err
+	}
+
+	for _, c := range h.Commands {
+		if _, found := plugins[c.Plugin]; !found {
+			return nil, fmt.Errorf("command %s: "+formatErrUnknownPlugin, c.ID, c.Plugin)
+		}
+	}
+
+	if h.Auth != nil {
+		if err := h.Auth.Resolve(); err != nil {
+			return nil, fmt.Errorf("auth: %w", err)
+		}
+	}
+
+	return plugins, nil
+
+}
+
+// build constructs everything the server runs with: plugins, RBACs and command handlers.
+func (h *Heimdall) build() error {
+
 	// let's set the agent name
 	hostname, err := os.Hostname()
 	if err != nil {
@@ -132,10 +187,15 @@ func (h *Heimdall) Init() error {
 	}
 	h.agentName = fmt.Sprintf("%s-%d", strings.ToLower(hostname), time.Now().UnixMicro())
 
-	// let's load all the plugins
-	plugins, err := h.loadPlugins()
+	plugins, err := h.resolvePlugins()
 	if err != nil {
 		return err
+	}
+
+	if h.Auth != nil {
+		if err := h.Auth.Build(); err != nil {
+			return fmt.Errorf("auth: %w", err)
+		}
 	}
 
 	rbacsByName := map[string]rbacI.RBAC{}
@@ -146,50 +206,25 @@ func (h *Heimdall) Init() error {
 		rbacsByName[rbacName] = r
 	}
 
+	// set command handlers (resolvePlugins checked every plugin exists)
 	h.commandHandlers = make(map[string]plugin.Handler)
-
-	// process commands / add default values if missing, write commands to db
 	for _, c := range h.Commands {
-
-		// set defaults for missing properties
-		if err := c.Init(); err != nil {
+		handler, err := plugins[c.Plugin](c.Context)
+		if err != nil {
 			return fmt.Errorf("command %s: %w", c.ID, err)
 		}
-
-		// set command handlers
-		pluginNew, found := plugins[c.Plugin]
-		if !found {
-			return fmt.Errorf(formatErrUnknownPlugin, c.Plugin)
-		}
-
-		handler, err := pluginNew(c.Context)
-		if err != nil {
-			return err
-		}
-
 		h.commandHandlers[c.ID] = handler
-
 	}
 
-	// process commands / add default values if missing, write commands to db
+	// set RBACs for each cluster
 	for _, c := range h.Clusters {
-
-		// set defaults for missing properties
-		if err := c.Init(); err != nil {
-			return fmt.Errorf("cluster %s: %w", c.ID, err)
-		}
-
-		// set RBACs for the cluster
-		if len(c.RBACNames) > 0 {
-			for _, rbacName := range c.RBACNames {
-				r, found := rbacsByName[rbacName]
-				if !found {
-					return fmt.Errorf("failed to find rbac %s for cluster %s", rbacName, c.Name)
-				}
-				c.RBACs = append(c.RBACs, r)
+		for _, rbacName := range c.RBACNames {
+			r, found := rbacsByName[rbacName]
+			if !found {
+				return fmt.Errorf("failed to find rbac %s for cluster %s", rbacName, c.Name)
 			}
+			c.RBACs = append(c.RBACs, r)
 		}
-
 	}
 
 	return nil
@@ -213,8 +248,14 @@ func (h *Heimdall) Run(args []string) error {
 		fs.Parse(args[2:])
 
 		err := config.LoadYAMLStrict(*conf, h)
+		if err == nil {
+			err = h.validate()
+		}
 		switch cmd {
 		case `validate`:
+			if err == nil {
+				_, err = h.resolvePlugins()
+			}
 			checkResult := `ok`
 			if err != nil {
 				checkResult = `check failed`
@@ -233,6 +274,9 @@ func (h *Heimdall) Run(args []string) error {
 			return nil
 		}
 		if err != nil {
+			return err
+		}
+		if err := h.build(); err != nil {
 			return err
 		}
 
