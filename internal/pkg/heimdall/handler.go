@@ -63,8 +63,12 @@ func statusForError(err error) int {
 		return http.StatusUnauthorized
 	case errors.Is(err, ErrBadRequest):
 		return http.StatusBadRequest
-	case errors.Is(err, ErrResultNotReady), errors.Is(err, ErrUnknownEndpoint):
+	case errors.Is(err, ErrResultNotReady), errors.Is(err, ErrUnknownEndpoint),
+		errors.Is(err, ErrUnknownJobID), errors.Is(err, ErrUnknownCommandID), errors.Is(err, ErrUnknownClusterID),
+		errors.Is(err, ErrFileNotFound):
 		return http.StatusNotFound
+	case errors.Is(err, ErrJobCancelFailed):
+		return http.StatusConflict
 	case errors.As(err, &tooLarge):
 		return http.StatusRequestEntityTooLarge
 	default:

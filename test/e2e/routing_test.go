@@ -50,3 +50,25 @@ func TestExactRouteMatching(t *testing.T) {
 		})
 	}
 }
+
+// Unknown job, command and cluster ids, and unknown job files, return 404. They used to return 500,
+// so clients and alerting couldn't tell "that doesn't exist" from "the server is broken", and 5xx
+// alerts fired on typos.
+func TestNotFoundReturns404(t *testing.T) {
+	c := newClient(t)
+
+	for _, path := range []string{
+		`/job/00000000-0000-0000-0000-000000000000`,
+		`/job/00000000-0000-0000-0000-000000000000/stdout`,
+		`/job/00000000-0000-0000-0000-000000000000/no-such-file`,
+		`/command/no-such-command`,
+		`/command/no-such-command/status`,
+		`/cluster/no-such-cluster`,
+		`/cluster/no-such-cluster/status`,
+		`/cluster/no-such-cluster/health`,
+	} {
+		t.Run(pathName(path), func(t *testing.T) {
+			c.mustDo(t, http.MethodGet, path, nil, http.StatusNotFound)
+		})
+	}
+}

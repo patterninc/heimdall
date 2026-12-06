@@ -37,3 +37,19 @@ func TestCancelWithoutCaller(t *testing.T) {
 	submitted := c.submitPing(t)
 	c.as(``).mustDo(t, http.MethodPost, `/job/`+submitted.ID+`/cancel`, nil, http.StatusUnauthorized)
 }
+
+// Cancelling a job that already finished returns 409 Conflict, and an unknown job 404. Both used to
+// return 500, so a routine race ("too late, it finished") looked like a server error.
+func TestCancelFinishedJobConflicts(t *testing.T) {
+	c := newClient(t)
+
+	submitted := c.submitPing(t)
+	c.waitForJob(t, submitted.ID)
+
+	status, data := c.do(t, http.MethodPost, `/job/`+submitted.ID+`/cancel`, nil)
+	if status != http.StatusConflict {
+		t.Errorf("cancel of a finished job: status %d, want 409; body: %s", status, data)
+	}
+
+	c.mustDo(t, http.MethodPost, `/job/00000000-0000-0000-0000-000000000000/cancel`, nil, http.StatusNotFound)
+}

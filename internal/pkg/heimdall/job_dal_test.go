@@ -234,7 +234,7 @@ func TestJobUnknownID(t *testing.T) {
 	}{
 		{`get`, func() (any, error) { return h.getJob(ctx, unknown) }, ErrUnknownJobID},
 		{`get status`, func() (any, error) { return h.getJobStatus(ctx, unknown) }, ErrUnknownJobID},
-		{`cancel`, func() (any, error) { return h.cancelJob(ctx, unknown) }, ErrJobCancelFailed},
+		{`cancel`, func() (any, error) { return h.cancelJob(ctx, unknown) }, ErrUnknownJobID},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
