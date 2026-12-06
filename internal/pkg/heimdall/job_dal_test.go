@@ -59,7 +59,7 @@ func newJobFixture(t *testing.T) *jobFixture {
 }
 
 // newJob builds a job as submitJob hands it to insertJob: Job.Init always adds an `_id:` tag
-// (see TestWantJobInsertWithEmptyCriteria for what an empty set does).
+// (tags and criteria are mandatory: see TestWantMissingRoutingTagsReturn400).
 func (f *jobFixture) newJob(id string, s jobStatus.Status, user string, jobTags ...string) *job.Job {
 	return &job.Job{
 		Object: object.Object{
@@ -136,27 +136,6 @@ func TestJobInsert(t *testing.T) {
 				t.Errorf("active_jobs row: %v, want %v", active, !isSync)
 			}
 		})
-	}
-}
-
-// WHAT: inserting a job with empty criteria stores none, instead of failing. Same fix as
-// TestWantCommandUpsertClearsTags, in insertJob, for tags and both criteria:
-//
-//	if j.CommandCriteria != nil && j.CommandCriteria.Len() > 0 { /* insert */ }
-//
-// WHY: `len(tagItems) > 0` is always true, so an empty set renders `values ;`. resolveJob treats
-// an empty criteria set as "matches anything", so POST /job with `"cluster_criteria": []` gets
-// a command and cluster, then fails to insert with a SQL syntax error. For a sync job the
-// insert runs in a goroutine after the job ran, so the job runs and is never recorded.
-func TestWantJobInsertWithEmptyCriteria(t *testing.T) {
-	t.Skip("want: a job with empty criteria is stored")
-	f := newJobFixture(t)
-
-	j := f.newJob(uniqueID(`job`), jobStatus.New, `alice`, `a`)
-	j.CommandCriteria, j.ClusterCriteria = tags(), tags()
-
-	if got := f.insert(t, j); !reflect.DeepEqual(viewJob(got), f.want(j)) {
-		t.Errorf("got %+v, want %+v", viewJob(got), f.want(j))
 	}
 }
 

@@ -6,8 +6,6 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/babourine/x/pkg/set"
-
 	"github.com/patterninc/heimdall/internal/pkg/database"
 	heimdallContext "github.com/patterninc/heimdall/pkg/context"
 	"github.com/patterninc/heimdall/pkg/object"
@@ -83,7 +81,7 @@ func TestCommandUpsert(t *testing.T) {
 		Status:      status.Inactive,
 		Plugin:      `ping`,
 		IsSync:      true,
-		ClusterTags: tags(`y`), // non-empty: see TestWantCommandUpsertClearsTags
+		ClusterTags: tags(`y`), // tags are mandatory: see TestWantMissingRoutingTagsReturn400
 	}
 	updated := mustSubmitCommand(t, h, second)
 	if !reflect.DeepEqual(viewCommand(updated), viewCommand(second)) {
@@ -92,41 +90,6 @@ func TestCommandUpsert(t *testing.T) {
 	if updated.SystemID != got.SystemID || updated.CreatedAt != got.CreatedAt {
 		t.Errorf("upsert: system id %d, created_at %d; want them kept: %d, %d",
 			updated.SystemID, updated.CreatedAt, got.SystemID, got.CreatedAt)
-	}
-}
-
-// WHAT: upserting a command with no tags or cluster tags (an empty list, or the field left out)
-// stores none. In commandUpsert (and clusterUpsert, and the job insert), guard on the set, not on
-// PrepareSliceQuery's args, which always hold the id:
-//
-//	if c.Tags != nil && c.Tags.Len() > 0 { /* insert tags */ }
-//
-// WHY: `len(tagItems) > 0` is always true, so an empty set renders `values ;` and fails with a
-// SQL syntax error, and a nil set panics in SliceAny. PUT /command/{id} never calls Init (which
-// adds the _id/_name/_version tags for config-loaded commands), so `"cluster_tags": []` returns
-// a 500, and leaving the field out drops the connection.
-func TestWantCommandUpsertClearsTags(t *testing.T) {
-	t.Skip("want: a command upsert with empty or missing tags stores none")
-	h := newDAL(t)
-
-	tests := []struct {
-		name string
-		tags func() *set.Set[string]
-	}{
-		{`empty`, func() *set.Set[string] { return tags() }},
-		{`missing`, func() *set.Set[string] { return nil }},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			c := newCommand(uniqueID(`cmd`), status.Active, `alice`, `shell`)
-			mustSubmitCommand(t, h, c)
-
-			c.Tags, c.ClusterTags = tt.tags(), tt.tags()
-			got := mustSubmitCommand(t, h, c)
-			if got.Tags.Len() != 0 || got.ClusterTags.Len() != 0 {
-				t.Errorf("tags %v, cluster tags %v; want none", sorted(got.Tags), sorted(got.ClusterTags))
-			}
-		})
 	}
 }
 

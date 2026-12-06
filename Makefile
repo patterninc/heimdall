@@ -239,7 +239,8 @@ test-e2e: ## e2e API tests against a running stack (make docker-up first; E2E_BA
 test-integration: ## DB tests in a fresh heimdall_test database (make db-up first; PKG to narrow)
 	$(COMPOSE) exec -T $(DB_SERVICE) psql -U heimdall -d heimdall -v ON_ERROR_STOP=1 \
 		-c 'drop database if exists $(TEST_DB) with (force)' -c 'create database $(TEST_DB)'
-	HEIMDALL_TEST_DATABASE='$(TEST_DB_URL)' $(GO) test -count=1 -race $(PKG)
+	@# METRICS_EMITTER=noop silences go-telemetry's console metrics; drop it with the move to babourine/x telemetry
+	HEIMDALL_TEST_DATABASE='$(TEST_DB_URL)' METRICS_EMITTER=noop $(GO) test -count=1 -race $(PKG)
 
 # ==============================================================================
 ##@ Local dev (postgres in docker, heimdall from source)

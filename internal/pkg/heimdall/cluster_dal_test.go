@@ -6,8 +6,6 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/babourine/x/pkg/set"
-
 	"github.com/patterninc/heimdall/internal/pkg/database"
 	heimdallContext "github.com/patterninc/heimdall/pkg/context"
 	"github.com/patterninc/heimdall/pkg/object"
@@ -106,37 +104,6 @@ func TestWantClusterUpsertUpdatesVersion(t *testing.T) {
 
 	if got := mustSubmitCluster(t, h, c); got.Version != `2` {
 		t.Errorf("version after upsert: got %s, want 2", got.Version)
-	}
-}
-
-// WHAT: upserting a cluster with no tags (an empty list, or the field left out) stores none. Same
-// fix as TestWantCommandUpsertClearsTags, in clusterUpsert:
-//
-//	if c.Tags != nil && c.Tags.Len() > 0 { /* insert tags */ }
-//
-// WHY: same bug as for commands: `"tags": []` on PUT /cluster/{id} fails with a SQL syntax
-// error, and leaving the field out panics in SliceAny.
-func TestWantClusterUpsertClearsTags(t *testing.T) {
-	t.Skip("want: a cluster upsert with empty or missing tags stores none")
-	h := newDAL(t)
-
-	tests := []struct {
-		name string
-		tags func() *set.Set[string]
-	}{
-		{`empty`, func() *set.Set[string] { return tags() }},
-		{`missing`, func() *set.Set[string] { return nil }},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			c := newCluster(uniqueID(`cl`), status.Active, `alice`)
-			mustSubmitCluster(t, h, c)
-
-			c.Tags = tt.tags()
-			if got := mustSubmitCluster(t, h, c); got.Tags.Len() != 0 {
-				t.Errorf("tags %v; want none", sorted(got.Tags))
-			}
-		})
 	}
 }
 

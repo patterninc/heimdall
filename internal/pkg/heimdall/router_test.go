@@ -426,6 +426,75 @@ func TestWantMalformedBodyReturns400(t *testing.T) {
 	}
 }
 
+// WHAT: routing tags are mandatory. A command needs tags and cluster_tags, a cluster needs tags,
+// and a job needs command_criteria and cluster_criteria; a request without one, or with an empty
+// list, returns 400 before anything is stored. In submitCommand, submitCluster and submitJob
+// (before resolveJob):
+//
+//	if c.Tags == nil || c.Tags.Len() == 0 {
+//		return nil, fmt.Errorf("%w: tags are required", ErrBadRequest)
+//	}
+//	// statusForError: case errors.Is(err, ErrBadRequest): return http.StatusBadRequest
+//	// (ErrBadRequest as in TestWantMalformedBodyReturns400)
+//
+// WHY: routing must be intentional; something without tags can't be routed on purpose. Today:
+//   - an empty list makes resolveJob match anything, since every set contains the empty set: a
+//     job with `"cluster_criteria": []` runs on any cluster that fits the command;
+//   - an empty list then fails to store, because the DAL renders `values ;`, a SQL syntax
+//     error. That returns 500, and a sync job runs and is never recorded;
+//   - a missing list panics in SliceAny on PUT /command and PUT /cluster.
+//
+// Anyone who wants "any cluster" gives every cluster the same tag. The DAL's
+// `len(tagItems) > 0` guard is always true (the args hold the row id); with this check it can
+// no longer see an empty set.
+func TestWantMissingRoutingTagsReturn400(t *testing.T) {
+	t.Skip("want: commands, clusters and jobs without routing tags are rejected with 400")
+
+	commandBody := func() map[string]any {
+		return map[string]any{`name`: `c`, `version`: `1`, `plugin`: `fake`, `tags`: []string{`type:x`}, `cluster_tags`: []string{`type:local`}}
+	}
+	clusterBody := func() map[string]any {
+		return map[string]any{`name`: `cl`, `version`: `1`, `tags`: []string{`type:x`}}
+	}
+	// matches the harness's command and cluster, so only the missing field stops it
+	jobBody := func() map[string]any {
+		return map[string]any{`name`: `j`, `version`: `1`, `command_criteria`: []string{`type:test`}, `cluster_criteria`: []string{`type:local`}}
+	}
+
+	tests := []struct {
+		method, path string
+		body         func() map[string]any
+		field        string
+	}{
+		{http.MethodPut, `/api/v1/command/c`, commandBody, `tags`},
+		{http.MethodPut, `/api/v1/command/c`, commandBody, `cluster_tags`},
+		{http.MethodPut, `/api/v1/cluster/cl`, clusterBody, `tags`},
+		{http.MethodPost, `/api/v1/job`, jobBody, `command_criteria`},
+		{http.MethodPost, `/api/v1/job`, jobBody, `cluster_criteria`},
+	}
+	for _, tt := range tests {
+		for _, missing := range []string{`missing`, `empty`} {
+			t.Run(tt.method+` `+tt.path+` `+missing+` `+tt.field, func(t *testing.T) {
+				body := tt.body()
+				if missing == `missing` {
+					delete(body, tt.field)
+				} else {
+					body[tt.field] = []string{}
+				}
+				data, err := json.Marshal(body)
+				if err != nil {
+					t.Fatal(err)
+				}
+
+				h := newTestHeimdall(t, testSetup{auth: fakeAuth{user: testUser}})
+				if rec := serve(t, h, tt.method, tt.path, string(data)); rec.Code != http.StatusBadRequest {
+					t.Errorf("status %d, want 400; body: %s", rec.Code, rec.Body)
+				}
+			})
+		}
+	}
+}
+
 // API request bodies are capped at server.max_request_bytes: one client used to be able to make
 // the server buffer as much as it could send. At the cap a request behaves like any other; one
 // byte over gets 413 before the handler sees it.
