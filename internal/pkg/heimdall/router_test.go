@@ -406,20 +406,10 @@ func TestAuthPluginErrorRejected(t *testing.T) {
 	}
 }
 
-// WHAT: a request body that isn't valid JSON returns 400. In internal/pkg/heimdall/handler.go
-// payloadHandler:
-//
-//	if err := json.Unmarshal(data, &payload); err != nil {
-//		writeAPIError(w, fmt.Errorf("%w: %w", ErrBadRequest, err), nil)
-//		return
-//	}
-//	// statusForError: case errors.Is(err, ErrBadRequest): return http.StatusBadRequest
-//
-// WHY: it returns 500 today. A malformed body is the client's mistake; as a 500 it trips
-// server-error alerts and tells the client to retry something that can never work.
-func TestWantMalformedBodyReturns400(t *testing.T) {
-	t.Skip("want: malformed JSON bodies return 400")
-
+// A request body that isn't valid JSON returns 400. It used to return 500: a malformed body is the
+// client's mistake, and as a 500 it tripped server-error alerts and told the client to retry
+// something that can never work.
+func TestMalformedBodyReturns400(t *testing.T) {
 	h := newTestHeimdall(t, testSetup{auth: fakeAuth{user: testUser}})
 	if rec := serve(t, h, http.MethodPost, `/api/v1/job`, `{"name":`); rec.Code != http.StatusBadRequest {
 		t.Errorf("POST with a malformed body: status %d, want 400; body: %s", rec.Code, rec.Body)
@@ -435,7 +425,7 @@ func TestWantMalformedBodyReturns400(t *testing.T) {
 //		return nil, fmt.Errorf("%w: tags are required", ErrBadRequest)
 //	}
 //	// statusForError: case errors.Is(err, ErrBadRequest): return http.StatusBadRequest
-//	// (ErrBadRequest as in TestWantMalformedBodyReturns400)
+//	// (ErrBadRequest exists: see TestMalformedBodyReturns400)
 //
 // WHY: routing must be intentional; something without tags can't be routed on purpose. Today:
 //   - an empty list makes resolveJob match anything, since every set contains the empty set: a

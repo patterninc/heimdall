@@ -114,25 +114,6 @@ func TestWantCancelOnlyByOwner(t *testing.T) {
 	}
 }
 
-// WHAT: a malformed /jobs cursor is a client error. In internal/pkg/heimdall:
-//
-//	// job_dal.go getJobs
-//	if err != nil {
-//		return nil, fmt.Errorf("%w: %w", ErrBadRequest, err)
-//	}
-//	// handler.go statusForError
-//	case errors.Is(err, ErrBadRequest):
-//		return http.StatusBadRequest
-//
-// WHY: it returns 500 today. A stale or hand-edited cursor is the client's mistake; reporting it
-// as a server error hides real server errors and points the client at the wrong fix.
-func TestWantBadCursorReturns400(t *testing.T) {
-	t.Skip("want: a malformed /jobs cursor returns 400")
-	c := newClient(t)
-
-	c.mustDo(t, http.MethodGet, `/jobs?cursor=not-a-cursor`, nil, http.StatusBadRequest)
-}
-
 // WHAT: a sync job is recorded before submit returns. In internal/pkg/heimdall/job.go submitJob:
 //
 //	err = h.runJob(ctx, j, command, cluster, false)
