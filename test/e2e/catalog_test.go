@@ -21,13 +21,16 @@ func TestCatalog(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name+`/list`, func(t *testing.T) {
-			list := decode[listResponse[objectResponse]](t, c.mustDo(t, http.MethodGet, tt.listPath, nil, http.StatusOK))
+			// filter by id: lists return the newest 101 rows, and every TestRegisterCommandAndCluster
+			// run leaves rows behind, so on a long-lived database the fixture drops off the first page
+			path := tt.listPath + `?id=` + tt.id
+			list := decode[listResponse[objectResponse]](t, c.mustDo(t, http.MethodGet, path, nil, http.StatusOK))
 			for _, o := range list.Data {
 				if o.ID == tt.id {
 					return
 				}
 			}
-			t.Errorf("GET %s: %s not in %d items", tt.listPath, tt.id, len(list.Data))
+			t.Errorf("GET %s: %s not in %d items", path, tt.id, len(list.Data))
 		})
 
 		t.Run(tt.name+`/get`, func(t *testing.T) {
