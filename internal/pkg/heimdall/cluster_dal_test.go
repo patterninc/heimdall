@@ -54,9 +54,8 @@ func mustSubmitCluster(t *testing.T, h *Heimdall, c *cluster.Cluster) *cluster.C
 	return got.(*cluster.Cluster)
 }
 
-// TestClusterUpsert inserts a cluster, then upserts it with every field changed except the version
-// (see TestWantClusterUpsertUpdatesVersion): the row is updated in place, and tags are replaced,
-// not appended.
+// TestClusterUpsert inserts a cluster, then upserts it with every field changed: the row is updated
+// in place, and tags are replaced, not appended. (The version used to be left out of the update.)
 func TestClusterUpsert(t *testing.T) {
 	h := newDAL(t)
 	id := uniqueID(`cl`)
@@ -69,7 +68,7 @@ func TestClusterUpsert(t *testing.T) {
 
 	second := &cluster.Cluster{
 		Object: object.Object{
-			ID: id, Name: id + `-2`, Version: first.Version, User: `bob`, Description: `second`,
+			ID: id, Name: id + `-2`, Version: `2`, User: `bob`, Description: `second`,
 			Tags:    tags(`c`),
 			Context: &heimdallContext.Context{`k2`: `v2`},
 		},
@@ -82,28 +81,6 @@ func TestClusterUpsert(t *testing.T) {
 	if updated.SystemID != got.SystemID || updated.CreatedAt != got.CreatedAt {
 		t.Errorf("upsert: system id %d, created_at %d; want them kept: %d, %d",
 			updated.SystemID, updated.CreatedAt, got.SystemID, got.CreatedAt)
-	}
-}
-
-// WHAT: the cluster upsert updates the version on conflict, as the command upsert does. In
-// queries/cluster/upsert.sql, add to the `on conflict (cluster_id) do update set` list:
-//
-//	cluster_version = excluded.cluster_version,
-//
-// WHY: re-registering a cluster with a new version keeps the old one, so the API and UI show a
-// stale version. The command and cluster DALs must behave the same. The omission dates from
-// the first commit (6d20d36) with no stated reason; command_version has always been updated.
-func TestWantClusterUpsertUpdatesVersion(t *testing.T) {
-	t.Skip("want: re-registering a cluster updates its version")
-	h := newDAL(t)
-	id := uniqueID(`cl`)
-
-	mustSubmitCluster(t, h, newCluster(id, status.Active, `alice`))
-	c := newCluster(id, status.Active, `alice`)
-	c.Version = `2`
-
-	if got := mustSubmitCluster(t, h, c); got.Version != `2` {
-		t.Errorf("version after upsert: got %s, want 2", got.Version)
 	}
 }
 

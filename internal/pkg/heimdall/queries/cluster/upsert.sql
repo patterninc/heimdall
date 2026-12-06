@@ -15,6 +15,7 @@ set
     cluster_status_id = excluded.cluster_status_id,
     cluster_id = excluded.cluster_id,
     cluster_name = excluded.cluster_name,
+    cluster_version = excluded.cluster_version,
     cluster_description = excluded.cluster_description,
     cluster_context = excluded.cluster_context,
     username = excluded.username,
