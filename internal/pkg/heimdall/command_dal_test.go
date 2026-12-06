@@ -81,7 +81,7 @@ func TestCommandUpsert(t *testing.T) {
 		Status:      status.Inactive,
 		Plugin:      `ping`,
 		IsSync:      true,
-		ClusterTags: tags(`y`), // tags are mandatory: see TestWantMissingRoutingTagsReturn400
+		ClusterTags: tags(`y`), // tags are mandatory: see TestMissingRoutingTagsReturn400
 	}
 	updated := mustSubmitCommand(t, h, second)
 	if !reflect.DeepEqual(viewCommand(updated), viewCommand(second)) {

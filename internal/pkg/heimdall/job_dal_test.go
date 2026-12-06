@@ -59,7 +59,7 @@ func newJobFixture(t *testing.T) *jobFixture {
 }
 
 // newJob builds a job as submitJob hands it to insertJob: Job.Init always adds an `_id:` tag
-// (tags and criteria are mandatory: see TestWantMissingRoutingTagsReturn400).
+// (tags and criteria are mandatory: see TestMissingRoutingTagsReturn400).
 func (f *jobFixture) newJob(id string, s jobStatus.Status, user string, jobTags ...string) *job.Job {
 	return &job.Job{
 		Object: object.Object{

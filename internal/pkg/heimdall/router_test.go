@@ -416,29 +416,16 @@ func TestMalformedBodyReturns400(t *testing.T) {
 	}
 }
 
-// WHAT: routing tags are mandatory. A command needs tags and cluster_tags, a cluster needs tags,
-// and a job needs command_criteria and cluster_criteria; a request without one, or with an empty
-// list, returns 400 before anything is stored. In submitCommand, submitCluster and submitJob
-// (before resolveJob):
+// Routing tags are mandatory: a command needs tags and cluster_tags, a cluster needs tags, and a job
+// needs command_criteria and cluster_criteria. A request without one, or with an empty list, gets
+// 400 before anything is stored. Routing must be intentional: anyone who wants "any cluster" gives
+// every cluster the same tag.
 //
-//	if c.Tags == nil || c.Tags.Len() == 0 {
-//		return nil, fmt.Errorf("%w: tags are required", ErrBadRequest)
-//	}
-//	// statusForError: case errors.Is(err, ErrBadRequest): return http.StatusBadRequest
-//	// (ErrBadRequest exists: see TestMalformedBodyReturns400)
-//
-// WHY: routing must be intentional; something without tags can't be routed on purpose. Today:
-//   - an empty list makes resolveJob match anything, since every set contains the empty set: a
-//     job with `"cluster_criteria": []` runs on any cluster that fits the command;
-//   - an empty list then fails to store, because the DAL renders `values ;`, a SQL syntax
-//     error. That returns 500, and a sync job runs and is never recorded;
-//   - a missing list panics in SliceAny on PUT /command and PUT /cluster.
-//
-// Anyone who wants "any cluster" gives every cluster the same tag. The DAL's
-// `len(tagItems) > 0` guard is always true (the args hold the row id); with this check it can
-// no longer see an empty set.
-func TestWantMissingRoutingTagsReturn400(t *testing.T) {
-	t.Skip("want: commands, clusters and jobs without routing tags are rejected with 400")
+// Before this check, an empty list made resolveJob match anything (every set contains the empty
+// set), then failed to store with a SQL syntax error (500; a sync job ran and was never recorded),
+// and a missing list panicked on PUT /command and PUT /cluster. The DAL's `len(tagItems) > 0`
+// guard is always true (its args hold the row id), but it can no longer see an empty set.
+func TestMissingRoutingTagsReturn400(t *testing.T) {
 
 	commandBody := func() map[string]any {
 		return map[string]any{`name`: `c`, `version`: `1`, `plugin`: `fake`, `tags`: []string{`type:x`}, `cluster_tags`: []string{`type:local`}}

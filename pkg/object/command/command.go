@@ -56,7 +56,20 @@ func (c *Commands) UnmarshalYAML(unmarshal func(interface{}) error) error {
 
 }
 
+// ValidateRouting checks that the command has tags and cluster_tags. Call it before Init adds the
+// _id/_name/_version tags, or it can't tell whether any were given.
+func (c *Command) ValidateRouting() error {
+	if err := object.RequireTags(`tags`, c.Tags); err != nil {
+		return err
+	}
+	return object.RequireTags(`cluster_tags`, c.ClusterTags)
+}
+
 func (c *Command) Init() error {
+
+	if err := c.ValidateRouting(); err != nil {
+		return err
+	}
 
 	if err := c.Object.Init(); err != nil {
 		return err

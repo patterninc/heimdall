@@ -68,6 +68,11 @@ type attributeTemplateData struct {
 
 func (h *Heimdall) submitJob(ctx context.Context, j *job.Job) (any, error) {
 
+	// routing criteria are mandatory: an empty set would match any command or cluster
+	if err := j.ValidateRouting(); err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrBadRequest, err)
+	}
+
 	// set / add job properties
 	if err := j.Init(); err != nil {
 		return nil, err
