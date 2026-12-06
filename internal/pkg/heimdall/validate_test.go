@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/patterninc/heimdall/internal/pkg/identity/header"
 	"github.com/patterninc/heimdall/internal/pkg/object/command/ping"
 	"github.com/patterninc/heimdall/pkg/object"
 	"github.com/patterninc/heimdall/pkg/plugin"
@@ -136,5 +137,34 @@ rbacs:
 `)
 	if err != nil {
 		t.Errorf("validate: %v", err)
+	}
+}
+
+// validate resolves the identity plugin by bare name or full ID, and names the section when it
+// can't. The old `auth:` section is rejected, so a config can't keep it by accident.
+func TestValidateIdentity(t *testing.T) {
+	plugins := []plugin.Plugin{header.Plugin, plugin.LegacyCommand(`ping`, ping.New)}
+	tests := []struct {
+		name    string
+		config  string
+		wantErr string // `` for success
+	}{
+		{`bare name`, "identity:\n  plugin: header\n", ``},
+		{`full ID`, "identity:\n  plugin: identity.header\n", ``},
+		{`unknown plugin`, "identity:\n  plugin: nope\n", `identity: unknown identity plugin "nope"; available: header`},
+		{`plugin of another kind`, "identity:\n  plugin: command.ping\n", `identity: plugin command.ping has kind command, want identity`},
+		{`no plugin`, "identity:\n  context:\n    header: X-Heimdall-User\n", `identity: plugin is required`},
+		{`old auth section`, "auth:\n  plugin: ./header.so\n", `field auth not found`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := runValidateWith(t, tt.config, plugins...)
+			switch {
+			case tt.wantErr == `` && err != nil:
+				t.Errorf("validate: %v", err)
+			case tt.wantErr != `` && (err == nil || !strings.Contains(err.Error(), tt.wantErr)):
+				t.Errorf("got error %v, want one containing %q", err, tt.wantErr)
+			}
+		})
 	}
 }

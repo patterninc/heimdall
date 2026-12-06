@@ -1,9 +1,18 @@
 # Plugins
 
-A plugin extends heimdall. Today that means command plugins: the code that runs a job.
+A plugin extends heimdall. There are two kinds:
 
-Every plugin has an ID, `<kind>.<name>`, such as `command.ping`. In config, a command names
-its plugin by the bare name (`plugin: ping`) or by the full ID (`plugin: command.ping`).
+| Kind | What it does | Configured in | Ships with heimdall |
+|---|---|---|---|
+| `command` | runs a job | each command's `plugin:` | `plugins/command/*` |
+| `identity` | tells heimdall who made a request | the `identity:` section | [`header`](identity/header/README.md): ⚠️ only safe behind a secure reverse proxy |
+
+Every plugin has an ID, `<kind>.<name>`, such as `command.ping`. Config names a plugin by its bare
+name (`plugin: ping`), since the section says which kind it is, or by its full ID
+(`plugin: command.ping`).
+
+An identity plugin is written the same way as the command plugin below: implement
+`plugin.Identifier` (`GetUser`) and register it with `plugin.Identity`.
 
 ## Writing a command plugin
 

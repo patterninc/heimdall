@@ -16,7 +16,7 @@ const (
 	printDSNPassword     = `dsn-secret-pw`
 )
 
-// printConfig has no commands or auth: print loads no plugins anyway (see
+// printConfig has no commands or identity: print loads no plugins anyway (see
 // TestPrintLoadsNoPlugins). The database is only configured, never connected to.
 const printConfig = `
 plugin_directory: %PLUGINS%
@@ -107,15 +107,15 @@ func TestPrintRedactsSecrets(t *testing.T) {
 	}
 }
 
-// print shows the config without loading any plugin: the plugin directory and the auth plugin
-// needn't exist. The auth config prints as written, with secrets in its context redacted.
+// print shows the config without loading any plugin: the plugin directory and the identity plugin
+// needn't exist. The identity section prints as written, with secrets in its context redacted.
 func TestPrintLoadsNoPlugins(t *testing.T) {
 	dir := t.TempDir()
 	conf := filepath.Join(dir, `heimdall.yaml`)
 	config := `
 plugin_directory: ` + filepath.Join(dir, `no-such-dir`) + `
-auth:
-  plugin: ` + filepath.Join(dir, `no-such-auth.so`) + `
+identity:
+  plugin: no-such-identity
   context:
     header: X-Heimdall-User
     password: ` + printContextPassword + `
@@ -131,10 +131,10 @@ auth:
 	if runErr != nil {
 		t.Fatalf("heimdall print: %v", runErr)
 	}
-	if !strings.Contains(out, `no-such-auth.so`) || !strings.Contains(out, `X-Heimdall-User`) {
-		t.Errorf("print doesn't show the auth config as written:\n%s", out)
+	if !strings.Contains(out, `plugin: no-such-identity`) || !strings.Contains(out, `X-Heimdall-User`) {
+		t.Errorf("print doesn't show the identity section as written:\n%s", out)
 	}
 	if strings.Contains(out, printContextPassword) {
-		t.Errorf("print leaked the auth context password:\n%s", out)
+		t.Errorf("print leaked the identity context password:\n%s", out)
 	}
 }

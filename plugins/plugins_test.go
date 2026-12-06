@@ -8,7 +8,7 @@ import (
 	"github.com/patterninc/heimdall/pkg/plugin"
 )
 
-// Public lists every command plugin built for plugin_directory, under the same ID, so a build can
+// Public lists every plugin built for plugin_directory, under the same ID, so a build can
 // switch between compiled-in and .so plugins without changing its config. plugins/<kind>/<name>/
 // is the plugin <kind>.<name>.
 func TestPublicMatchesPluginDirectories(t *testing.T) {
@@ -20,8 +20,7 @@ func TestPublicMatchesPluginDirectories(t *testing.T) {
 	var want []string
 	for _, file := range dirs {
 		kind, name := filepath.Split(filepath.Dir(file))
-		// identity plugins are still configured by .so path
-		if kind = filepath.Clean(kind); kind != `identity` && !slices.Contains(want, kind+`.`+name) {
+		if kind = filepath.Clean(kind); !slices.Contains(want, kind+`.`+name) {
 			want = append(want, kind+`.`+name)
 		}
 	}
@@ -43,6 +42,9 @@ func TestPublicMatchesPluginDirectories(t *testing.T) {
 	}
 	if _, err := r.NewCommand(`ping`, nil); err != nil {
 		t.Errorf("build ping: %v", err)
+	}
+	if _, err := r.Resolve(plugin.KindIdentity, `header`); err != nil {
+		t.Errorf("resolve header: %v", err)
 	}
 
 }

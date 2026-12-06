@@ -17,7 +17,8 @@ import (
 type Kind string
 
 const (
-	KindCommand Kind = `command`
+	KindCommand  Kind = `command`
+	KindIdentity Kind = `identity`
 )
 
 const idSeparator = `.`
@@ -51,6 +52,17 @@ func Command[T Handler](name string, newFunc func() T) Plugin {
 func LegacyCommand(name string, newFunc func(*context.Context) (Handler, error)) Plugin {
 	return Plugin{kind: KindCommand, name: name, build: func(ctx *context.Context) (any, error) {
 		return newFunc(ctx)
+	}}
+}
+
+// Identity registers an identity plugin. newFunc returns a new, unconfigured instance: a pointer
+// to a struct with `yaml` tags. Heimdall decodes the `identity:` section's `context:` into it and
+// calls Init() if the plugin has one.
+//
+//	var Plugin = plugin.Identity(`header`, func() *Header { return &Header{} })
+func Identity[T Identifier](name string, newFunc func() T) Plugin {
+	return Plugin{kind: KindIdentity, name: name, build: func(ctx *context.Context) (any, error) {
+		return configure(newFunc(), ctx)
 	}}
 }
 
@@ -117,7 +129,7 @@ func (r *Registry) Resolve(kind Kind, ref string) (Plugin, error) {
 	if refKind, _, found := strings.Cut(ref, idSeparator); !found {
 		id = string(kind) + idSeparator + ref
 	} else if Kind(refKind) != kind {
-		return Plugin{}, fmt.Errorf("plugin %s is not a %s plugin", ref, kind)
+		return Plugin{}, fmt.Errorf("plugin %s has kind %s, want %s", ref, refKind, kind)
 	}
 
 	p, found := r.plugins[id]
@@ -148,6 +160,24 @@ func (r *Registry) NewCommand(ref string, ctx *context.Context) (Handler, error)
 
 	// Command and LegacyCommand only accept constructors that return a Handler
 	return h.(Handler), nil
+
+}
+
+// NewIdentity resolves ref to an identity plugin and builds it, configured with ctx.
+func (r *Registry) NewIdentity(ref string, ctx *context.Context) (Identifier, error) {
+
+	p, err := r.Resolve(KindIdentity, ref)
+	if err != nil {
+		return nil, err
+	}
+
+	i, err := p.build(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("plugin %s: %w", p.ID(), err)
+	}
+
+	// Identity only accepts constructors that return an Identifier
+	return i.(Identifier), nil
 
 }
 

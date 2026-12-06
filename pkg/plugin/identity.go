@@ -4,8 +4,9 @@ import (
 	"net/http"
 )
 
-// Auth identifies the caller of every request heimdall serves, on every route.
-type Auth interface {
+// Identifier identifies the caller of every request heimdall serves, on every route. It's what an
+// identity plugin implements.
+type Identifier interface {
 	// GetUser returns the caller's user name.
 	//
 	// A request without credentials is not an error: return ("", nil) and heimdall treats it as

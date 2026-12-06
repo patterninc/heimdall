@@ -6,6 +6,7 @@
 package plugins
 
 import (
+	"github.com/patterninc/heimdall/internal/pkg/identity/header"
 	"github.com/patterninc/heimdall/internal/pkg/object/command/clickhouse"
 	"github.com/patterninc/heimdall/internal/pkg/object/command/dynamo"
 	"github.com/patterninc/heimdall/internal/pkg/object/command/ecs"
@@ -36,5 +37,6 @@ func Public() []plugin.Plugin {
 		plugin.LegacyCommand(`sparkeks`, sparkeks.New),
 		plugin.LegacyCommand(`starrocks`, starrocks.New),
 		plugin.LegacyCommand(`trino`, trino.New),
+		header.Plugin,
 	}
 }

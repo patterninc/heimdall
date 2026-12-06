@@ -134,7 +134,7 @@ func TestResolve(t *testing.T) {
 	}{
 		{`echo`, `command.echo`, false},
 		{`command.echo`, `command.echo`, false},
-		{`other.echo`, `plugin other.echo is not a command plugin`, true},
+		{`other.echo`, `plugin other.echo has kind other, want command`, true},
 		{`ehco`, `unknown command plugin "ehco"; available: echo, ping`, true},
 		{`command.ehco`, `unknown command plugin "command.ehco"`, true},
 	}
