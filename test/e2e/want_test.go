@@ -3,6 +3,7 @@ package e2e
 import (
 	"net/http"
 	"testing"
+	"time"
 )
 
 // WHAT: submitJob must ignore client-set server fields (status, created_at, updated_at) and
@@ -79,4 +80,42 @@ func TestWantSyncJobRecordedBeforeReturn(t *testing.T) {
 
 	done := c.submitJob(t, shellJob(uniqueName(t), `echo-sync`, `hello`))
 	c.mustDo(t, http.MethodGet, `/job/`+done.ID, nil, http.StatusOK)
+}
+
+// WHAT: a cluster's status is runtime state owned by the database (Q4 option C): routing reads
+// it through a status cache refreshed every few seconds, so draining a cluster through the API
+// stops new jobs reaching it without a deploy. Definitions (plugin, tags, context) stay
+// config-only.
+//
+// WHY: today routing reads the startup config, so PUT /cluster/{id}/status INACTIVE changes
+// what the API and UI show while jobs keep going to the cluster. During an incident, the
+// operator's one lever does nothing.
+func TestWantDrainedClusterGetsNoJobs(t *testing.T) {
+	t.Skip("want: a cluster drained through the API gets no new jobs")
+	c := newClient(t)
+
+	setStatus := func(s string) {
+		c.mustDo(t, http.MethodPut, `/cluster/`+drainClusterID+`/status`, map[string]any{`status`: s}, http.StatusOK)
+	}
+	setStatus(`inactive`)
+	t.Cleanup(func() { setStatus(`active`) })
+
+	job := map[string]any{
+		`name`:             uniqueName(t),
+		`version`:          `0.0.1`,
+		`command_criteria`: []string{`type:ping-drain`},
+		`cluster_criteria`: []string{`type:drain`},
+	}
+	// the status cache refreshes every few seconds, so allow it one interval
+	deadline := time.Now().Add(statusCacheWait)
+	for {
+		status, data := c.do(t, http.MethodPost, `/job`, job)
+		if status == http.StatusBadRequest {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("submit to a drained cluster: status %d, want 400; body: %s", status, data)
+		}
+		time.Sleep(pollInterval)
+	}
 }

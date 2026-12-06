@@ -577,3 +577,28 @@ func TestUnroutableJobReturns400(t *testing.T) {
 		})
 	}
 }
+
+// WHAT: commands and clusters are defined only in config (Q4 option C), so the definition
+// endpoints go away: PUT /command/{id} and PUT /cluster/{id} return 405 with `Allow: GET`.
+// PUT .../status stays: status is runtime state the database owns.
+//
+// WHY: a command registered through the API is listed but can never run (routing reads the
+// config, and no plugin handler is built for it), and a restart overwrites any API change to a
+// config-defined one. One owner per field removes that class of bug.
+func TestWantCatalogDefinitionsAreConfigOnly(t *testing.T) {
+	t.Skip("want: commands and clusters can't be defined through the API")
+	h := newTestHeimdall(t, testSetup{auth: fakeAuth{user: testUser}})
+
+	// the body doesn't matter: the method is what's refused (today the empty one fails validation, 400)
+	for _, path := range []string{`/api/v1/command/` + testCommandID, `/api/v1/cluster/` + testClusterID} {
+		t.Run(path, func(t *testing.T) {
+			rec := serve(t, h, http.MethodPut, path, `{}`)
+			if rec.Code != http.StatusMethodNotAllowed {
+				t.Errorf("status %d, want 405; body: %s", rec.Code, rec.Body)
+			}
+			if allow := rec.Header().Get(`Allow`); allow != http.MethodGet {
+				t.Errorf("Allow %q, want %q", allow, http.MethodGet)
+			}
+		})
+	}
+}
