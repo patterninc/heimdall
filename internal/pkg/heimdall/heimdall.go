@@ -38,7 +38,6 @@ const (
 	defaultJobsDirectory     = `/tmp/heimdall`
 	defaultArchiveDirectory  = defaultJobsDirectory + `/archive`
 	defaultResultDirectory   = defaultJobsDirectory + `/result`
-	formatErrUnknownPlugin   = "unknown plugin: %s"
 	defaultAPIPrefix         = `/api/v1`
 	methodPOST               = `POST`
 	methodPUT                = `PUT`
@@ -82,11 +81,15 @@ type Heimdall struct {
 	ShutdownTimeout      int                  `yaml:"shutdown_timeout,omitempty" json:"shutdown_timeout,omitempty"`
 	Build                *build.Build         `yaml:"-" json:"-"`
 	agentName            string
+	compiledIn           []plugin.Plugin
 	commandHandlers      map[string]plugin.Handler
 }
 
-func New() *Heimdall {
+// New returns heimdall with its defaults and the given compiled-in plugins. Plugins in
+// plugin_directory are added to them at startup.
+func New(plugins ...plugin.Plugin) *Heimdall {
 	return &Heimdall{
+		compiledIn: plugins,
 		Server: &server.Server{
 			Address:           defaultAddress,
 			ReadTimeout:       defaultReadTimeout,
@@ -112,7 +115,7 @@ func New() *Heimdall {
 //     does nothing else.
 //   - validate: defaults and catalog checks, no I/O. `heimdall print` stops here; `heimdall
 //     validate` also resolves plugin references.
-//   - build: loads plugins, runs RBAC Init (Ranger syncs over the network), wires command handlers.
+//   - build: builds plugins, runs RBAC Init (Ranger syncs over the network), wires command handlers.
 //   - start: database, janitor, pool and the API.
 
 // validate applies defaults and checks commands and clusters. It does no I/O.
@@ -152,18 +155,24 @@ func (h *Heimdall) validate() error {
 
 }
 
-// resolvePlugins loads the command plugins and checks that every plugin the config names exists,
-// without constructing any. It returns the command plugin constructors by name.
-func (h *Heimdall) resolvePlugins() (map[string]func(*heimdallContext.Context) (plugin.Handler, error), error) {
+// resolvePlugins registers the compiled-in plugins and those in plugin_directory, and checks that
+// every plugin the config names exists, without constructing any.
+func (h *Heimdall) resolvePlugins() (*plugin.Registry, error) {
 
-	plugins, err := h.loadPlugins()
+	plugins, err := plugin.NewRegistry(h.compiledIn...)
 	if err != nil {
 		return nil, err
 	}
 
+	if h.PluginsDirectory != `` {
+		if err := plugins.LoadDir(h.PluginsDirectory); err != nil {
+			return nil, fmt.Errorf("plugin_directory: %w", err)
+		}
+	}
+
 	for _, c := range h.Commands {
-		if _, found := plugins[c.Plugin]; !found {
-			return nil, fmt.Errorf("command %s: "+formatErrUnknownPlugin, c.ID, c.Plugin)
+		if _, err := plugins.Resolve(plugin.KindCommand, c.Plugin); err != nil {
+			return nil, fmt.Errorf("command %s: %w", c.ID, err)
 		}
 	}
 
@@ -209,7 +218,7 @@ func (h *Heimdall) build() error {
 	// set command handlers (resolvePlugins checked every plugin exists)
 	h.commandHandlers = make(map[string]plugin.Handler)
 	for _, c := range h.Commands {
-		handler, err := plugins[c.Plugin](c.Context)
+		handler, err := plugins.NewCommand(c.Plugin, c.Context)
 		if err != nil {
 			return fmt.Errorf("command %s: %w", c.ID, err)
 		}

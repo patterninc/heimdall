@@ -129,6 +129,8 @@ Heimdall supports a growing set of pluggable command types:
 | `postgres`    | [PostgreSQL query execution](https://github.com/patterninc/heimdall/blob/main/plugins/postgres/README.md) | Sync or Async  |
 | `starrocks`    | [Starrocks query execution](https://github.com/patterninc/heimdall/blob/main/plugins/starrocks/README.md) | Sync or Async  |
 
+To write your own plugin, or compile plugins into your own heimdall build, see [plugins/README.md](plugins/README.md).
+
 ---
 
 ## 🧬 Core Concepts

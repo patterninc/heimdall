@@ -2,10 +2,9 @@ package main
 
 import (
 	"github.com/patterninc/heimdall/internal/pkg/object/command/ping"
-	"github.com/patterninc/heimdall/pkg/context"
 	"github.com/patterninc/heimdall/pkg/plugin"
 )
 
-func New(_ *context.Context) (plugin.Handler, error) {
-	return ping.New(nil)
-}
+// Plugins is what heimdall registers from this .so. ping exports the list, rather than the
+// original New constructor, so e2e exercises both ways a .so can register plugins.
+var Plugins = []plugin.Plugin{plugin.LegacyCommand(`ping`, ping.New)}

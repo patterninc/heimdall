@@ -7,25 +7,32 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/patterninc/heimdall/internal/pkg/object/command/ping"
 	"github.com/patterninc/heimdall/pkg/object"
+	"github.com/patterninc/heimdall/pkg/plugin"
 )
 
 // runValidate writes config to a temp file, with plugin_directory set to an empty directory, and
 // runs `heimdall validate` on it.
 func runValidate(t *testing.T, config string) error {
 	t.Helper()
-	dir := t.TempDir()
-	plugins := filepath.Join(dir, `plugins`)
+	plugins := filepath.Join(t.TempDir(), `plugins`)
 	if err := os.Mkdir(plugins, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	conf := filepath.Join(dir, `heimdall.yaml`)
-	if err := os.WriteFile(conf, []byte(`plugin_directory: `+plugins+"\n"+config), 0o600); err != nil {
+	return runValidateWith(t, `plugin_directory: `+plugins+"\n"+config)
+}
+
+// runValidateWith runs `heimdall validate` on config as written, with the given compiled-in plugins.
+func runValidateWith(t *testing.T, config string, plugins ...plugin.Plugin) error {
+	t.Helper()
+	conf := filepath.Join(t.TempDir(), `heimdall.yaml`)
+	if err := os.WriteFile(conf, []byte(config), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	var runErr error
 	captureStdout(t, func() {
-		runErr = New().Run([]string{`heimdall`, `validate`, `-conf`, conf})
+		runErr = New(plugins...).Run([]string{`heimdall`, `validate`, `-conf`, conf})
 	})
 	return runErr
 }
@@ -87,8 +94,29 @@ commands:
     tags: [type:ping]
     cluster_tags: [type:localhost]
 `)
-	if err == nil || !strings.Contains(err.Error(), `command ping-0.0.1: unknown plugin: no-such-plugin`) {
+	if err == nil || !strings.Contains(err.Error(), `command ping-0.0.1: unknown command plugin "no-such-plugin"`) {
 		t.Errorf("got error %v, want it to name the command and the missing plugin", err)
+	}
+}
+
+// A build with compiled-in plugins needs no plugin_directory, and the config can name a plugin
+// by its bare name or by its full ID.
+func TestValidateCompiledInPlugins(t *testing.T) {
+	ping := plugin.LegacyCommand(`ping`, ping.New)
+	for _, ref := range []string{`ping`, `command.ping`} {
+		t.Run(ref, func(t *testing.T) {
+			err := runValidateWith(t, `
+commands:
+  - name: ping-0.0.1
+    version: 0.0.1
+    plugin: `+ref+`
+    tags: [type:ping]
+    cluster_tags: [type:localhost]
+`, ping)
+			if err != nil {
+				t.Errorf("validate: %v", err)
+			}
+		})
 	}
 }
 
