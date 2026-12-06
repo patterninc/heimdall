@@ -356,9 +356,11 @@ func (h *Heimdall) router() *mux.Router {
 	}
 	// unmatched API requests, wrong methods included, get a JSON 404 here and never fall through to
 	// the web UI. (No 405: in gorilla/mux 1.8.1 subrouters, later routes clear a method mismatch.)
-	apiRouter.NotFoundHandler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	// mux skips router.Use middleware for a NotFoundHandler, so it runs auth itself: rejected
+	// credentials get 401 here as on every other route.
+	apiRouter.NotFoundHandler = h.auth(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, fmt.Errorf("%w: %s %s", ErrUnknownEndpoint, r.Method, r.URL.Path), nil)
-	})
+	}))
 
 	// pass everything else to nextjs Web UI
 	router.PathPrefix(`/`).Handler(http.StripPrefix(`/`, http.HandlerFunc(

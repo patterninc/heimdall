@@ -20,13 +20,23 @@ func (d *Database) MarshalYAML() (any, error) {
 
 // redactDSN hides the password in a connection string. A URL keeps everything else, so print still
 // shows the host and database. A key=value DSN that mentions a password is redacted whole: parsing
-// libpq's quoting rules to keep the rest isn't worth the code.
+// libpq's quoting rules to keep the rest isn't worth the code. So is anything that doesn't parse,
+// because we can't tell where its password is (a bad escape like `s3%cret` fails url.Parse, and
+// u.Query() would silently drop such a pair).
 func redactDSN(dsn string) string {
-	if u, err := url.Parse(dsn); err == nil && u.Scheme != `` {
+	u, err := url.Parse(dsn)
+	if err != nil {
+		return redactedValue
+	}
+	if u.Scheme != `` {
+		query, err := url.ParseQuery(u.RawQuery)
+		if err != nil {
+			return redactedValue
+		}
 		if _, hasPassword := u.User.Password(); hasPassword {
 			u.User = url.UserPassword(u.User.Username(), redactedValue)
 		}
-		if query := u.Query(); query.Has(`password`) {
+		if query.Has(`password`) {
 			query.Set(`password`, redactedValue)
 			u.RawQuery = query.Encode()
 		}

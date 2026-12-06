@@ -394,6 +394,7 @@ func TestAuthPluginErrorRejected(t *testing.T) {
 	for _, tt := range []struct{ name, method, path, body string }{
 		{name: `API read`, method: http.MethodGet, path: `/api/v1/clusters/health`},
 		{name: `API write`, method: http.MethodPost, path: `/api/v1/job`, body: testJobBody},
+		{name: `unknown API endpoint`, method: http.MethodGet, path: `/api/v1/no-such-endpoint`},
 		{name: `web UI`, method: http.MethodGet, path: `/`},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
