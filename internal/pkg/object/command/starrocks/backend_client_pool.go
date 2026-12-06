@@ -93,6 +93,7 @@ func fetchEndpoint(ctx context.Context, beClients *backendClientPool, endpoint *
 
 	rows := make([][]any, 0, 128)
 	for reader.Next() {
+		//lint:ignore SA1019 FIXME (tracked: <issue link>)
 		rows = append(rows, recordToRows(reader.Record())...)
 	}
 

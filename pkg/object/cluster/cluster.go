@@ -51,7 +51,17 @@ func (c *Clusters) UnmarshalYAML(unmarshal func(interface{}) error) error {
 
 }
 
+// ValidateRouting checks that the cluster has tags. Call it before Init adds the
+// _id/_name/_version tags, or it can't tell whether any were given.
+func (c *Cluster) ValidateRouting() error {
+	return object.RequireTags(`tags`, c.Tags)
+}
+
 func (c *Cluster) Init() error {
+
+	if err := c.ValidateRouting(); err != nil {
+		return err
+	}
 
 	if err := c.Object.Init(); err != nil {
 		return err

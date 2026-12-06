@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"time"
 
@@ -23,7 +24,10 @@ const (
 )
 
 var (
-	ErrNoCaller          = fmt.Errorf(`cannot identify caller -- access denied`)
+	ErrNoCaller        = fmt.Errorf(`cannot identify caller -- access denied`)
+	ErrUnknownEndpoint = fmt.Errorf(`unknown endpoint`)
+	// ErrBadRequest marks a client mistake (malformed body, bad query, invalid cursor): 400, not 500
+	ErrBadRequest        = fmt.Errorf(`bad request`)
 	payloadHandlerMethod = telemetry.NewMethod("payload_handler", "heimdall")
 )
 
@@ -51,16 +55,39 @@ func writeAPIError(w http.ResponseWriter, err error, obj any) {
 }
 
 func statusForError(err error) int {
+	var tooLarge *http.MaxBytesError
 	switch {
 	case errors.Is(err, ErrCallerNotAllowed):
 		return http.StatusForbidden
 	case errors.Is(err, ErrNoCaller):
 		return http.StatusUnauthorized
-	case errors.Is(err, ErrResultNotReady):
+	case errors.Is(err, ErrBadRequest):
+		return http.StatusBadRequest
+	case errors.Is(err, ErrResultNotReady), errors.Is(err, ErrUnknownEndpoint),
+		errors.Is(err, ErrUnknownJobID), errors.Is(err, ErrUnknownCommandID), errors.Is(err, ErrUnknownClusterID),
+		errors.Is(err, ErrFileNotFound):
 		return http.StatusNotFound
+	case errors.Is(err, ErrJobCancelFailed):
+		return http.StatusConflict
+	case errors.As(err, &tooLarge):
+		return http.StatusRequestEntityTooLarge
 	default:
 		return http.StatusInternalServerError
 	}
+}
+
+// limitRequestBody caps request bodies at server.max_request_bytes. Reading past the cap fails
+// with *http.MaxBytesError, which statusForError maps to 413. A zero or negative setting falls
+// back to the default, so a partial server block in the config can't switch the cap off.
+func (h *Heimdall) limitRequestBody(next http.Handler) http.Handler {
+	limit := h.Server.MaxRequestBytes
+	if limit <= 0 {
+		limit = defaultMaxRequestBytes
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		r.Body = http.MaxBytesReader(w, r.Body, limit)
+		next.ServeHTTP(w, r)
+	})
 }
 
 func payloadHandler[T any](fn func(context.Context, *T) (any, error)) http.HandlerFunc {
@@ -84,7 +111,7 @@ func payloadHandler[T any](fn func(context.Context, *T) (any, error)) http.Handl
 		var payload T
 		if len(data) > 2 {
 			if err := json.Unmarshal(data, &payload); err != nil {
-				writeAPIError(w, err, nil)
+				writeAPIError(w, fmt.Errorf("%w: %w", ErrBadRequest, err), nil)
 				return
 			}
 		}
@@ -118,15 +145,17 @@ func payloadHandler[T any](fn func(context.Context, *T) (any, error)) http.Handl
 
 func applyQuery[T any](obj *T, r *http.Request) error {
 
-	// let's get the vars
-	vars := mux.Vars(r)
-
-	// let's apply URL query
-	for k, values := range r.URL.Query() {
-		for _, v := range values {
-			vars[k] = v
+	// build a fresh map, lowest precedence first, so the path always names the object: the query
+	// (GET only: filters and paging; writes take their fields from the body), then the path vars
+	vars := map[string]string{}
+	if r.Method == http.MethodGet {
+		for k, values := range r.URL.Query() {
+			for _, v := range values {
+				vars[k] = v
+			}
 		}
 	}
+	maps.Copy(vars, mux.Vars(r))
 
 	// inject caller's username
 	// we want this to be the last assignment to overwrite anything user passes
@@ -142,7 +171,11 @@ func applyQuery[T any](obj *T, r *http.Request) error {
 		return err
 	}
 
-	// and now we'll unmarshal the json we got into the struct we have
-	return json.Unmarshal(data, obj)
+	// and now we'll unmarshal the json we got into the struct we have; a query value of the wrong
+	// type is the client's mistake
+	if err := json.Unmarshal(data, obj); err != nil {
+		return fmt.Errorf("%w: %w", ErrBadRequest, err)
+	}
+	return nil
 
 }

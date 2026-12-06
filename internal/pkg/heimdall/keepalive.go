@@ -7,10 +7,6 @@ import (
 	"github.com/hladush/go-telemetry/pkg/telemetry"
 )
 
-const (
-	defaultJanitorKeepalive = 5 // seconds
-)
-
 var (
 	jobKeepaliveMethod = telemetry.NewMethod("db_connection", "job_keepalive")
 )

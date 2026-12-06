@@ -16,6 +16,7 @@ type Server struct {
 	WriteTimeout      int    `yaml:"write_timeout,omitempty" json:"write_timeout,omitempty"`
 	IdleTimeout       int    `yaml:"idle_timeout,omitempty" json:"idle_timeout,omitempty"`
 	ReadHeaderTimeout int    `yaml:"read_header_timeout,omitempty" json:"read_header_timeout,omitempty"`
+	MaxRequestBytes   int64  `yaml:"max_request_bytes,omitempty" json:"max_request_bytes,omitempty"` // API request body cap
 }
 
 // Start serves until ctx is done, then waits up to shutdownTimeout for in-flight requests.

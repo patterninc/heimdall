@@ -39,6 +39,15 @@ type Attribute struct {
 	Value string `yaml:"value,omitempty" json:"value,omitempty"`
 }
 
+// ValidateRouting checks that the job has command_criteria and cluster_criteria. submitJob calls
+// it before Init and resolveJob, so a request without them is a client error.
+func (j *Job) ValidateRouting() error {
+	if err := object.RequireTags(`command_criteria`, j.CommandCriteria); err != nil {
+		return err
+	}
+	return object.RequireTags(`cluster_criteria`, j.ClusterCriteria)
+}
+
 func (j *Job) Init() error {
 
 	// we override job ID so clients dont submit theirs -- server must issue job ID

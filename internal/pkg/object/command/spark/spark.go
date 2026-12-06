@@ -395,9 +395,11 @@ func uploadFileToS3(ctx context.Context, fileURI, content string) error {
 
 	// Create an S3 client
 	svc := s3.NewFromConfig(awsConfig)
+	//lint:ignore SA1019 FIXME (tracked: <issue link>)
 	uploader := manager.NewUploader(svc)
 
 	// Upload the string content to S3
+	//lint:ignore SA1019 FIXME in Phase 3 (tracked: <issue link>)
 	if _, err := uploader.Upload(ctx, &s3.PutObjectInput{
 		Bucket: &s3Parts[0][1],
 		Key:    &s3Parts[0][2],

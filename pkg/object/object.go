@@ -15,6 +15,18 @@ const (
 	formatVersionTag = "_version:%s"
 )
 
+// ErrRoutingTagsRequired: commands, clusters and jobs are routed by tags, and routing must be
+// intentional. An empty set would match anything, so it's never allowed.
+var ErrRoutingTagsRequired = fmt.Errorf(`routing tags are required`)
+
+// RequireTags returns ErrRoutingTagsRequired, naming field, when tags is nil or empty.
+func RequireTags(field string, tags *set.Set[string]) error {
+	if tags == nil || tags.Len() == 0 {
+		return fmt.Errorf("%w: %s", ErrRoutingTagsRequired, field)
+	}
+	return nil
+}
+
 type Object struct {
 	SystemID    int64            `yaml:"-" json:"-"`
 	ID          string           `yaml:"id,omitempty" json:"id,omitempty"`

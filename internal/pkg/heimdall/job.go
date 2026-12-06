@@ -5,8 +5,10 @@ import (
 	"crypto/rand"
 	_ "embed"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"math/big"
 	"net/http"
 	"os"
@@ -30,7 +32,6 @@ import (
 
 const (
 	defaultPairsLength = 3
-	formatFileNotFound = `unknown file: %s`
 	resultFile         = `result`
 	resultFilename     = resultFile + `.json`
 	formatUserAgent    = `heimdall/%s`
@@ -40,8 +41,9 @@ const (
 )
 
 var (
-	ErrCommandClusterPairNotFound = fmt.Errorf(`command-cluster pair is not found`)
-	ErrJobCancelFailed            = fmt.Errorf(`async job unrecognized or already in final state`)
+	ErrCommandClusterPairNotFound = fmt.Errorf(`%w: command-cluster pair is not found`, ErrBadRequest)
+	ErrJobCancelFailed            = fmt.Errorf(`job is already in a final state`)
+	ErrFileNotFound               = fmt.Errorf(`unknown file`)
 	ErrCallerNotAllowed           = fmt.Errorf(`caller is not allowed to run this command`)
 	ErrResultNotReady             = fmt.Errorf(`result is not available until the job has succeeded`)
 	ErrJobNotResumable            = fmt.Errorf(`awol: job is stale, marking failed`)
@@ -67,6 +69,11 @@ type attributeTemplateData struct {
 }
 
 func (h *Heimdall) submitJob(ctx context.Context, j *job.Job) (any, error) {
+
+	// routing criteria are mandatory: an empty set would match any command or cluster
+	if err := j.ValidateRouting(); err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrBadRequest, err)
+	}
 
 	// set / add job properties
 	if err := j.Init(); err != nil {
@@ -114,11 +121,11 @@ func (h *Heimdall) runJob(ctx context.Context, j *job.Job, command *command.Comm
 		WorkingDirectory: h.JobsDirectory + separator + j.ID,
 		ArchiveDirectory: h.ArchiveDirectory + separator + j.ID,
 		ResultDirectory:  h.ResultDirectory + separator + j.ID,
-		Version:          h.Version,
-		UserAgent:        fmt.Sprintf(formatUserAgent, h.Version),
+		Version:          h.Build.Version,
+		UserAgent:        fmt.Sprintf(formatUserAgent, h.Build.Version),
 	}
 
-	// we're done with funtime...
+	// we're done with runtime...
 	defer runtime.Close()
 
 	if err := runtime.Set(); err != nil {
@@ -334,6 +341,10 @@ func (h *Heimdall) cancelJob(ctx context.Context, req *jobRequest) (any, error) 
 	}
 
 	if rowsAffected == 0 {
+		// nothing to cancel: an unknown job is a 404, a finished one a 409
+		if _, err := h.getJobStatus(ctx, req); err != nil {
+			return nil, err
+		}
 		return nil, ErrJobCancelFailed
 	}
 
@@ -354,7 +365,7 @@ func (h *Heimdall) getJobFile(w http.ResponseWriter, r *http.Request) {
 	allowFiles := set.New([]string{`stdout`, `stderr`, resultFile})
 
 	if !allowFiles.Has(filename) {
-		writeAPIError(w, fmt.Errorf(formatFileNotFound, filename), nil)
+		writeAPIError(w, fmt.Errorf("%w: %s", ErrFileNotFound, filename), nil)
 		return
 	}
 
@@ -403,7 +414,7 @@ func (h *Heimdall) getJobFile(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if body == nil {
-			writeAPIError(w, fmt.Errorf(formatFileNotFound, filename), nil)
+			writeAPIError(w, fmt.Errorf("%w: %s", ErrFileNotFound, filename), nil)
 			return
 		}
 		defer body.Close()
@@ -423,6 +434,9 @@ func (h *Heimdall) getJobFile(w http.ResponseWriter, r *http.Request) {
 	// get file's content
 	data, err := os.ReadFile(filenamePath)
 	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			err = fmt.Errorf("%w: %s", ErrFileNotFound, filename)
+		}
 		writeAPIError(w, err, nil)
 		return
 	}
