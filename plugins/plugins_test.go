@@ -1,28 +1,31 @@
 package plugins
 
 import (
-	"os"
+	"path/filepath"
 	"slices"
 	"testing"
 
 	"github.com/patterninc/heimdall/pkg/plugin"
 )
 
-// Public lists every plugin built for plugin_directory, under the same name, so a build can
-// switch between compiled-in and .so plugins without changing its config.
+// Public lists every command plugin built for plugin_directory, under the same ID, so a build can
+// switch between compiled-in and .so plugins without changing its config. plugins/<kind>/<name>/
+// is the plugin <kind>.<name>.
 func TestPublicMatchesPluginDirectories(t *testing.T) {
 
-	entries, err := os.ReadDir(`.`)
+	dirs, err := filepath.Glob(filepath.Join(`*`, `*`, `*.go`))
 	if err != nil {
 		t.Fatal(err)
 	}
 	var want []string
-	for _, e := range entries {
-		// auth_header is an auth plugin, configured by path until the identity kind lands
-		if e.IsDir() && e.Name() != `auth_header` {
-			want = append(want, `command.`+e.Name())
+	for _, file := range dirs {
+		kind, name := filepath.Split(filepath.Dir(file))
+		// identity plugins are still configured by .so path
+		if kind = filepath.Clean(kind); kind != `identity` && !slices.Contains(want, kind+`.`+name) {
+			want = append(want, kind+`.`+name)
 		}
 	}
+	slices.Sort(want)
 
 	var got []string
 	for _, p := range Public() {

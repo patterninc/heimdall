@@ -66,7 +66,8 @@ func main() {
 
 `plugins.Public()` is every plugin that ships with heimdall.
 
-**As a `.so` file** in `plugin_directory`. Build a `main` package that exports the same list:
+**As a `.so` file** in `plugin_directory`, or any directory under it (heimdall loads them all;
+the plugin itself says what kind it is). Build a `main` package that exports the same list:
 
 ```go
 package main
@@ -83,7 +84,8 @@ var Plugins = []plugin.Plugin{echo.Plugin}
 `go build -buildmode=plugin` it with exactly the toolchain and flags heimdall was built with.
 A `.so` plugin replaces a compiled-in plugin with the same ID (heimdall logs it).
 
-The `.so` files that ship with heimdall (`plugins/<name>/`) still export the original
-constructor, `func New(*context.Context) (plugin.Handler, error)`, and register as
-`command.<file name>`. That shape keeps working; `plugin.LegacyCommand` registers it when
-compiled in.
+The plugins that ship with heimdall live in `plugins/<kind>/<name>/` and build as `<kind>/<name>.so`.
+Most command plugins still export the original constructor,
+`func New(*context.Context) (plugin.Handler, error)`; a `.so` that exports `New` instead of
+`Plugins` registers as `command.<file name>`, and `plugin.LegacyCommand` registers that
+constructor when compiled in.

@@ -59,8 +59,8 @@ TEST_DB_URL := postgres://heimdall:heimdall@localhost:5433/$(TEST_DB)?sslmode=di
 
 CMD_DIRS    := $(wildcard cmd/*)
 EXES        := $(patsubst cmd/%, $(BIN_DIR)/%, $(CMD_DIRS))
-# directories only: plugins/*.go is the compiled-in plugin list, not a plugin
-PLUGIN_DIRS := $(patsubst %/,%,$(wildcard plugins/*/))
+# plugins/<kind>/<name>/ builds $(PLUGIN_DIR)/<kind>/<name>.so
+PLUGIN_DIRS := $(patsubst %/,%,$(wildcard plugins/*/*/))
 PLUGINS     := $(patsubst plugins/%, $(PLUGIN_DIR)/%.so, $(PLUGIN_DIRS))
 
 WEB_DIR     := web

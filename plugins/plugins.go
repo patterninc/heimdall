@@ -2,7 +2,7 @@
 //
 //	heimdall.Main(plugins.Public()...)
 //
-// Each subdirectory is the same plugin built as a .so for plugin_directory.
+// plugins/<kind>/<name>/ builds the same plugins as .so files for plugin_directory, as <kind>/<name>.so.
 package plugins
 
 import (

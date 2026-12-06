@@ -21,7 +21,7 @@ health_check:
 
 # auth plugin
 auth:
-  plugin: ../plugins/auth_header.so
+  plugin: ../plugins/identity/header.so
   context:
     header: X-Heimdall-User
 

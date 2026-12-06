@@ -207,6 +207,21 @@ func TestLoadDir(t *testing.T) {
 			t.Errorf("got %v, want an error starting with the file name", err)
 		}
 	})
+
+	t.Run(`walks subdirectories`, func(t *testing.T) {
+		dir := t.TempDir()
+		kindDir := filepath.Join(dir, `command`)
+		if err := os.Mkdir(kindDir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(kindDir, `broken.so`), []byte(`not a plugin`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		want := filepath.Join(`command`, `broken.so`) + `: `
+		if err := newRegistry(t).LoadDir(dir); err == nil || !strings.HasPrefix(err.Error(), want) {
+			t.Errorf("got %v, want an error starting with %q", err, want)
+		}
+	})
 }
 
 func TestAddExternal(t *testing.T) {
