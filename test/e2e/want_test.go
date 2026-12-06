@@ -82,7 +82,7 @@ func TestWantSyncJobRecordedBeforeReturn(t *testing.T) {
 	c.mustDo(t, http.MethodGet, `/job/`+done.ID, nil, http.StatusOK)
 }
 
-// WHAT: a cluster's status is runtime state owned by the database (Q4 option C): routing reads
+// WHAT: a cluster's status is runtime state owned by the database: routing reads
 // it through a status cache refreshed every few seconds, so draining a cluster through the API
 // stops new jobs reaching it without a deploy. Definitions (plugin, tags, context) stay
 // config-only.

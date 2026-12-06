@@ -154,7 +154,7 @@ func TestAddSensitiveKeys(t *testing.T) {
 }
 
 // WHAT: the sensitive-keys registry is safe to read while it's being extended. Either freeze it
-// after startup (Phase 2 lifecycle: build the set in Init, hand it to the API layer) or swap it
+// after startup (build the set during startup, hand it to the API layer) or swap it
 // copy-on-write:
 //
 //	var sensitiveKeys atomic.Pointer[map[string]struct{}]

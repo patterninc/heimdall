@@ -10,11 +10,11 @@ import (
 	"github.com/patterninc/heimdall/pkg/object/status"
 )
 
-// Q4 option C: config owns what commands and clusters exist and how they're defined; the
+// Config owns what commands and clusters exist and how they're defined; the
 // database owns their status. These wants pin the startup reconcile between the two.
 //
-// syncCatalog does what start() does today: upsert every configured command and cluster. When
-// C lands, it becomes a call to the reconcile, along the lines of:
+// syncCatalog does what start() does today: upsert every configured command and cluster. Once
+// that split exists, it becomes a call to the reconcile, along the lines of:
 //
 //	// reconcileCatalog upserts configured definitions, inserts status for new rows only,
 //	// marks rows no longer in config DELETED, and revives configured rows that were DELETED.

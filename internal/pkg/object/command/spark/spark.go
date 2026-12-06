@@ -399,7 +399,7 @@ func uploadFileToS3(ctx context.Context, fileURI, content string) error {
 	uploader := manager.NewUploader(svc)
 
 	// Upload the string content to S3
-	//lint:ignore SA1019 FIXME in Phase 3 (tracked: <issue link>)
+	//lint:ignore SA1019 FIXME: move off the deprecated S3 upload manager
 	if _, err := uploader.Upload(ctx, &s3.PutObjectInput{
 		Bucket: &s3Parts[0][1],
 		Key:    &s3Parts[0][2],

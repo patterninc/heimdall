@@ -357,8 +357,8 @@ func TestRoutingErrors(t *testing.T) {
 	}
 }
 
-// WHAT: a known API path called with the wrong method returns 405 with an Allow header. Planned
-// for Phase 2: replace gorilla/mux with the standard library's ServeMux, which has method patterns
+// WHAT: a known API path called with the wrong method returns 405 with an Allow header. Replace
+// gorilla/mux with the standard library's ServeMux, which has method patterns
 // since Go 1.22 and answers 405 + Allow itself:
 //
 //	api := http.NewServeMux()
@@ -578,7 +578,7 @@ func TestUnroutableJobReturns400(t *testing.T) {
 	}
 }
 
-// WHAT: commands and clusters are defined only in config (Q4 option C), so the definition
+// WHAT: commands and clusters are defined only in config, so the definition
 // endpoints go away: PUT /command/{id} and PUT /cluster/{id} return 405 with `Allow: GET`.
 // PUT .../status stays: status is runtime state the database owns.
 //

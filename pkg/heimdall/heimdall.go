@@ -1,7 +1,7 @@
 // Package heimdall runs heimdall from your own main package, with the plugins you compile in:
 //
 //	func main() {
-//		heimdall.Main(append(plugins.Public(), mysql.Plugin)...)
+//		heimdall.Main(append(plugins.Public(), echo.Plugin)...)
 //	}
 //
 // Plugins in the config's plugin_directory (.so files) are added at startup and replace a
