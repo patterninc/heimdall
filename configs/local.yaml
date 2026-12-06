@@ -11,7 +11,7 @@ pool:
   sleep: 500
 
 # plugins location
-plugin_directory: ./plugins
+plugin_directory: ../plugins
 
 janitor:
   finished_job_retention_days: 14
@@ -21,7 +21,7 @@ health_check:
 
 # auth plugin
 auth:
-  plugin: ./plugins/auth_header.so
+  plugin: ../plugins/auth_header.so
   context:
     header: X-Heimdall-User
 
@@ -31,10 +31,36 @@ commands:
     status: active
     plugin: ping
     version: 0.0.1
-    store_result_sync: false
     description: Test ping command
     tags:
       - type:ping
+    cluster_tags:
+      - type:localhost
+  # e2e fixture (test/e2e): async, runs `sleep <job context arguments>` so tests can cancel it
+  - name: sleep-0.0.1
+    status: active
+    plugin: shell
+    version: 0.0.1
+    description: Sleep for N seconds (job context arguments); e2e fixture for cancel
+    context:
+      command:
+        - sleep
+    tags:
+      - type:sleep
+    cluster_tags:
+      - type:localhost
+  # e2e fixture (test/e2e): sync, runs `echo <job context arguments>` inside the request
+  - name: echo-sync-0.0.1
+    status: active
+    plugin: shell
+    version: 0.0.1
+    is_sync: true
+    description: Echo job context arguments synchronously; e2e fixture for sync jobs
+    context:
+      command:
+        - echo
+    tags:
+      - type:echo-sync
     cluster_tags:
       - type:localhost
 

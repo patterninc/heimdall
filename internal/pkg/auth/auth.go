@@ -5,8 +5,9 @@ import (
 	"net/http"
 	"plugin"
 
-	hp "github.com/patterninc/heimdall/pkg/plugin"
 	"gopkg.in/yaml.v3"
+
+	hp "github.com/patterninc/heimdall/pkg/plugin"
 )
 
 const (

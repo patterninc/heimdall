@@ -11,11 +11,6 @@ const (
 	sliceKey  = `Slice`
 )
 
-var (
-	queryTemplateParser = template.New(`query`)
-	sliceTemplateParser = template.New(`slice`)
-)
-
 type Filter map[string]string
 
 type FilterParameter struct {
@@ -54,7 +49,7 @@ func (f *Filter) Render(queryTemplate string, config *FilterConfig, args ...any)
 						args = append(args, item)
 						start += 1
 					}
-					parsedSliceTemplate, err := sliceTemplateParser.Parse(param.Value)
+					parsedSliceTemplate, err := template.New(`slice`).Parse(param.Value)
 					if err != nil {
 						return ``, nil, err
 					}
@@ -73,8 +68,8 @@ func (f *Filter) Render(queryTemplate string, config *FilterConfig, args ...any)
 		}
 	}
 
-	// let's parse template
-	parsedTemplate, err := queryTemplateParser.Parse(queryTemplate)
+	// parse per call: a shared *template.Template races when requests render concurrently
+	parsedTemplate, err := template.New(`query`).Parse(queryTemplate)
 	if err != nil {
 		return ``, nil, err
 	}

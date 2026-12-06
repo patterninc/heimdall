@@ -114,11 +114,11 @@ func (h *Heimdall) runJob(ctx context.Context, j *job.Job, command *command.Comm
 		WorkingDirectory: h.JobsDirectory + separator + j.ID,
 		ArchiveDirectory: h.ArchiveDirectory + separator + j.ID,
 		ResultDirectory:  h.ResultDirectory + separator + j.ID,
-		Version:          h.Version,
-		UserAgent:        fmt.Sprintf(formatUserAgent, h.Version),
+		Version:          h.Build.Version,
+		UserAgent:        fmt.Sprintf(formatUserAgent, h.Build.Version),
 	}
 
-	// we're done with funtime...
+	// we're done with runtime...
 	defer runtime.Close()
 
 	if err := runtime.Set(); err != nil {
