@@ -23,11 +23,12 @@ done
 ok "API is up"
 
 # 2. config was loaded and written to the database
-curl -fsS "${API}/commands" | jq -e 'tostring | contains("ping-0.0.1")' > /dev/null \
+# (filtered by id: lists return the newest 101 rows, and e2e runs leave rows behind)
+curl -fsS "${API}/commands?id=ping-0.0.1" | jq -e 'tostring | contains("ping-0.0.1")' > /dev/null \
   || fail "ping-0.0.1 command missing from /commands"
 ok "ping command registered"
 
-curl -fsS "${API}/clusters" | jq -e 'tostring | contains("localhost-0.0.1")' > /dev/null \
+curl -fsS "${API}/clusters?id=localhost-0.0.1" | jq -e 'tostring | contains("localhost-0.0.1")' > /dev/null \
   || fail "localhost-0.0.1 cluster missing from /clusters"
 ok "localhost cluster registered"
 
