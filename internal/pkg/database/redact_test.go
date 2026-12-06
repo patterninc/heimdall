@@ -13,6 +13,8 @@ func TestRedactDSN(t *testing.T) {
 		{`url without password`, `postgres://heimdall@db:5432/heimdall`, `postgres://heimdall@db:5432/heimdall`},
 		{`url without user`, `postgres://db:5432/heimdall`, `postgres://db:5432/heimdall`},
 		{`password in the query`, `postgres://db/heimdall?password=s3cret&sslmode=disable`, `postgres://db/heimdall?password=REDACTED&sslmode=disable`},
+		{`url that doesn't parse`, `postgres://heimdall:s3%cret@db/heimdall`, `REDACTED`},
+		{`query that doesn't parse`, `postgres://db/heimdall?password=s3%cret`, `REDACTED`},
 		{`key=value with password`, `host=db user=heimdall password='s3 cret' dbname=heimdall`, `REDACTED`},
 		{`key=value without password`, `host=db user=heimdall dbname=heimdall`, `host=db user=heimdall dbname=heimdall`},
 		{`empty`, ``, ``},
