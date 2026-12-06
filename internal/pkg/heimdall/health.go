@@ -13,6 +13,9 @@ import (
 	"github.com/patterninc/heimdall/pkg/plugin"
 )
 
+// ErrHealthCheckDisabled: the client asked for a check the cluster doesn't offer.
+var ErrHealthCheckDisabled = fmt.Errorf(`%w: health check is not enabled`, ErrBadRequest)
+
 const (
 	healthCheckTimeout     = 30 * time.Second
 	healthCheckConcurrency = 10
@@ -92,7 +95,7 @@ func (h *Heimdall) getClusterHealth(ctx context.Context, req *clusterHealthReque
 	}
 
 	if !cl.HealthCheck {
-		return nil, fmt.Errorf("health check is not enabled for cluster %s", req.ID)
+		return nil, fmt.Errorf("%w: cluster %s", ErrHealthCheckDisabled, req.ID)
 	}
 
 	probe := h.resolveProbeForCluster(cl)

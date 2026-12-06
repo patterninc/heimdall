@@ -267,6 +267,9 @@ func TestClusterHealth(t *testing.T) {
 	t.Run(`health_check off`, func(t *testing.T) {
 		h := newTestHeimdall(t, testSetup{handler: fakeChecker{}, healthCheck: false})
 		rec := serve(t, h, http.MethodGet, `/api/v1/cluster/`+testClusterID+`/health`, ``)
+		if rec.Code != http.StatusBadRequest {
+			t.Errorf("status %d, want 400: the client asked for a check this cluster doesn't offer", rec.Code)
+		}
 		if msg := apiError(t, rec); !strings.Contains(msg, `not enabled`) {
 			t.Errorf("error %q, want it to say health checks are not enabled", msg)
 		}
@@ -550,5 +553,26 @@ func TestWantPayloadLatencyPerRequest(t *testing.T) {
 	got := observedLatencies(t, out, `payload_handler_latency`)
 	if len(got) != 1 || got[0] < 50 {
 		t.Errorf("payload_handler latency observations for one 50ms request = %v (ms), want exactly one >= 50", got)
+	}
+}
+
+// A job whose criteria match no active command and cluster is a 400: the request can't be routed
+// as written, and the message says so. It used to be a 500.
+func TestUnroutableJobReturns400(t *testing.T) {
+	for _, tt := range []struct{ name, command, cluster string }{
+		{`no matching command`, `type:nope`, `type:local`},
+		{`no matching cluster`, `type:test`, `type:nope`},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			h := newTestHeimdall(t, testSetup{auth: fakeAuth{user: testUser}})
+			body := `{"name":"j","version":"1","command_criteria":["` + tt.command + `"],"cluster_criteria":["` + tt.cluster + `"]}`
+			rec := serve(t, h, http.MethodPost, `/api/v1/job`, body)
+			if rec.Code != http.StatusBadRequest {
+				t.Errorf("status %d, want 400; body: %s", rec.Code, rec.Body)
+			}
+			if msg := apiError(t, rec); !strings.Contains(msg, `command-cluster pair is not found`) {
+				t.Errorf("error %q, want it to say no command-cluster pair matched", msg)
+			}
+		})
 	}
 }

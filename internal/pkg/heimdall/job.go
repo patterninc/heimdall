@@ -41,7 +41,7 @@ const (
 )
 
 var (
-	ErrCommandClusterPairNotFound = fmt.Errorf(`command-cluster pair is not found`)
+	ErrCommandClusterPairNotFound = fmt.Errorf(`%w: command-cluster pair is not found`, ErrBadRequest)
 	ErrJobCancelFailed            = fmt.Errorf(`job is already in a final state`)
 	ErrFileNotFound               = fmt.Errorf(`unknown file`)
 	ErrCallerNotAllowed           = fmt.Errorf(`caller is not allowed to run this command`)

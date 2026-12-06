@@ -154,6 +154,8 @@ func TestStatusForError(t *testing.T) {
 	}{
 		{ErrBadRequest, http.StatusBadRequest},
 		{ErrInvalidCursor, http.StatusBadRequest},
+		{ErrCommandClusterPairNotFound, http.StatusBadRequest},
+		{ErrHealthCheckDisabled, http.StatusBadRequest},
 		{ErrNoCaller, http.StatusUnauthorized},
 		{ErrCallerNotAllowed, http.StatusForbidden},
 		{ErrUnknownEndpoint, http.StatusNotFound},
