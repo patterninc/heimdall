@@ -1,3 +1,15 @@
+// Package janitor looks after jobs that no agent is taking care of. It has two duties:
+//
+//   - Reaping: a job whose agent stopped heartbeating for stale_job seconds is released, with
+//     its remote work left running, to another agent if its command plugin can resume it. It is
+//     failed otherwise, or once its last heartbeat is awol_timeout old. A CANCELING job that no
+//     live agent holds is canceled. Before failing or canceling a job, the janitor calls its
+//     command plugin's Cleanup to stop the job's remote work.
+//   - Retention: jobs that finished (failed, killed, succeeded or canceled) and haven't changed
+//     for finished_job_retention_days are deleted with their tags. Jobs that haven't finished
+//     are never deleted.
+//
+// Agents heartbeat the jobs they run every keepalive seconds; see Janitor.KeepaliveInterval.
 package janitor
 
 import (
