@@ -2,6 +2,7 @@ package janitor
 
 import (
 	"context"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -15,11 +16,13 @@ import (
 // for a slow remote call (stopping ECS tasks, for example).
 type blockingCleanup struct {
 	handler
+	called  *atomic.Bool
 	started chan struct{}
 	release chan struct{}
 }
 
 func (b blockingCleanup) Cleanup(context.Context, string, *cluster.Cluster) error {
+	b.called.Store(true)
 	b.started <- struct{}{}
 	<-b.release
 	return nil
@@ -74,27 +77,31 @@ func reapFixture(t *testing.T, db *database.Database, name string) (systemJobID 
 
 }
 
-// WHAT: the janitor holds no transaction while a plugin's Cleanup runs. It claims jobs in a short
-// transaction (active_jobs.routine_type_id = CLEANUP, owned and heartbeated by the janitor), runs
-// Cleanup with a deadline and no transaction open, then finalizes in a second short transaction
-// only the jobs it still owns.
-//
-// WHY: today worker() locks the jobs (`for update`), runs every Cleanup (remote calls) and only
-// then commits. While Cleanup runs, every write to those jobs waits: a user cancelling, an agent
-// heartbeating or reporting its result. A Cleanup that hangs holds the locks, a connection and
-// vacuum back forever, and stops all reaping and purging, since they share the janitor's loop.
-func TestWantReapHoldsNoTransactionDuringCleanup(t *testing.T) {
-	t.Skip("want: writes to a job aren't blocked while its plugin cleans up")
+// Writes to a job aren't blocked while its plugin cleans up: the janitor claims the job in one
+// short transaction and finalizes it in another, with none open while Cleanup runs. If it held one,
+// every write to the job would wait on a remote call: a user cancelling, an agent heartbeating or
+// reporting its result.
+func TestReapHoldsNoTransactionDuringCleanup(t *testing.T) {
 
 	db := testdb.Open(t)
 	const name = `janitor-want-reap`
 	systemJobID := reapFixture(t, db, name)
 
-	cleanup := blockingCleanup{started: make(chan struct{}, 1), release: make(chan struct{})}
-	j := &Janitor{db: db, StaleJob: 45, AWOLTimeout: 3600, commandHandlers: map[string]plugin.Handler{name: cleanup}}
+	cleanup := blockingCleanup{called: &atomic.Bool{}, started: make(chan struct{}, 1), release: make(chan struct{})}
+	j := &Janitor{db: db, StaleJob: 45, AWOLTimeout: 3600, commandHandlers: map[string]plugin.Handler{name: cleanup}, agentName: thisJanitor}
 
-	reaped := make(chan bool)
-	go func() { reaped <- j.worker() }()
+	// other packages' tests leave jobs for the janitor in the shared database, and it reaps the
+	// oldest first: keep reaping until it reaches this one
+	reaped := make(chan bool, 1)
+	go func() {
+		for {
+			found := j.worker()
+			if cleanup.called.Load() || !found {
+				reaped <- found && cleanup.called.Load()
+				return
+			}
+		}
+	}()
 
 	select {
 	case <-cleanup.started:

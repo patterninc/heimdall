@@ -10,11 +10,12 @@ import (
 func TestNewHasDefaults(t *testing.T) {
 	got := New()
 	want := Janitor{
-		Keepalive:      defaultKeepalive,
-		StaleJob:       defaultStaleJob,
-		AWOLTimeout:    defaultAWOLTimeout,
-		CleanInterval:  defaultCleanInterval,
-		CleanupTimeout: defaultCleanupTimeout,
+		Keepalive:       defaultKeepalive,
+		StaleJob:        defaultStaleJob,
+		AWOLTimeout:     defaultAWOLTimeout,
+		CleanInterval:   defaultCleanInterval,
+		CleanupTimeout:  defaultCleanupTimeout,
+		CleanupAttempts: defaultCleanupAttempts,
 	}
 	if !reflect.DeepEqual(*got, want) {
 		t.Errorf("New() = %+v, want %+v", *got, want)
@@ -37,6 +38,27 @@ func TestKeepaliveInterval(t *testing.T) {
 			j := &Janitor{Keepalive: tt.keepalive}
 			if got := j.KeepaliveInterval(); got != tt.want {
 				t.Errorf("KeepaliveInterval() = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
+// The janitor calls Cleanup cleanup_attempts times, or the default when it isn't set.
+func TestCleanupAttempts(t *testing.T) {
+	tests := []struct {
+		name     string
+		attempts int
+		want     int
+	}{
+		{`configured`, 5, 5},
+		{`not set`, 0, defaultCleanupAttempts},
+		{`negative`, -1, defaultCleanupAttempts},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			j := &Janitor{CleanupAttempts: tt.attempts}
+			if got := j.cleanupAttempts(); got != tt.want {
+				t.Errorf("cleanupAttempts() = %d, want %d", got, tt.want)
 			}
 		})
 	}

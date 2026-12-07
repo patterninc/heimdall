@@ -36,6 +36,10 @@ const (
 	// enough to stop the job's remote work (ECS tasks, for example), short enough that a hung call
 	// can't stall the janitor.
 	defaultCleanupTimeout = 300
+
+	// defaultCleanupAttempts is how many times the janitor calls a job's Cleanup before it ends the
+	// job without it.
+	defaultCleanupAttempts = 3
 )
 
 var (
@@ -43,12 +47,14 @@ var (
 )
 
 type Janitor struct {
-	Keepalive                int `yaml:"keepalive,omitempty" json:"keepalive,omitempty"`
-	StaleJob                 int `yaml:"stale_job,omitempty" json:"stale_job,omitempty"`
-	AWOLTimeout              int `yaml:"awol_timeout,omitempty" json:"awol_timeout,omitempty"`
-	FinishedJobRetentionDays int `yaml:"finished_job_retention_days,omitempty" json:"finished_job_retention_days,omitempty"`
-	CleanInterval            int `yaml:"clean_interval,omitempty" json:"clean_interval,omitempty"`
-	CleanupTimeout           int `yaml:"cleanup_timeout,omitempty" json:"cleanup_timeout,omitempty"` // seconds per command plugin Cleanup call
+	Keepalive                int    `yaml:"keepalive,omitempty" json:"keepalive,omitempty"`
+	StaleJob                 int    `yaml:"stale_job,omitempty" json:"stale_job,omitempty"`
+	AWOLTimeout              int    `yaml:"awol_timeout,omitempty" json:"awol_timeout,omitempty"`
+	FinishedJobRetentionDays int    `yaml:"finished_job_retention_days,omitempty" json:"finished_job_retention_days,omitempty"`
+	CleanInterval            int    `yaml:"clean_interval,omitempty" json:"clean_interval,omitempty"`
+	CleanupTimeout           int    `yaml:"cleanup_timeout,omitempty" json:"cleanup_timeout,omitempty"` // seconds per command plugin Cleanup call
+	CleanupAttempts          int    `yaml:"cleanup_attempts,omitempty" json:"cleanup_attempts,omitempty"`
+	agentName                string // the janitor's claims carry the name of the heimdall agent it runs in
 	db                       *database.Database
 	commandHandlers          map[string]plugin.Handler
 	clusters                 cluster.Clusters
@@ -57,17 +63,21 @@ type Janitor struct {
 // New returns a janitor with the default settings; config overrides them.
 func New() *Janitor {
 	return &Janitor{
-		Keepalive:      defaultKeepalive,
-		StaleJob:       defaultStaleJob,
-		AWOLTimeout:    defaultAWOLTimeout,
-		CleanInterval:  defaultCleanInterval,
-		CleanupTimeout: defaultCleanupTimeout,
+		Keepalive:       defaultKeepalive,
+		StaleJob:        defaultStaleJob,
+		AWOLTimeout:     defaultAWOLTimeout,
+		CleanInterval:   defaultCleanInterval,
+		CleanupTimeout:  defaultCleanupTimeout,
+		CleanupAttempts: defaultCleanupAttempts,
 	}
 }
 
-func (j *Janitor) Start(d *database.Database, commandHandlers map[string]plugin.Handler, clusters cluster.Clusters) error {
+// Start runs the janitor in the background. agentName is the heimdall agent's name: the janitor's
+// claims on the jobs it cleans up carry it, with the CLEANUP routine type.
+func (j *Janitor) Start(d *database.Database, commandHandlers map[string]plugin.Handler, clusters cluster.Clusters, agentName string) error {
 
 	// record database context
+	j.agentName = agentName
 	j.db = d
 	j.commandHandlers = commandHandlers
 	j.clusters = clusters
@@ -109,4 +119,13 @@ func (j *Janitor) cleanupTimeout() time.Duration {
 		seconds = defaultCleanupTimeout
 	}
 	return time.Duration(seconds) * time.Second
+}
+
+// cleanupAttempts is how many times the janitor calls a job's Cleanup before it ends the job
+// without it. Zero or less means the default.
+func (j *Janitor) cleanupAttempts() int {
+	if j.CleanupAttempts <= 0 {
+		return defaultCleanupAttempts
+	}
+	return j.CleanupAttempts
 }

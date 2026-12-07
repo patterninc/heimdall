@@ -326,7 +326,7 @@ func (h *Heimdall) start(ctx context.Context) error {
 	}
 
 	// start janitor
-	if err := h.Janitor.Start(h.Database, h.commandHandlers, h.Clusters); err != nil {
+	if err := h.Janitor.Start(h.Database, h.commandHandlers, h.Clusters, h.agentName); err != nil {
 		return err
 	}
 

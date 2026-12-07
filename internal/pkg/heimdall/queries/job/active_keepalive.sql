@@ -1,7 +1,7 @@
-update active_jobs j
+update active_jobs
 set
     last_heartbeat = extract(epoch from now())::int
 where
-    j.system_job_id = $1 and
-    j.agent_name = $2
+    system_job_id = $1
+    and agent_name = $2
 ;
