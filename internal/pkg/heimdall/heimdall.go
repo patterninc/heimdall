@@ -104,7 +104,8 @@ func New(plugins ...plugin.Plugin) *Heimdall {
 //   - parse: config.LoadYAMLStrict decodes the config. Heimdall has no Init method, so the loader
 //     does nothing else.
 //   - validate: defaults and catalog checks, no I/O. `heimdall print` stops here; `heimdall
-//     validate` also resolves plugin references.
+//     validate` also resolves plugin references and checks that their settings decode, without
+//     calling any plugin's Init.
 //   - build: builds plugins, runs RBAC Init (Ranger syncs over the network), wires command handlers.
 //   - start: database, janitor, pool and the API.
 
@@ -146,7 +147,7 @@ func (h *Heimdall) validate() error {
 }
 
 // resolvePlugins registers the compiled-in plugins and those in plugin_directory, and checks that
-// every plugin the config names exists, without constructing any.
+// every plugin the config names exists and that its settings decode, without running any Init.
 func (h *Heimdall) resolvePlugins() (*plugin.Registry, error) {
 
 	plugins, err := plugin.NewRegistry(h.compiledIn...)
@@ -161,7 +162,7 @@ func (h *Heimdall) resolvePlugins() (*plugin.Registry, error) {
 	}
 
 	for _, c := range h.Commands {
-		if _, err := plugins.Resolve(plugin.KindCommand, c.Plugin); err != nil {
+		if err := plugins.CheckCommand(c.Plugin, c.Context); err != nil {
 			return nil, fmt.Errorf("command %s: %w", c.ID, err)
 		}
 	}

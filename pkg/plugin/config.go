@@ -30,6 +30,23 @@ func (c Config) resolve(r *Registry, kind Kind) (Plugin, error) {
 	return r.Resolve(kind, c.Plugin)
 }
 
+// check resolves the plugin c names and checks that c's context decodes into its settings, without
+// running its Init.
+func (c Config) check(r *Registry, kind Kind) error {
+
+	p, err := c.resolve(r, kind)
+	if err != nil {
+		return err
+	}
+
+	if err := p.decode(c.Context); err != nil {
+		return fmt.Errorf("plugin %s: %w", p.ID(), err)
+	}
+
+	return nil
+
+}
+
 // build resolves the plugin c names and builds it, configured with c's context.
 func build[T any](r *Registry, kind Kind, c Config) (T, error) {
 

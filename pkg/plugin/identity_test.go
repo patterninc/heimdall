@@ -48,15 +48,17 @@ func TestIdentityRejects(t *testing.T) {
 	tests := []struct {
 		name    string
 		plugin  string
+		context map[string]any
 		wantErr string
 	}{
-		{`no plugin`, ``, ErrPluginRequired.Error()},
-		{`unknown plugin`, `nope`, `unknown identity plugin "nope"; available: fixed`},
-		{`plugin of another kind`, `command.echo`, `plugin command.echo has kind command, want identity`},
+		{`no plugin`, ``, nil, ErrPluginRequired.Error()},
+		{`unknown plugin`, `nope`, nil, `unknown identity plugin "nope"; available: fixed`},
+		{`plugin of another kind`, `command.echo`, nil, `plugin command.echo has kind command, want identity`},
+		{`unknown setting`, `fixed`, map[string]any{`nope`: 1}, `field nope not found`},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			id := &Identity{Config: Config{Plugin: tt.plugin}}
+			id := &Identity{Config: Config{Plugin: tt.plugin, Context: ctxOf(tt.context)}}
 			for stage, err := range map[string]error{`Resolve`: id.Resolve(r), `Build`: id.Build(r)} {
 				if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
 					t.Errorf("%s: got %v, want an error containing %q", stage, err, tt.wantErr)

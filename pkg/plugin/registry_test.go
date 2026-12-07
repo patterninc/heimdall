@@ -108,6 +108,36 @@ type value struct{}
 func (value) Execute(context.Context, *Runtime, *job.Job, *cluster.Cluster) error { return nil }
 func (value) Cleanup(context.Context, string, *cluster.Cluster) error             { return nil }
 
+// CheckCommand decodes a command's settings the way NewCommand does, but never runs Init: it is
+// what `heimdall validate` uses, and a plugin's Init may do I/O.
+func TestCheckCommand(t *testing.T) {
+	r := newRegistry(t, echoPlugin)
+	tests := []struct {
+		name    string
+		ref     string
+		context map[string]any
+		wantErr string // `` for success
+	}{
+		{`valid settings`, `echo`, map[string]any{`greeting`: `hi`, `times`: 3}, ``},
+		{`no settings`, `echo`, nil, ``},
+		{`settings only Init rejects`, `echo`, map[string]any{`times`: 0}, ``},
+		{`unknown key`, `echo`, map[string]any{`greting`: `typo`}, `plugin command.echo: context: yaml: unmarshal errors:`},
+		{`wrong type`, `echo`, map[string]any{`times`: `three`}, `cannot unmarshal`},
+		{`unknown plugin`, `nope`, nil, `unknown command plugin "nope"`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := r.CheckCommand(tt.ref, ctxOf(tt.context))
+			switch {
+			case tt.wantErr == `` && err != nil:
+				t.Errorf("got %v, want no error", err)
+			case tt.wantErr != `` && (err == nil || !strings.Contains(err.Error(), tt.wantErr)):
+				t.Errorf("got %v, want an error containing %q", err, tt.wantErr)
+			}
+		})
+	}
+}
+
 func TestCommandRejectsNonPointer(t *testing.T) {
 	r := newRegistry(t, CommandPlugin(`value`, func() value { return value{} }))
 	if _, err := r.NewCommand(`value`, nil); err == nil || !strings.Contains(err.Error(), `pointer`) {

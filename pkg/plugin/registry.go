@@ -26,9 +26,10 @@ const idSeparator = `.`
 // Plugin is one registrable plugin. Make it with the constructor for its kind, such as CommandPlugin;
 // the constructor's signature is what makes registration type-safe.
 type Plugin struct {
-	kind  Kind
-	name  string
-	build func(*context.Context) (any, error)
+	kind   Kind
+	name   string
+	decode func(*context.Context) error        // checks the settings: decodes them, no Init
+	build  func(*context.Context) (any, error) // decodes the settings and runs Init
 }
 
 // ID is the plugin's unique name: `<kind>.<name>`.
@@ -42,9 +43,7 @@ func (p Plugin) ID() string {
 //
 //	var Plugin = plugin.CommandPlugin(`ping`, func() *Ping { return &Ping{} })
 func CommandPlugin[T Handler](name string, newFunc func() T) Plugin {
-	return Plugin{kind: KindCommand, name: name, build: func(ctx *context.Context) (any, error) {
-		return configure(newFunc(), ctx)
-	}}
+	return newPlugin(KindCommand, name, newFunc)
 }
 
 // IdentityPlugin registers an identity plugin. newFunc returns a new, unconfigured instance: a pointer
@@ -53,29 +52,53 @@ func CommandPlugin[T Handler](name string, newFunc func() T) Plugin {
 //
 //	var Plugin = plugin.IdentityPlugin(`header`, func() *Header { return &Header{} })
 func IdentityPlugin[T Identifier](name string, newFunc func() T) Plugin {
-	return Plugin{kind: KindIdentity, name: name, build: func(ctx *context.Context) (any, error) {
-		return configure(newFunc(), ctx)
-	}}
+	return newPlugin(KindIdentity, name, newFunc)
 }
 
-// configure decodes ctx into v, rejecting unknown keys, then runs v's Init, if it has one.
-func configure[T any](v T, ctx *context.Context) (T, error) {
+func newPlugin[T any](kind Kind, name string, newFunc func() T) Plugin {
+	return Plugin{
+		kind: kind,
+		name: name,
+		decode: func(ctx *context.Context) error {
+			return decode(newFunc(), ctx)
+		},
+		build: func(ctx *context.Context) (any, error) {
+			return configure(newFunc(), ctx)
+		},
+	}
+}
+
+// decode decodes ctx into v, rejecting unknown keys.
+func decode(v any, ctx *context.Context) error {
 
 	if reflect.ValueOf(v).Kind() != reflect.Pointer {
-		return v, fmt.Errorf("plugin constructor returned %T: it must return a pointer", v)
+		return fmt.Errorf("plugin constructor returned %T: it must return a pointer", v)
 	}
 
-	if ctx != nil && len(*ctx) > 0 {
-		// marshal the plain map: Context's own marshallers redact sensitive values
-		data, err := yaml.Marshal(map[string]any(*ctx))
-		if err != nil {
-			return v, err
-		}
-		decoder := yaml.NewDecoder(bytes.NewReader(data))
-		decoder.KnownFields(true)
-		if err := decoder.Decode(v); err != nil {
-			return v, fmt.Errorf("context: %w", err)
-		}
+	if ctx == nil || len(*ctx) == 0 {
+		return nil
+	}
+
+	// marshal the plain map: Context's own marshallers redact sensitive values
+	data, err := yaml.Marshal(map[string]any(*ctx))
+	if err != nil {
+		return err
+	}
+	decoder := yaml.NewDecoder(bytes.NewReader(data))
+	decoder.KnownFields(true)
+	if err := decoder.Decode(v); err != nil {
+		return fmt.Errorf("context: %w", err)
+	}
+
+	return nil
+
+}
+
+// configure decodes ctx into v, then runs v's Init, if it has one.
+func configure[T any](v T, ctx *context.Context) (T, error) {
+
+	if err := decode(v, ctx); err != nil {
+		return v, err
 	}
 
 	if i, ok := any(v).(interface{ Init() error }); ok {
@@ -135,6 +158,12 @@ func (r *Registry) Resolve(kind Kind, ref string) (Plugin, error) {
 
 	return p, nil
 
+}
+
+// CheckCommand resolves ref to a command plugin and checks that ctx decodes into its settings,
+// without building it: no Init, so no I/O.
+func (r *Registry) CheckCommand(ref string, ctx *context.Context) error {
+	return Config{Plugin: ref, Context: ctx}.check(r, KindCommand)
 }
 
 // NewCommand resolves ref to a command plugin and builds a handler configured with ctx.

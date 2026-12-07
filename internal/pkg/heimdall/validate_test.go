@@ -139,6 +139,28 @@ rbacs:
 	}
 }
 
+// validate decodes every command's settings, so a misspelled or unknown key fails validation rather
+// than the first server start.
+func TestValidateCommandSettings(t *testing.T) {
+	config := func(context string) string {
+		return `
+commands:
+  - name: ping-0.0.1
+    version: 0.0.1
+    plugin: ping
+    tags: [type:ping]
+    cluster_tags: [type:localhost]
+` + context
+	}
+	if err := runValidateWith(t, config(``), ping.Plugin); err != nil {
+		t.Errorf("no settings: %v", err)
+	}
+	err := runValidateWith(t, config("    context:\n      greeting: hi\n"), ping.Plugin)
+	if err == nil || !strings.Contains(err.Error(), `command ping-0.0.1: plugin command.ping: context:`) || !strings.Contains(err.Error(), `field greeting not found`) {
+		t.Errorf("got %v, want an error naming the command, the plugin and the unknown key", err)
+	}
+}
+
 // validate resolves the identity plugin by bare name or full ID, and names the section when it
 // can't. The old `auth:` section is rejected, so a config can't keep it by accident.
 func TestValidateIdentity(t *testing.T) {
@@ -154,6 +176,7 @@ func TestValidateIdentity(t *testing.T) {
 		{`plugin of another kind`, "identity:\n  plugin: command.ping\n", `identity: plugin command.ping has kind command, want identity`},
 		{`no plugin`, "identity:\n  context:\n    header: X-Heimdall-User\n", `identity: plugin is required`},
 		{`old auth section`, "auth:\n  plugin: ./header.so\n", `field auth not found`},
+		{`misspelled setting`, "identity:\n  plugin: header\n  context:\n    haeder: X-Heimdall-User\n", `field haeder not found`},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

@@ -23,10 +23,10 @@ type Identity struct {
 	Identifier `yaml:"-" json:"-"` // set by Build
 }
 
-// Resolve checks that the plugin the section names exists and is an identity plugin, without building it.
+// Resolve checks that the plugin the section names exists, is an identity plugin, and that the
+// section's context decodes into its settings, without building it: no Init, so no I/O.
 func (i *Identity) Resolve(r *Registry) error {
-	_, err := i.resolve(r, KindIdentity)
-	return err
+	return i.check(r, KindIdentity)
 }
 
 // Build builds the plugin the section names, configured with its context.
