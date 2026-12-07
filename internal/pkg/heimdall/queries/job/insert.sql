@@ -29,8 +29,8 @@ select
     $12, -- store_result_sync
     $13 -- canceled_by
 from
-    clusters cl,
-    commands cm
+    clusters cl
+    cross join commands cm
 where
     cl.cluster_id = $1 and
     cm.command_id = $2

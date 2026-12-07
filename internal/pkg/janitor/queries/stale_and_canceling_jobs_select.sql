@@ -6,8 +6,8 @@ with candidate_ids as
         jobs j
         left join active_jobs aj on aj.system_job_id = j.system_job_id
     where
-        j.job_status_id = 7 -- CANCELING
-        and (aj.system_job_id is null or aj.last_heartbeat is null or aj.agent_name is null)
+        j.job_status_id = 7 and -- CANCELING
+        (aj.system_job_id is null or aj.last_heartbeat is null or aj.agent_name is null)
     union
     select
         s.system_job_id
@@ -18,9 +18,9 @@ with candidate_ids as
             from
                 active_jobs aj
             where
-                aj.last_heartbeat > 0
-                and aj.last_heartbeat < extract(epoch from now())::int - $1
-                and (aj.agent_name is not null or aj.last_heartbeat < extract(epoch from now())::int - $3)
+                aj.last_heartbeat > 0 and
+                aj.last_heartbeat < extract(epoch from now())::int - $1 and
+                (aj.agent_name is not null or aj.last_heartbeat < extract(epoch from now())::int - $3)
             for update
                 skip locked
         ) s
