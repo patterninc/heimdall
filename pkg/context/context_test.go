@@ -245,3 +245,26 @@ func TestMarshalYAMLRedacts(t *testing.T) {
 		t.Errorf("MarshalYAML changed the context itself: password = %v", c[`password`])
 	}
 }
+
+// A context loaded from YAML is redacted all the way down, including inside a mapping whose keys
+// aren't all strings: YAML decodes that as map[any]any, not map[string]any.
+func TestMarshalYAMLRedactsLoadedContext(t *testing.T) {
+	var c Context
+	if err := yaml.Unmarshal([]byte("ports:\n  8080:\n    password: pw-under-int-key\n  name: web\n"), &c); err != nil {
+		t.Fatalf("yaml.Unmarshal: %v", err)
+	}
+	if _, ok := c[`ports`].(map[any]any); !ok {
+		t.Fatalf("ports decoded as %T; this test needs map[any]any", c[`ports`])
+	}
+
+	out, err := yaml.Marshal(c)
+	if err != nil {
+		t.Fatalf("yaml.Marshal: %v", err)
+	}
+	if strings.Contains(string(out), `pw-under-int-key`) {
+		t.Errorf("YAML contains the password:\n%s", out)
+	}
+	if !strings.Contains(string(out), `web`) {
+		t.Errorf("YAML lacks a value that isn't secret:\n%s", out)
+	}
+}

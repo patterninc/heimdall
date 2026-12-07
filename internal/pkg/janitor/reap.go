@@ -2,6 +2,7 @@ package janitor
 
 import (
 	"context"
+	"database/sql"
 	_ "embed"
 	"fmt"
 	"sync"
@@ -132,7 +133,8 @@ func (j *Janitor) finalizeInSession(jobs []*reapJob) error {
 
 // claim picks a batch of stale and canceling jobs and decides each one: a resumable job is
 // released to another agent; a job out of cleanup attempts is ended without calling Cleanup;
-// every other job is claimed for cleanup and returned. found says whether the batch had any jobs.
+// every other job is claimed for cleanup and returned. A job that another janitor or an agent
+// claimed after it was picked is skipped. found says whether the batch had any jobs.
 func (j *Janitor) claim(sess *database.Session) (claimed []*reapJob, found bool, err error) {
 
 	jobs, err := j.queryJobs(sess)
@@ -152,11 +154,14 @@ func (j *Janitor) claim(sess *database.Session) (claimed []*reapJob, found bool,
 
 	var outOfAttempts []*reapJob
 	for _, jb := range rest {
-		row, err := sess.QueryRow(queryActiveJobsClaim, jb.SystemID, j.agentName)
+		row, err := sess.QueryRow(queryActiveJobsClaim, jb.SystemID, j.agentName, j.StaleJob)
 		if err != nil {
 			return nil, true, errors.Wrap(err, "claim")
 		}
-		if err := row.Scan(&jb.attempts); err != nil {
+		if err := row.Scan(&jb.attempts); errors.Is(err, sql.ErrNoRows) {
+			// another janitor or an agent took the job after we picked it: it's theirs
+			continue
+		} else if err != nil {
 			return nil, true, errors.Wrap(err, "claim")
 		}
 		if jb.attempts > j.cleanupAttempts() {
@@ -221,7 +226,8 @@ func (j *Janitor) splitResumable(jobs []*reapJob) (rest, resumable []*reapJob) {
 }
 
 // heartbeat keeps the janitor's claims fresh while their Cleanup runs, so no other janitor takes
-// them over. The returned function stops it.
+// them over. A claim another janitor has taken over since is left alone. The returned function
+// stops it.
 func (j *Janitor) heartbeat(jobs []*reapJob) (stop func()) {
 
 	done := make(chan struct{})
@@ -261,7 +267,7 @@ func (j *Janitor) heartbeatOnce(jobs []*reapJob) {
 	defer sess.Close()
 
 	for _, jb := range jobs {
-		if _, err := sess.Exec(queryActiveJobsHeartbeat, jb.SystemID); err != nil {
+		if _, err := sess.Exec(queryActiveJobsHeartbeat, jb.SystemID, j.agentName); err != nil {
 			workerMethod.LogAndCountError(err, "heartbeat")
 		}
 	}
@@ -297,7 +303,10 @@ func (j *Janitor) cleanupAll(jobs []*reapJob) []*reapJob {
 
 }
 
-// cleanup calls the Cleanup method of the job's command plugin, with a deadline.
+// cleanup calls the Cleanup method of the job's command plugin and waits for it until its deadline.
+// A plugin that ignores the deadline is left running: its late result is dropped, and the attempt
+// counts as failed, so the claim goes stale and the job is claimed again. That's safe because
+// Cleanup must be idempotent.
 func (j *Janitor) cleanup(jb *job.Job) error {
 
 	cleanupJobsMethod.CountRequest(jb.CommandName, jb.ClusterName)
@@ -310,7 +319,17 @@ func (j *Janitor) cleanup(jb *job.Job) error {
 
 	ctx, cancel := context.WithTimeout(context.Background(), j.cleanupTimeout())
 	defer cancel()
-	if err := handler.Cleanup(ctx, jb.ID, j.clusters[jb.ClusterID]); err != nil {
+
+	done := make(chan error, 1) // buffered: a plugin that returns after we stopped waiting doesn't block
+	go func() { done <- handler.Cleanup(ctx, jb.ID, j.clusters[jb.ClusterID]) }()
+
+	var err error
+	select {
+	case err = <-done:
+	case <-ctx.Done():
+		err = ctx.Err()
+	}
+	if err != nil {
 		cleanupJobsMethod.CountError("cleanup_handler", jb.CommandName, jb.ClusterName)
 		return errors.Wrap(err, "cleanup_handler")
 	}

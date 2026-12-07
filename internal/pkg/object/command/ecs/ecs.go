@@ -3,6 +3,7 @@ package ecs
 import (
 	"context"
 	"encoding/json"
+	stderrors "errors"
 	"fmt"
 	"math"
 	"math/rand"
@@ -896,52 +897,57 @@ func (e *commandContext) Cleanup(ctx context.Context, jobID string, c *cluster.C
 	if err != nil {
 		return err
 	}
-	ecsClient := ecs.NewFromConfig(cfg)
 
-	// List all tasks started by this job
-	maxTaskCount := clusterContext.MaxTaskCount
+	if err := stopJobTasks(ctx, ecs.NewFromConfig(cfg), clusterContext.ClusterName, jobID, clusterContext.MaxTaskCount); err != nil {
+		return err
+	}
+
+	cleanupMethod.CountSuccess()
+	return nil
+
+}
+
+// stopJobTasks stops every task the job started. It tries every task even when one fails, then
+// returns all the failures, so the janitor retries the cleanup instead of ending a job whose tasks
+// may still run. StopTask is safe to call on a task that is already stopping or stopped.
+func stopJobTasks(ctx context.Context, client *ecs.Client, clusterName, jobID string, maxTaskCount int) error {
 
 	taskARNs := make([]string, 0)
 	for taskNum := 0; taskNum < maxTaskCount; taskNum++ {
-		startedByValue := fmt.Sprintf("%s%s-%d", startedByPrefix, jobID, taskNum)
-
-		listTasksOutput, err := ecsClient.ListTasks(ctx, &ecs.ListTasksInput{
-			Cluster:   aws.String(clusterContext.ClusterName),
-			StartedBy: aws.String(startedByValue),
+		listTasksOutput, err := client.ListTasks(ctx, &ecs.ListTasksInput{
+			Cluster:   aws.String(clusterName),
+			StartedBy: aws.String(fmt.Sprintf("%s%s-%d", startedByPrefix, jobID, taskNum)),
 		})
 		if err != nil {
 			cleanupMethod.CountError("list_tasks")
 			return err
 		}
-
 		taskARNs = append(taskARNs, listTasksOutput.TaskArns...)
 
 		time.Sleep(100 * time.Millisecond) // prevent API throttling
 	}
 
 	if len(taskARNs) == 0 {
-		// No tasks found, nothing to clean up
 		cleanupMethod.CountSuccess("no_tasks_found")
 		return nil
 	}
 
-	// Stop all tasks we found. StopTask is safe to call even if the task is already stopping/stopped.
+	var failed []error
 	for _, taskARN := range taskARNs {
-		stopTaskInput := &ecs.StopTaskInput{
-			Cluster: aws.String(clusterContext.ClusterName),
+		if _, err := client.StopTask(ctx, &ecs.StopTaskInput{
+			Cluster: aws.String(clusterName),
 			Task:    aws.String(taskARN),
 			Reason:  aws.String(errJobTerminated),
-		}
-		if _, err := ecsClient.StopTask(ctx, stopTaskInput); err != nil {
-			// Log error but continue stopping other tasks
+		}); err != nil {
 			err = errors.Wrapf(err, "failed to stop task %s", taskARN)
 			cleanupMethod.LogAndCountError(err, "stop_task")
+			failed = append(failed, err)
 		}
 
 		time.Sleep(100 * time.Millisecond) // prevent API throttling
 	}
-	cleanupMethod.CountSuccess()
-	return nil
+
+	return stderrors.Join(failed...)
 
 }
 
