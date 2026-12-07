@@ -76,7 +76,7 @@ func TestActiveJobsRowStartsAsRun(t *testing.T) {
 	if _, err := sess.Exec(`insert into active_jobs (system_job_id) values (-1)`); err != nil {
 		t.Fatal(err)
 	}
-	row, err := sess.QueryRow(`select rt.routine_type_name, aj.attempts from active_jobs aj join routine_types rt on rt.routine_type_id = aj.routine_type_id where aj.system_job_id = -1`)
+	row, err := sess.QueryRow(`select rt.routine_type_name, aj.attempt_count from active_jobs aj join routine_types rt on rt.routine_type_id = aj.routine_type_id where aj.system_job_id = -1`)
 	if err != nil {
 		t.Fatal(err)
 	}

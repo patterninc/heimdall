@@ -7,4 +7,4 @@ create table if not exists active_jobs
 );
 
 alter table active_jobs add column if not exists routine_type_id smallint not null default 1;
-alter table active_jobs add column if not exists attempts smallint not null default 0;
+alter table active_jobs add column if not exists attempt_count smallint not null default 0;

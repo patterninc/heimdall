@@ -123,7 +123,7 @@ func TestStaleJobs(t *testing.T) {
 		case unclaimed:
 			mustExec(t, sess, `insert into active_jobs (system_job_id) values ($1)`, systemID)
 		case cleaning:
-			mustExec(t, sess, `insert into active_jobs (system_job_id, agent_name, last_heartbeat, routine_type_id, attempts) values ($1, $2, extract(epoch from now())::int - $3::int, 2, $4)`, systemID, otherJanitor, tt.heartbeatAge, tt.attempts)
+			mustExec(t, sess, `insert into active_jobs (system_job_id, agent_name, last_heartbeat, routine_type_id, attempt_count) values ($1, $2, extract(epoch from now())::int - $3::int, 2, $4)`, systemID, otherJanitor, tt.heartbeatAge, tt.attempts)
 		}
 	}
 
@@ -162,7 +162,7 @@ func jobState(t *testing.T, sess *database.Session, jobID string) (status jobSta
 
 	t.Helper()
 
-	row, err := sess.QueryRow(`select j.job_status_id, aj.system_job_id is not null, aj.agent_name is not null, aj.last_heartbeat is not null, coalesce(aj.routine_type_id, 0), coalesce(aj.attempts, 0)
+	row, err := sess.QueryRow(`select j.job_status_id, aj.system_job_id is not null, aj.agent_name is not null, aj.last_heartbeat is not null, coalesce(aj.routine_type_id, 0), coalesce(aj.attempt_count, 0)
 		from jobs j left join active_jobs aj on aj.system_job_id = j.system_job_id
 		where j.job_id = $1`, jobID)
 	if err != nil {
@@ -229,7 +229,7 @@ func TestFinalize(t *testing.T) {
 			t.Fatal(err)
 		}
 		if tt.holder != `` {
-			mustExec(t, sess, `insert into active_jobs (system_job_id, agent_name, last_heartbeat, routine_type_id, attempts) values ($1, $2, extract(epoch from now())::int, 2, 1)`, systemID, tt.holder)
+			mustExec(t, sess, `insert into active_jobs (system_job_id, agent_name, last_heartbeat, routine_type_id, attempt_count) values ($1, $2, extract(epoch from now())::int, 2, 1)`, systemID, tt.holder)
 		}
 		jb := &reapJob{Job: &job.Job{}}
 		jb.SystemID, jb.ID = systemID, jobID(i)
