@@ -9,7 +9,7 @@ import (
 )
 
 // TestDeployIsRepeatable deploys the schema a second time (testdb.Open did the first) and checks
-// that it doesn't fail and that the status reference tables still hold exactly their rows.
+// that it doesn't fail and that the reference tables still hold exactly their rows.
 func TestDeployIsRepeatable(t *testing.T) {
 
 	db := testdb.Open(t)
@@ -17,12 +17,14 @@ func TestDeployIsRepeatable(t *testing.T) {
 
 	lifecycle := map[int]string{1: `ACTIVE`, 2: `INACTIVE`, 3: `DELETED`}
 	tests := []struct {
-		kind string // <kind>_statuses table
-		want map[int]string
+		table  string
+		column string // the table's <column>_id and <column>_name columns
+		want   map[int]string
 	}{
-		{`command`, lifecycle},
-		{`cluster`, lifecycle},
-		{`job`, map[int]string{1: `NEW`, 2: `ACCEPTED`, 3: `RUNNING`, 4: `FAILED`, 5: `KILLED`, 6: `SUCCEEDED`, 7: `CANCELING`, 8: `CANCELED`}},
+		{`command_statuses`, `command_status`, lifecycle},
+		{`cluster_statuses`, `cluster_status`, lifecycle},
+		{`job_statuses`, `job_status`, map[int]string{1: `NEW`, 2: `ACCEPTED`, 3: `RUNNING`, 4: `FAILED`, 5: `KILLED`, 6: `SUCCEEDED`, 7: `CANCELING`, 8: `CANCELED`}},
+		{`routine_types`, `routine_type`, map[int]string{1: `RUN`, 2: `CLEANUP`}},
 	}
 
 	sess, err := db.NewSession(false)
@@ -32,9 +34,9 @@ func TestDeployIsRepeatable(t *testing.T) {
 	defer sess.Close()
 
 	for _, tt := range tests {
-		t.Run(tt.kind, func(t *testing.T) {
-			// the kind comes from the test table above, never from input
-			rows, err := sess.Query(fmt.Sprintf(`select %[1]s_status_id, %[1]s_status_name from %[1]s_statuses`, tt.kind))
+		t.Run(tt.table, func(t *testing.T) {
+			// names come from the test table above, never from input
+			rows, err := sess.Query(fmt.Sprintf(`select %[1]s_id, %[1]s_name from %[2]s`, tt.column, tt.table))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -57,6 +59,34 @@ func TestDeployIsRepeatable(t *testing.T) {
 				t.Errorf("got %v, want %v", got, tt.want)
 			}
 		})
+	}
+
+}
+
+// A job's active_jobs row starts as a RUN routine with no attempts: the row an agent claims.
+// The janitor marks rows it cleans up as CLEANUP and counts its attempts.
+func TestActiveJobsRowStartsAsRun(t *testing.T) {
+
+	sess, err := testdb.Open(t).NewSession(true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sess.Close()
+
+	if _, err := sess.Exec(`insert into active_jobs (system_job_id) values (-1)`); err != nil {
+		t.Fatal(err)
+	}
+	row, err := sess.QueryRow(`select rt.routine_type_name, aj.attempts from active_jobs aj join routine_types rt on rt.routine_type_id = aj.routine_type_id where aj.system_job_id = -1`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var routine string
+	var attempts int
+	if err := row.Scan(&routine, &attempts); err != nil {
+		t.Fatal(err)
+	}
+	if routine != `RUN` || attempts != 0 {
+		t.Errorf("new row: routine %s, attempts %d; want RUN, 0", routine, attempts)
 	}
 
 }
