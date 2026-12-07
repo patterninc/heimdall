@@ -25,18 +25,18 @@ import (
 // Public returns the plugins that ship with heimdall.
 func Public() []plugin.Plugin {
 	return []plugin.Plugin{
-		plugin.LegacyCommandPlugin(`clickhouse`, clickhouse.New),
-		plugin.LegacyCommandPlugin(`dynamo`, dynamo.New),
-		plugin.LegacyCommandPlugin(`ecs`, ecs.New),
-		plugin.LegacyCommandPlugin(`glue`, glue.New),
-		plugin.LegacyCommandPlugin(`ping`, ping.New),
-		plugin.LegacyCommandPlugin(`postgres`, postgres.New),
-		plugin.LegacyCommandPlugin(`shell`, shell.New),
-		plugin.LegacyCommandPlugin(`snowflake`, snowflake.New),
-		plugin.LegacyCommandPlugin(`spark`, spark.New),
-		plugin.LegacyCommandPlugin(`sparkeks`, sparkeks.New),
-		plugin.LegacyCommandPlugin(`starrocks`, starrocks.New),
-		plugin.LegacyCommandPlugin(`trino`, trino.New),
+		clickhouse.Plugin,
+		dynamo.Plugin,
+		ecs.Plugin,
+		glue.Plugin,
+		ping.Plugin,
+		postgres.Plugin,
+		shell.Plugin,
+		snowflake.Plugin,
+		spark.Plugin,
+		sparkeks.Plugin,
+		starrocks.Plugin,
+		trino.Plugin,
 		header.Plugin,
 	}
 }

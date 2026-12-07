@@ -47,14 +47,6 @@ func CommandPlugin[T Handler](name string, newFunc func() T) Plugin {
 	}}
 }
 
-// LegacyCommandPlugin registers a command plugin written against the original constructor, which decodes
-// its own context: `func New(*context.Context) (plugin.Handler, error)`. New plugins use CommandPlugin.
-func LegacyCommandPlugin(name string, newFunc func(*context.Context) (Handler, error)) Plugin {
-	return Plugin{kind: KindCommand, name: name, build: func(ctx *context.Context) (any, error) {
-		return newFunc(ctx)
-	}}
-}
-
 // IdentityPlugin registers an identity plugin. newFunc returns a new, unconfigured instance: a pointer
 // to a struct with `yaml` tags. Heimdall decodes the `identity:` section's `context:` into it and
 // calls Init() if the plugin has one.

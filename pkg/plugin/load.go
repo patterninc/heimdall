@@ -7,19 +7,19 @@ import (
 	"path/filepath"
 	goplugin "plugin"
 	"strings"
-
-	"github.com/patterninc/heimdall/pkg/context"
 )
 
 const (
 	soExtension = `.so`
 
-	// pluginsSymbol is what a .so exports to register any plugins: var Plugins = []plugin.Plugin{...}
+	// pluginsSymbol is what a .so exports to register its plugins: var Plugins = []plugin.Plugin{...}
 	pluginsSymbol = `Plugins`
-
-	// legacySymbol is the original command plugin constructor, registered under the file's name
-	legacySymbol = `New`
 )
+
+// symbols is what registering needs from an opened .so: *plugin.Plugin has it, and so can a test fake.
+type symbols interface {
+	Lookup(string) (goplugin.Symbol, error)
+}
 
 // LoadDir registers the plugins in every .so file in dir and its subdirectories. Subdirectories
 // only organize files (heimdall builds plugins/<kind>/<name>/ as <kind>/<name>.so): a plugin's
@@ -54,27 +54,28 @@ func (r *Registry) loadFile(path, name string) error {
 		return err
 	}
 
-	if symbol, err := so.Lookup(pluginsSymbol); err == nil {
-		plugins, ok := symbol.(*[]Plugin)
-		if !ok {
-			return fmt.Errorf("%s is a %T, want []plugin.Plugin", pluginsSymbol, symbol)
-		}
-		for _, p := range *plugins {
-			if err := r.addExternal(p, name); err != nil {
-				return err
-			}
-		}
-		return nil
-	}
+	return r.addFrom(so, name)
 
-	symbol, err := so.Lookup(legacySymbol)
+}
+
+// addFrom registers the plugins listed in so's Plugins symbol; name is the .so's path relative to
+// plugin_directory.
+func (r *Registry) addFrom(so symbols, name string) error {
+
+	symbol, err := so.Lookup(pluginsSymbol)
 	if err != nil {
-		return fmt.Errorf("exports neither %s nor %s", pluginsSymbol, legacySymbol)
+		return fmt.Errorf("exports no %s: a .so registers its plugins with `var %s = []plugin.Plugin{...}`", pluginsSymbol, pluginsSymbol)
 	}
 
-	// a New of another type is a legacy auth plugin, which the config names by path: not ours to register
-	if newFunc, ok := symbol.(func(*context.Context) (Handler, error)); ok {
-		return r.addExternal(LegacyCommandPlugin(strings.TrimSuffix(filepath.Base(name), soExtension), newFunc), name)
+	plugins, ok := symbol.(*[]Plugin)
+	if !ok {
+		return fmt.Errorf("%s is a %T, want []plugin.Plugin", pluginsSymbol, symbol)
+	}
+
+	for _, p := range *plugins {
+		if err := r.addExternal(p, name); err != nil {
+			return err
+		}
 	}
 
 	return nil

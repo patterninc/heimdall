@@ -93,8 +93,5 @@ var Plugins = []plugin.Plugin{echo.Plugin}
 `go build -buildmode=plugin` it with exactly the toolchain and flags heimdall was built with.
 A `.so` plugin replaces a compiled-in plugin with the same ID (heimdall logs it).
 
-The plugins that ship with heimdall live in `plugins/<kind>/<name>/` and build as `<kind>/<name>.so`.
-Most command plugins still export the original constructor,
-`func New(*context.Context) (plugin.Handler, error)`; a `.so` that exports `New` instead of
-`Plugins` registers as `command.<file name>`, and `plugin.LegacyCommandPlugin` registers that
-constructor when compiled in.
+The plugins that ship with heimdall live in `plugins/<kind>/<name>/` and build as `<kind>/<name>.so`,
+each exporting `Plugins` as above. A `.so` that doesn't export `Plugins` fails startup.

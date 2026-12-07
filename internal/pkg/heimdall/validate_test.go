@@ -103,7 +103,6 @@ commands:
 // A build with compiled-in plugins needs no plugin_directory, and the config can name a plugin
 // by its bare name or by its full ID.
 func TestValidateCompiledInPlugins(t *testing.T) {
-	ping := plugin.LegacyCommandPlugin(`ping`, ping.New)
 	for _, ref := range []string{`ping`, `command.ping`} {
 		t.Run(ref, func(t *testing.T) {
 			err := runValidateWith(t, `
@@ -113,7 +112,7 @@ commands:
     plugin: `+ref+`
     tags: [type:ping]
     cluster_tags: [type:localhost]
-`, ping)
+`, ping.Plugin)
 			if err != nil {
 				t.Errorf("validate: %v", err)
 			}
@@ -143,7 +142,7 @@ rbacs:
 // validate resolves the identity plugin by bare name or full ID, and names the section when it
 // can't. The old `auth:` section is rejected, so a config can't keep it by accident.
 func TestValidateIdentity(t *testing.T) {
-	plugins := []plugin.Plugin{header.Plugin, plugin.LegacyCommandPlugin(`ping`, ping.New)}
+	plugins := []plugin.Plugin{header.Plugin, ping.Plugin}
 	tests := []struct {
 		name    string
 		config  string

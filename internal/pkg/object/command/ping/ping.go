@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 
-	heimdallContext "github.com/patterninc/heimdall/pkg/context"
 	"github.com/patterninc/heimdall/pkg/object/cluster"
 	"github.com/patterninc/heimdall/pkg/object/job"
 	"github.com/patterninc/heimdall/pkg/plugin"
@@ -15,13 +14,14 @@ const (
 	messageFormat = `Hello, %s!`
 )
 
+// Plugin registers this plugin as command.ping.
+var Plugin = plugin.CommandPlugin(`ping`, newCommandContext)
+
+// commandContext has no settings: a ping command takes no `context:`.
 type commandContext struct{}
 
-func New(_ *heimdallContext.Context) (plugin.Handler, error) {
-
-	p := &commandContext{}
-	return p, nil
-
+func newCommandContext() *commandContext {
+	return &commandContext{}
 }
 
 // Execute implements the plugin.Handler interface

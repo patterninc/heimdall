@@ -16,6 +16,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/ecs/types"
 	smithy "github.com/aws/smithy-go"
 	"github.com/hladush/go-telemetry/pkg/telemetry"
+
 	heimdallAws "github.com/patterninc/heimdall/internal/pkg/aws"
 	heimdallContext "github.com/patterninc/heimdall/pkg/context"
 	"github.com/patterninc/heimdall/pkg/duration"
@@ -140,23 +141,17 @@ var (
 	handlerMethod       = telemetry.NewMethod("handler", "ecs")
 )
 
-func New(commandCtx *heimdallContext.Context) (plugin.Handler, error) {
+// Plugin registers this plugin as command.ecs.
+var Plugin = plugin.CommandPlugin(`ecs`, newCommandContext)
 
-	e := &commandContext{
+// newCommandContext returns the plugin with its defaults; heimdall applies the command's `context:` on top.
+func newCommandContext() *commandContext {
+	return &commandContext{
 		PollingInterval: defaultPollingInterval,
 		Timeout:         defaultTaskTimeout,
 		MaxFailCount:    defaultMaxFailCount,
 		TaskCount:       defaultTaskCount,
 	}
-
-	if commandCtx != nil {
-		if err := commandCtx.Unmarshal(e); err != nil {
-			return nil, err
-		}
-	}
-
-	return e, nil
-
 }
 
 // Execute implements the plugin.Handler interface and contains the main ECS plugin logic

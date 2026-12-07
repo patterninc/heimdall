@@ -54,6 +54,11 @@ An ECS command requires a task definition template and configuration for running
 - Use human-readable duration strings: `"30s"`, `"1h"`, `"45m"`, `"2h15m30s"`
 - Examples: `"15s"`, `"1h"`, `"30m"`, `"2h30m"`, `"3600s"`
 
+**Container override keys:** in the command context, an override's keys are the AWS
+`ContainerOverride` field names in lowercase: `name`, `command`, `environment`, `cpu`, `memory`,
+`memoryreservation`, `environmentfiles`, `resourcerequirements`. Heimdall rejects any other key at
+startup, including camelCase (`memoryReservation`).
+
 ---
 
 ## 🖥️ Cluster Configuration
