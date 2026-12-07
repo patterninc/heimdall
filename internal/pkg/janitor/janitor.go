@@ -13,6 +13,19 @@ const (
 	defaultJobLimit = 3
 )
 
+// Defaults, in seconds.
+const (
+	defaultKeepalive     = 5    // how often an agent heartbeats a job it runs
+	defaultStaleJob      = 45   // a job whose heartbeat is older than this is stale
+	defaultAWOLTimeout   = 3600 // a stale job this old is failed rather than released for resuming
+	defaultCleanInterval = 60   // how long the janitor sleeps when it finds nothing to do
+
+	// defaultCleanupTimeout bounds one call to the Cleanup method of a job's command plugin: long
+	// enough to stop the job's remote work (ECS tasks, for example), short enough that a hung call
+	// can't stall the janitor.
+	defaultCleanupTimeout = 300
+)
+
 var (
 	startMethod = telemetry.NewMethod("Start", "Janitor")
 )
@@ -23,9 +36,21 @@ type Janitor struct {
 	AWOLTimeout              int `yaml:"awol_timeout,omitempty" json:"awol_timeout,omitempty"`
 	FinishedJobRetentionDays int `yaml:"finished_job_retention_days,omitempty" json:"finished_job_retention_days,omitempty"`
 	CleanInterval            int `yaml:"clean_interval,omitempty" json:"clean_interval,omitempty"`
+	CleanupTimeout           int `yaml:"cleanup_timeout,omitempty" json:"cleanup_timeout,omitempty"` // seconds per command plugin Cleanup call
 	db                       *database.Database
 	commandHandlers          map[string]plugin.Handler
 	clusters                 cluster.Clusters
+}
+
+// New returns a janitor with the default settings; config overrides them.
+func New() *Janitor {
+	return &Janitor{
+		Keepalive:      defaultKeepalive,
+		StaleJob:       defaultStaleJob,
+		AWOLTimeout:    defaultAWOLTimeout,
+		CleanInterval:  defaultCleanInterval,
+		CleanupTimeout: defaultCleanupTimeout,
+	}
 }
 
 func (j *Janitor) Start(d *database.Database, commandHandlers map[string]plugin.Handler, clusters cluster.Clusters) error {
@@ -52,4 +77,24 @@ func (j *Janitor) Start(d *database.Database, commandHandlers map[string]plugin.
 
 	return nil
 
+}
+
+// KeepaliveInterval is how often an agent heartbeats a job it runs. Zero or less means the default.
+func (j *Janitor) KeepaliveInterval() time.Duration {
+	seconds := j.Keepalive
+	if seconds <= 0 {
+		seconds = defaultKeepalive
+	}
+	return time.Duration(seconds) * time.Second
+}
+
+// cleanupTimeout bounds one call to the Cleanup method of a job's command plugin. The janitor calls
+// it to stop a job's remote work (ECS tasks, for example); without a deadline, a hung call would
+// stall the janitor forever. Zero or less means the default.
+func (j *Janitor) cleanupTimeout() time.Duration {
+	seconds := j.CleanupTimeout
+	if seconds <= 0 {
+		seconds = defaultCleanupTimeout
+	}
+	return time.Duration(seconds) * time.Second
 }

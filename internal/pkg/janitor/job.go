@@ -19,7 +19,6 @@ import (
 var (
 	cleanupJobsMethod = telemetry.NewMethod("cleanup_jobs", "janitor")
 	workerMethod      = telemetry.NewMethod("worker", "janitor")
-	ctx               = context.Background()
 )
 
 //go:embed queries/stale_and_canceling_jobs_select.sql
@@ -202,6 +201,8 @@ func (j *Janitor) cleanup(jb *job.Job) error {
 	handler := j.commandHandlers[jb.CommandID]
 	if handler != nil {
 		cluster := j.clusters[jb.ClusterID]
+		ctx, cancel := context.WithTimeout(context.Background(), j.cleanupTimeout())
+		defer cancel()
 		if err := handler.Cleanup(ctx, jb.ID, cluster); err != nil {
 			cleanupJobsMethod.CountError("cleanup_handler", jb.CommandName, jb.ClusterName)
 			return errors.Wrap(err, "cleanup_handler")

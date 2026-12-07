@@ -47,15 +47,11 @@ const (
 	webUIVersionHeader       = `X-Heimdall-Version`
 	defaultUsername          = `user@heimdall`
 	defaultAddress           = `0.0.0.0:9090`
-	defaultReadTimeout       = 15   // seconds
-	defaultWriteTimeout      = 15   // seconds
-	defaultIdleTimeout       = 30   // seconds
-	defaultReadHeaderTimeout = 2    // seconds
-	defaultJanitorKeepalive  = 5    // seconds
-	defaultStaleJob          = 45   // seconds
-	defaultAWOLTimeout       = 3600 // seconds
-	defaultCleanInterval     = 60   // seconds
-	defaultShutdownTimeout   = 30   // seconds
+	defaultReadTimeout       = 15 // seconds
+	defaultWriteTimeout      = 15 // seconds
+	defaultIdleTimeout       = 30 // seconds
+	defaultReadHeaderTimeout = 2  // seconds
+	defaultShutdownTimeout   = 30 // seconds
 	shutdownTimeoutEnvVar    = `HEIMDALL_SHUTDOWN_TIMEOUT`
 
 	// API request bodies above this get 413; heimdall's largest expected body is ~100 KiB
@@ -100,12 +96,7 @@ func New(plugins ...plugin.Plugin) *Heimdall {
 			ReadHeaderTimeout: defaultReadHeaderTimeout,
 			MaxRequestBytes:   defaultMaxRequestBytes,
 		},
-		Janitor: &janitor.Janitor{
-			Keepalive:     defaultJanitorKeepalive,
-			StaleJob:      defaultStaleJob,
-			AWOLTimeout:   defaultAWOLTimeout,
-			CleanInterval: defaultCleanInterval,
-		},
+		Janitor:         janitor.New(),
 		ShutdownTimeout: defaultShutdownTimeout,
 		Build:           build.Info(),
 	}
