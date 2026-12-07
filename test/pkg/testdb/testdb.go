@@ -97,6 +97,6 @@ func listFile() string {
 	_, self, _, _ := runtime.Caller(0)
 	root := filepath.Join(filepath.Dir(self), `..`, `..`, `..`)
 
-	return filepath.Join(root, `assets`, `databases`, `heimdall`, `build`, `heimdall.lst`)
+	return filepath.Join(root, `assets`, `databases`, `postgres`, `heimdall`, `build`, `heimdall.lst`)
 
 }

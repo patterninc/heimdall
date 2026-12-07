@@ -48,7 +48,7 @@ services:
       timeout: 3s
       retries: 30
       start_period: 20s
-    # command: ["bash", "-c", "cd ./dist/bin && ./deploydb ../../assets/databases/heimdall/build/heimdall.lst && exec ./heimdall server"]
+    # command: ["bash", "-c", "cd ./dist/bin && ./deploydb ../../assets/databases/postgres/heimdall/build/heimdall.lst && exec ./heimdall server"]
 
 volumes:
   postgres-db:
