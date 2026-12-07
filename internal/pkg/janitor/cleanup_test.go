@@ -33,6 +33,17 @@ func (hangingCleanup) Cleanup(ctx context.Context, _ string, _ *cluster.Cluster)
 	return ctx.Err()
 }
 
+// stuckCleanup never finishes on its own and ignores its context: it returns only when released.
+type stuckCleanup struct {
+	handler
+	release <-chan struct{}
+}
+
+func (s stuckCleanup) Cleanup(context.Context, string, *cluster.Cluster) error {
+	<-s.release
+	return nil
+}
+
 func cleanupJob(command string) *job.Job {
 	jb := &job.Job{CommandID: command}
 	jb.ID = `job-1`
@@ -69,19 +80,30 @@ func TestCleanupHasDeadline(t *testing.T) {
 	}
 }
 
-// A Cleanup that hangs is cut off at its deadline, so it can't stall the janitor.
+// A Cleanup that hangs is cut off at its deadline, so it can't stall the janitor, whether it stops
+// when its context is done or ignores the context altogether.
 func TestCleanupHangingIsCutOff(t *testing.T) {
-	j := &Janitor{CleanupTimeout: 1, commandHandlers: map[string]plugin.Handler{`cmd`: hangingCleanup{}}}
+	stuck := make(chan struct{})
+	defer close(stuck) // let the plugin that ignores its deadline return once the test is done
 
-	done := make(chan error, 1)
-	go func() { done <- j.cleanup(cleanupJob(`cmd`)) }()
+	for name, h := range map[string]plugin.Handler{
+		`respects its deadline`: hangingCleanup{},
+		`ignores its deadline`:  stuckCleanup{release: stuck},
+	} {
+		t.Run(name, func(t *testing.T) {
+			j := &Janitor{CleanupTimeout: 1, commandHandlers: map[string]plugin.Handler{`cmd`: h}}
 
-	select {
-	case err := <-done:
-		if !errors.Is(err, context.DeadlineExceeded) {
-			t.Errorf("got %v, want %v", err, context.DeadlineExceeded)
-		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("a hanging Cleanup wasn't cut off at its deadline")
+			done := make(chan error, 1)
+			go func() { done <- j.cleanup(cleanupJob(`cmd`)) }()
+
+			select {
+			case err := <-done:
+				if !errors.Is(err, context.DeadlineExceeded) {
+					t.Errorf("got %v, want %v", err, context.DeadlineExceeded)
+				}
+			case <-time.After(5 * time.Second):
+				t.Fatal("a hanging Cleanup wasn't cut off at its deadline")
+			}
+		})
 	}
 }
