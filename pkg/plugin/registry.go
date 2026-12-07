@@ -19,6 +19,7 @@ type Kind string
 const (
 	KindCommand  Kind = `command`
 	KindIdentity Kind = `identity`
+	KindStore    Kind = `store`
 )
 
 const idSeparator = `.`
