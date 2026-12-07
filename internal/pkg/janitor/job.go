@@ -302,10 +302,10 @@ func (j *Janitor) cleanupFinishedJobs() error {
 		return nil
 	}
 
-	// remove old jobs data
+	// remove finished jobs past retention, tags first
 	for _, q := range queriesForOldJobsCleanup {
 		for {
-			affectedRows, err := sess.Exec(q, biggestID.Int64)
+			affectedRows, err := sess.Exec(q, biggestID.Int64, retentionTimestamp)
 			if err != nil {
 				return err
 			}
