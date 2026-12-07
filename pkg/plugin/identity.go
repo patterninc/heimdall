@@ -15,3 +15,22 @@ type Identifier interface {
 	// credentials are present but can't be verified; heimdall then rejects the request with 401.
 	GetUser(r *http.Request) (string, error)
 }
+
+// Identity is the `identity:` config section. Build turns it into the plugin it names, and from
+// then on it is that plugin: h.Identity.GetUser(r).
+type Identity struct {
+	Config     `yaml:",inline"`
+	Identifier `yaml:"-" json:"-"` // set by Build
+}
+
+// Resolve checks that the plugin the section names exists and is an identity plugin, without building it.
+func (i *Identity) Resolve(r *Registry) error {
+	_, err := i.resolve(r, KindIdentity)
+	return err
+}
+
+// Build builds the plugin the section names, configured with its context.
+func (i *Identity) Build(r *Registry) (err error) {
+	i.Identifier, err = build[Identifier](r, KindIdentity, i.Config)
+	return err
+}

@@ -34,7 +34,7 @@ func (e *echo) Init() error {
 func (e *echo) Execute(context.Context, *Runtime, *job.Job, *cluster.Cluster) error { return nil }
 func (e *echo) Cleanup(context.Context, string, *cluster.Cluster) error             { return nil }
 
-var echoPlugin = Command(`echo`, func() *echo { return &echo{Greeting: `hello`, Times: 1} })
+var echoPlugin = CommandPlugin(`echo`, func() *echo { return &echo{Greeting: `hello`, Times: 1} })
 
 func ctxOf(m map[string]any) *heimdallContext.Context {
 	c := heimdallContext.Context(m)
@@ -104,7 +104,7 @@ func (value) Execute(context.Context, *Runtime, *job.Job, *cluster.Cluster) erro
 func (value) Cleanup(context.Context, string, *cluster.Cluster) error             { return nil }
 
 func TestCommandRejectsNonPointer(t *testing.T) {
-	r := newRegistry(t, Command(`value`, func() value { return value{} }))
+	r := newRegistry(t, CommandPlugin(`value`, func() value { return value{} }))
 	if _, err := r.NewCommand(`value`, nil); err == nil || !strings.Contains(err.Error(), `pointer`) {
 		t.Errorf("got %v, want an error saying the constructor must return a pointer", err)
 	}
@@ -112,7 +112,7 @@ func TestCommandRejectsNonPointer(t *testing.T) {
 
 func TestLegacyCommandGetsContext(t *testing.T) {
 	var got *heimdallContext.Context
-	legacy := LegacyCommand(`legacy`, func(ctx *heimdallContext.Context) (Handler, error) {
+	legacy := LegacyCommandPlugin(`legacy`, func(ctx *heimdallContext.Context) (Handler, error) {
 		got = ctx
 		return &echo{}, nil
 	})
@@ -126,7 +126,7 @@ func TestLegacyCommandGetsContext(t *testing.T) {
 }
 
 func TestResolve(t *testing.T) {
-	r := newRegistry(t, echoPlugin, LegacyCommand(`ping`, nil))
+	r := newRegistry(t, echoPlugin, LegacyCommandPlugin(`ping`, nil))
 	tests := []struct {
 		ref     string
 		want    string // the resolved ID, or a fragment of the error
@@ -163,9 +163,9 @@ func TestNewRegistryRejects(t *testing.T) {
 		plugins []Plugin
 		want    string
 	}{
-		{`duplicate ID`, []Plugin{echoPlugin, LegacyCommand(`echo`, nil)}, `command.echo is registered twice`},
-		{`empty name`, []Plugin{LegacyCommand(``, nil)}, `must be non-empty`},
-		{`dotted name`, []Plugin{LegacyCommand(`a.b`, nil)}, `contain no "."`},
+		{`duplicate ID`, []Plugin{echoPlugin, LegacyCommandPlugin(`echo`, nil)}, `command.echo is registered twice`},
+		{`empty name`, []Plugin{LegacyCommandPlugin(``, nil)}, `must be non-empty`},
+		{`dotted name`, []Plugin{LegacyCommandPlugin(`a.b`, nil)}, `contain no "."`},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -226,7 +226,7 @@ func TestLoadDir(t *testing.T) {
 
 func TestAddExternal(t *testing.T) {
 	r := newRegistry(t, echoPlugin)
-	replacement := LegacyCommand(`echo`, func(*heimdallContext.Context) (Handler, error) { return value{}, nil })
+	replacement := LegacyCommandPlugin(`echo`, func(*heimdallContext.Context) (Handler, error) { return value{}, nil })
 
 	if err := r.addExternal(replacement, `echo.so`); err != nil {
 		t.Fatalf("a .so replacing a compiled-in plugin: %v", err)

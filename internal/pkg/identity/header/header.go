@@ -15,7 +15,7 @@ import (
 var ErrNoHeader = errors.New(`header: the name of the header to read is required`)
 
 // Plugin registers this plugin as identity.header.
-var Plugin = plugin.Identity(`header`, New)
+var Plugin = plugin.IdentityPlugin(`header`, New)
 
 // Identity reads the user name from the configured header.
 type Identity struct {

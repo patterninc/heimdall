@@ -12,7 +12,7 @@ name (`plugin: ping`), since the section says which kind it is, or by its full I
 (`plugin: command.ping`).
 
 An identity plugin is written the same way as the command plugin below: implement
-`plugin.Identifier` (`GetUser`) and register it with `plugin.Identity`.
+`plugin.Identifier` (`GetUser`) and register it with `plugin.IdentityPlugin`.
 
 ## Writing a command plugin
 
@@ -44,7 +44,7 @@ func (e *Echo) Cleanup(ctx context.Context, jobID string, c *cluster.Cluster) er
 	return nil
 }
 
-var Plugin = plugin.Command(`echo`, func() *Echo { return &Echo{Greeting: `hello`} })
+var Plugin = plugin.CommandPlugin(`echo`, func() *Echo { return &Echo{Greeting: `hello`} })
 ```
 
 Heimdall does the rest: for each command that uses the plugin, it calls the constructor,
@@ -96,5 +96,5 @@ A `.so` plugin replaces a compiled-in plugin with the same ID (heimdall logs it)
 The plugins that ship with heimdall live in `plugins/<kind>/<name>/` and build as `<kind>/<name>.so`.
 Most command plugins still export the original constructor,
 `func New(*context.Context) (plugin.Handler, error)`; a `.so` that exports `New` instead of
-`Plugins` registers as `command.<file name>`, and `plugin.LegacyCommand` registers that
+`Plugins` registers as `command.<file name>`, and `plugin.LegacyCommandPlugin` registers that
 constructor when compiled in.

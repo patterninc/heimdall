@@ -25,18 +25,18 @@ import (
 // Public returns the plugins that ship with heimdall.
 func Public() []plugin.Plugin {
 	return []plugin.Plugin{
-		plugin.LegacyCommand(`clickhouse`, clickhouse.New),
-		plugin.LegacyCommand(`dynamo`, dynamo.New),
-		plugin.LegacyCommand(`ecs`, ecs.New),
-		plugin.LegacyCommand(`glue`, glue.New),
-		plugin.LegacyCommand(`ping`, ping.New),
-		plugin.LegacyCommand(`postgres`, postgres.New),
-		plugin.LegacyCommand(`shell`, shell.New),
-		plugin.LegacyCommand(`snowflake`, snowflake.New),
-		plugin.LegacyCommand(`spark`, spark.New),
-		plugin.LegacyCommand(`sparkeks`, sparkeks.New),
-		plugin.LegacyCommand(`starrocks`, starrocks.New),
-		plugin.LegacyCommand(`trino`, trino.New),
+		plugin.LegacyCommandPlugin(`clickhouse`, clickhouse.New),
+		plugin.LegacyCommandPlugin(`dynamo`, dynamo.New),
+		plugin.LegacyCommandPlugin(`ecs`, ecs.New),
+		plugin.LegacyCommandPlugin(`glue`, glue.New),
+		plugin.LegacyCommandPlugin(`ping`, ping.New),
+		plugin.LegacyCommandPlugin(`postgres`, postgres.New),
+		plugin.LegacyCommandPlugin(`shell`, shell.New),
+		plugin.LegacyCommandPlugin(`snowflake`, snowflake.New),
+		plugin.LegacyCommandPlugin(`spark`, spark.New),
+		plugin.LegacyCommandPlugin(`sparkeks`, sparkeks.New),
+		plugin.LegacyCommandPlugin(`starrocks`, starrocks.New),
+		plugin.LegacyCommandPlugin(`trino`, trino.New),
 		header.Plugin,
 	}
 }

@@ -35,7 +35,7 @@ picked as
         j.job_cluster_id,
         coalesce(aj.last_heartbeat < extract(epoch from now())::int - $3, false) as awol,
         coalesce(aj.routine_type_id, 1) as routine_type_id, -- RUN
-        coalesce(aj.attempts, 0) as attempts
+        coalesce(aj.attempt_count, 0) as attempt_count
     from
         jobs j
         join candidate_ids c on c.system_job_id = j.system_job_id
@@ -55,7 +55,7 @@ select
     cl.cluster_id,
     p.awol,
     p.routine_type_id,
-    p.attempts
+    p.attempt_count
 from
     picked p
     join commands cm on cm.system_command_id = p.job_command_id

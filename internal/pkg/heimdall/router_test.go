@@ -102,7 +102,7 @@ func newTestHeimdall(t *testing.T, s testSetup) *Heimdall {
 		commandHandlers: map[string]plugin.Handler{cmd.ID: handler},
 	}
 	if s.identity != nil {
-		h.identity = s.identity
+		h.Identity = &plugin.Identity{Identifier: s.identity}
 	}
 	return h
 }

@@ -58,8 +58,6 @@ const (
 	defaultMaxRequestBytes = 1 << 20
 )
 
-var ErrIdentityPluginRequired = fmt.Errorf("identity: plugin is required")
-
 type Heimdall struct {
 	Server               *server.Server       `yaml:"server,omitempty" json:"server,omitempty"`
 	Commands             command.Commands     `yaml:"commands,omitempty" json:"commands,omitempty"`
@@ -71,7 +69,7 @@ type Heimdall struct {
 	PluginsDirectory     string               `yaml:"plugin_directory,omitempty" json:"plugin_directory,omitempty"`
 	Database             *database.Database   `yaml:"database,omitempty" json:"database,omitempty"`
 	Pool                 *pool.Pool[*job.Job] `yaml:"pool,omitempty" json:"pool,omitempty"`
-	Identity             *plugin.Config       `yaml:"identity,omitempty" json:"identity,omitempty"`
+	Identity             *plugin.Identity     `yaml:"identity,omitempty" json:"identity,omitempty"`
 	Janitor              *janitor.Janitor     `yaml:"janitor,omitempty" json:"janitor,omitempty"`
 	HealthCheck          *healthCheckConfig   `yaml:"health_check,omitempty" json:"health_check,omitempty"`
 	SensitiveContextKeys []string             `yaml:"sensitive_context_keys,omitempty" json:"sensitive_context_keys,omitempty"`
@@ -79,7 +77,6 @@ type Heimdall struct {
 	Build                *build.Build         `yaml:"-" json:"-"`
 	agentName            string
 	compiledIn           []plugin.Plugin
-	identity             plugin.Identifier // built from Identity; nil: every caller is anonymous
 	commandHandlers      map[string]plugin.Handler
 }
 
@@ -170,10 +167,7 @@ func (h *Heimdall) resolvePlugins() (*plugin.Registry, error) {
 	}
 
 	if h.Identity != nil {
-		if h.Identity.Plugin == `` {
-			return nil, ErrIdentityPluginRequired
-		}
-		if _, err := plugins.Resolve(plugin.KindIdentity, h.Identity.Plugin); err != nil {
+		if err := h.Identity.Resolve(plugins); err != nil {
 			return nil, fmt.Errorf("identity: %w", err)
 		}
 	}
@@ -198,7 +192,7 @@ func (h *Heimdall) build() error {
 	}
 
 	if h.Identity != nil {
-		if h.identity, err = plugins.NewIdentity(h.Identity.Plugin, h.Identity.Context); err != nil {
+		if err := h.Identity.Build(plugins); err != nil {
 			return fmt.Errorf("identity: %w", err)
 		}
 	}

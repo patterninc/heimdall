@@ -7,4 +7,4 @@ import (
 
 // Plugins is what heimdall registers from this .so. ping exports the list, rather than the
 // original New constructor, so e2e exercises both ways a .so can register plugins.
-var Plugins = []plugin.Plugin{plugin.LegacyCommand(`ping`, ping.New)}
+var Plugins = []plugin.Plugin{plugin.LegacyCommandPlugin(`ping`, ping.New)}

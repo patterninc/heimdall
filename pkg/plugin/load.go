@@ -22,7 +22,7 @@ const (
 )
 
 // LoadDir registers the plugins in every .so file in dir and its subdirectories. Subdirectories
-// only organise files (heimdall builds plugins/<kind>/<name>/ as <kind>/<name>.so): a plugin's
+// only organize files (heimdall builds plugins/<kind>/<name>/ as <kind>/<name>.so): a plugin's
 // kind comes from the plugin itself. A .so plugin replaces a compiled-in plugin with the same ID;
 // two .so files registering the same ID are an error.
 func (r *Registry) LoadDir(dir string) error {
@@ -74,7 +74,7 @@ func (r *Registry) loadFile(path, name string) error {
 
 	// a New of another type is a legacy auth plugin, which the config names by path: not ours to register
 	if newFunc, ok := symbol.(func(*context.Context) (Handler, error)); ok {
-		return r.addExternal(LegacyCommand(strings.TrimSuffix(filepath.Base(name), soExtension), newFunc), name)
+		return r.addExternal(LegacyCommandPlugin(strings.TrimSuffix(filepath.Base(name), soExtension), newFunc), name)
 	}
 
 	return nil

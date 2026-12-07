@@ -9,18 +9,18 @@ import (
 	"github.com/patterninc/heimdall/pkg/plugin"
 )
 
-func newIdentity(t *testing.T, context map[string]any) (plugin.Identifier, error) {
+func newIdentity(t *testing.T, context map[string]any) (*plugin.Identity, error) {
 	t.Helper()
 	r, err := plugin.NewRegistry(Plugin)
 	if err != nil {
 		t.Fatal(err)
 	}
-	var ctx *heimdallContext.Context
+	id := &plugin.Identity{Config: plugin.Config{Plugin: `header`}}
 	if context != nil {
 		c := heimdallContext.Context(context)
-		ctx = &c
+		id.Context = &c
 	}
-	return r.NewIdentity(`header`, ctx)
+	return id, id.Build(r)
 }
 
 func TestGetUserReadsConfiguredHeader(t *testing.T) {

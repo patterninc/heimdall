@@ -23,7 +23,7 @@ const (
 
 const idSeparator = `.`
 
-// Plugin is one registrable plugin. Make it with the constructor for its kind, such as Command;
+// Plugin is one registrable plugin. Make it with the constructor for its kind, such as CommandPlugin;
 // the constructor's signature is what makes registration type-safe.
 type Plugin struct {
 	kind  Kind
@@ -36,31 +36,31 @@ func (p Plugin) ID() string {
 	return string(p.kind) + idSeparator + p.name
 }
 
-// Command registers a command plugin. newFunc returns a new, unconfigured instance: a pointer to
+// CommandPlugin registers a command plugin. newFunc returns a new, unconfigured instance: a pointer to
 // a struct with `yaml` tags. Heimdall decodes the command's `context:` into it, calls Init() if
 // the plugin has one, and uses it as the command's handler.
 //
-//	var Plugin = plugin.Command(`ping`, func() *Ping { return &Ping{} })
-func Command[T Handler](name string, newFunc func() T) Plugin {
+//	var Plugin = plugin.CommandPlugin(`ping`, func() *Ping { return &Ping{} })
+func CommandPlugin[T Handler](name string, newFunc func() T) Plugin {
 	return Plugin{kind: KindCommand, name: name, build: func(ctx *context.Context) (any, error) {
 		return configure(newFunc(), ctx)
 	}}
 }
 
-// LegacyCommand registers a command plugin written against the original constructor, which decodes
-// its own context: `func New(*context.Context) (plugin.Handler, error)`. New plugins use Command.
-func LegacyCommand(name string, newFunc func(*context.Context) (Handler, error)) Plugin {
+// LegacyCommandPlugin registers a command plugin written against the original constructor, which decodes
+// its own context: `func New(*context.Context) (plugin.Handler, error)`. New plugins use CommandPlugin.
+func LegacyCommandPlugin(name string, newFunc func(*context.Context) (Handler, error)) Plugin {
 	return Plugin{kind: KindCommand, name: name, build: func(ctx *context.Context) (any, error) {
 		return newFunc(ctx)
 	}}
 }
 
-// Identity registers an identity plugin. newFunc returns a new, unconfigured instance: a pointer
+// IdentityPlugin registers an identity plugin. newFunc returns a new, unconfigured instance: a pointer
 // to a struct with `yaml` tags. Heimdall decodes the `identity:` section's `context:` into it and
 // calls Init() if the plugin has one.
 //
-//	var Plugin = plugin.Identity(`header`, func() *Header { return &Header{} })
-func Identity[T Identifier](name string, newFunc func() T) Plugin {
+//	var Plugin = plugin.IdentityPlugin(`header`, func() *Header { return &Header{} })
+func IdentityPlugin[T Identifier](name string, newFunc func() T) Plugin {
 	return Plugin{kind: KindIdentity, name: name, build: func(ctx *context.Context) (any, error) {
 		return configure(newFunc(), ctx)
 	}}
@@ -147,38 +147,7 @@ func (r *Registry) Resolve(kind Kind, ref string) (Plugin, error) {
 
 // NewCommand resolves ref to a command plugin and builds a handler configured with ctx.
 func (r *Registry) NewCommand(ref string, ctx *context.Context) (Handler, error) {
-
-	p, err := r.Resolve(KindCommand, ref)
-	if err != nil {
-		return nil, err
-	}
-
-	h, err := p.build(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("plugin %s: %w", p.ID(), err)
-	}
-
-	// Command and LegacyCommand only accept constructors that return a Handler
-	return h.(Handler), nil
-
-}
-
-// NewIdentity resolves ref to an identity plugin and builds it, configured with ctx.
-func (r *Registry) NewIdentity(ref string, ctx *context.Context) (Identifier, error) {
-
-	p, err := r.Resolve(KindIdentity, ref)
-	if err != nil {
-		return nil, err
-	}
-
-	i, err := p.build(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("plugin %s: %w", p.ID(), err)
-	}
-
-	// Identity only accepts constructors that return an Identifier
-	return i.(Identifier), nil
-
+	return build[Handler](r, KindCommand, Config{Plugin: ref, Context: ctx})
 }
 
 // names lists the bare names of the registered plugins of one kind, sorted.
