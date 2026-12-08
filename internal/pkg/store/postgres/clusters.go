@@ -4,9 +4,12 @@ import (
 	"context"
 	_ "embed"
 	"encoding/json"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/hladush/go-telemetry/pkg/telemetry"
+	"github.com/lib/pq"
 
 	"github.com/patterninc/heimdall/pkg/object"
 	"github.com/patterninc/heimdall/pkg/object/cluster"
@@ -16,6 +19,12 @@ import (
 
 //go:embed queries/cluster/upsert.sql
 var queryClusterUpsert string
+
+//go:embed queries/cluster/mark_deleted.sql
+var queryClusterMarkDeleted string
+
+//go:embed queries/cluster/statuses_select.sql
+var queryClusterStatusesSelect string
 
 //go:embed queries/cluster/select.sql
 var queryClusterSelect string
@@ -39,7 +48,8 @@ var queryClustersList string
 var queryClusterTagsSelect string
 
 var (
-	upsertClusterMethod       = telemetry.NewMethod("db_connection", "upsert_cluster")
+	reconcileClustersMethod   = telemetry.NewMethod("db_connection", "reconcile_clusters")
+	getClusterStatusesMethod  = telemetry.NewMethod("db_connection", "get_cluster_statuses")
 	getClusterMethod          = telemetry.NewMethod("db_connection", "get_cluster")
 	getClusterStatusMethod    = telemetry.NewMethod("db_connection", "get_cluster_status")
 	updateClusterStatusMethod = telemetry.NewMethod("db_connection", "update_cluster_status")
@@ -51,17 +61,47 @@ type clusterStore struct {
 	db *Database
 }
 
-func (s *clusterStore) Upsert(ctx context.Context, c *cluster.Cluster) error {
+func (s *clusterStore) Reconcile(ctx context.Context, configured []*cluster.Cluster) error {
 
-	defer upsertClusterMethod.RecordLatency(time.Now())
-	upsertClusterMethod.CountRequest()
+	defer reconcileClustersMethod.RecordLatency(time.Now())
+	reconcileClustersMethod.CountRequest()
 
 	sess, err := s.db.NewSessionContext(ctx, true)
 	if err != nil {
-		upsertClusterMethod.LogAndCountError(err, "new_session")
+		reconcileClustersMethod.LogAndCountError(err, "new_session")
 		return err
 	}
 	defer sess.Close()
+
+	// in id order, so replicas reconciling at once lock rows in the same order and can't deadlock
+	sorted := slices.SortedFunc(slices.Values(configured), func(a, b *cluster.Cluster) int { return strings.Compare(a.ID, b.ID) })
+	ids := make([]string, len(sorted))
+	for i, c := range sorted {
+		if err := upsertCluster(sess, c); err != nil {
+			reconcileClustersMethod.LogAndCountError(err, "upsert")
+			return err
+		}
+		ids[i] = c.ID
+	}
+
+	if _, err := sess.Exec(queryClusterMarkDeleted, pq.Array(ids)); err != nil {
+		reconcileClustersMethod.LogAndCountError(err, "mark_deleted")
+		return err
+	}
+
+	if err := sess.Commit(); err != nil {
+		reconcileClustersMethod.LogAndCountError(err, "commit")
+		return err
+	}
+
+	reconcileClustersMethod.CountSuccess()
+	return nil
+
+}
+
+// upsertCluster records a configured cluster's definition and tags. Its status is set only when the row is
+// new or DELETED: otherwise the status the store has wins.
+func upsertCluster(sess *Session, c *cluster.Cluster) error {
 
 	clusterID, err := sess.InsertRow(queryClusterUpsert, c.Status, c.ID, c.Name, c.Version, c.Description, c.Context.String(), c.User)
 	if err != nil {
@@ -72,13 +112,43 @@ func (s *clusterStore) Upsert(ctx context.Context, c *cluster.Cluster) error {
 		return err
 	}
 
-	if err := sess.Commit(); err != nil {
-		upsertClusterMethod.LogAndCountError(err, "commit")
-		return err
+	return nil
+
+}
+
+func (s *clusterStore) Statuses(ctx context.Context) (map[string]status.Status, error) {
+
+	defer getClusterStatusesMethod.RecordLatency(time.Now())
+	getClusterStatusesMethod.CountRequest()
+
+	sess, err := s.db.NewSessionContext(ctx, false)
+	if err != nil {
+		getClusterStatusesMethod.LogAndCountError(err, "new_session")
+		return nil, err
+	}
+	defer sess.Close()
+
+	rows, err := sess.Query(queryClusterStatusesSelect)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	statuses := map[string]status.Status{}
+	for rows.Next() {
+		var id string
+		var st status.Status
+		if err := rows.Scan(&id, &st); err != nil {
+			return nil, err
+		}
+		statuses[id] = st
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
 	}
 
-	upsertClusterMethod.CountSuccess()
-	return nil
+	getClusterStatusesMethod.CountSuccess()
+	return statuses, nil
 
 }
 
@@ -160,7 +230,8 @@ func (s *clusterStore) SetStatus(ctx context.Context, id string, st status.Statu
 		return err
 	}
 	if rowsAffected == 0 {
-		return missing(`cluster`, id)
+		// unknown, or DELETED: the update skips DELETED rows
+		return deletedOrMissing(sess, queryClusterStatusSelect, `cluster`, id)
 	}
 
 	updateClusterStatusMethod.CountSuccess()

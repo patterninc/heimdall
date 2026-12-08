@@ -353,16 +353,8 @@ func (h *Heimdall) Run(args []string) error {
 // Start serves the API until ctx is done, then drains in-flight work for up to ShutdownTimeout seconds.
 func (h *Heimdall) start(ctx context.Context) error {
 
-	// record the config's commands and clusters in the store
-	for _, c := range h.Commands {
-		if err := h.Store.Commands.Upsert(ctx, c); err != nil {
-			return err
-		}
-	}
-	for _, c := range h.Clusters {
-		if err := h.Store.Clusters.Upsert(ctx, c); err != nil {
-			return err
-		}
+	if err := h.reconcileCatalog(ctx); err != nil {
+		return err
 	}
 
 	// start janitor

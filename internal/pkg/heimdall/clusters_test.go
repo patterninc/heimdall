@@ -49,6 +49,7 @@ func TestClusterHandlersMapStoreErrors(t *testing.T) {
 		want error
 	}{
 		{`not found`, fmt.Errorf("%w: cluster c1", plugin.ErrNotFound), ErrUnknownClusterID},
+		{`deleted`, fmt.Errorf("%w: cluster c1", plugin.ErrDeleted), ErrCatalogEntryDeleted},
 		{`other`, boom, boom},
 	}
 	for _, hd := range handlers {
@@ -88,6 +89,21 @@ func TestUpdateClusterStatus(t *testing.T) {
 		t.Errorf("returned %v, want the store's status", got)
 	}
 
+}
+
+// The API sets a cluster ACTIVE or INACTIVE, never DELETED (only the config removes one) and never no
+// status at all; neither reaches the store.
+func TestUpdateClusterStatusRefuses(t *testing.T) {
+	for _, s := range []status.Status{status.Deleted, 0} {
+		h, _, clusters := newFakeCatalog()
+		_, err := h.updateClusterStatus(context.Background(), &cluster.Cluster{Object: object.Object{ID: `x1`, User: `bob`}, Status: s})
+		if !errors.Is(err, ErrBadRequest) {
+			t.Errorf("status %d: got error %v, want %v", s, err, ErrBadRequest)
+		}
+		if len(clusters.calls) > 0 {
+			t.Errorf("status %d: store calls %v, want none", s, clusters.calls)
+		}
+	}
 }
 
 // TestGetClusters turns the query string into the store's query and wraps the result. A status

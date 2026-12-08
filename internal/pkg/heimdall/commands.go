@@ -12,10 +12,13 @@ import (
 
 var ErrUnknownCommandID = fmt.Errorf(`unknown command_id`)
 
-// unknownCommand turns the store's ErrNotFound into the API's error for a command.
+// unknownCommand turns the store's ErrNotFound and ErrDeleted into the API's errors for a command.
 func unknownCommand(err error) error {
-	if errors.Is(err, plugin.ErrNotFound) {
+	switch {
+	case errors.Is(err, plugin.ErrNotFound):
 		return ErrUnknownCommandID
+	case errors.Is(err, plugin.ErrDeleted):
+		return fmt.Errorf("%w: %w", ErrCatalogEntryDeleted, err)
 	}
 	return err
 }
@@ -37,6 +40,9 @@ func (h *Heimdall) getCommandStatus(ctx context.Context, c *command.Command) (an
 }
 
 func (h *Heimdall) updateCommandStatus(ctx context.Context, c *command.Command) (any, error) {
+	if err := settableStatus(c.Status); err != nil {
+		return nil, err
+	}
 	if err := h.Store.Commands.SetStatus(ctx, c.ID, c.Status, c.User); err != nil {
 		return nil, unknownCommand(err)
 	}

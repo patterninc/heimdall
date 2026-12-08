@@ -14,7 +14,7 @@ values
     ($1, $2, $3, $4, $5, $6, $7, $8, $9)
 on conflict (command_id) do update
 set
-    command_status_id = excluded.command_status_id,
+    command_status_id = case when commands.command_status_id = 3 then excluded.command_status_id else commands.command_status_id end, -- 3: DELETED
     command_id = excluded.command_id,
     command_name = excluded.command_name,
     command_version = excluded.command_version,

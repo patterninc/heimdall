@@ -52,6 +52,7 @@ func TestCommandHandlersMapStoreErrors(t *testing.T) {
 		want error
 	}{
 		{`not found`, fmt.Errorf("%w: command c1", plugin.ErrNotFound), ErrUnknownCommandID},
+		{`deleted`, fmt.Errorf("%w: command c1", plugin.ErrDeleted), ErrCatalogEntryDeleted},
 		{`other`, boom, boom},
 	}
 	for _, hd := range handlers {
@@ -91,6 +92,21 @@ func TestUpdateCommandStatus(t *testing.T) {
 		t.Errorf("returned %v, want the store's status", got)
 	}
 
+}
+
+// The API sets a command ACTIVE or INACTIVE, never DELETED (only the config removes one) and never no
+// status at all; neither reaches the store.
+func TestUpdateCommandStatusRefuses(t *testing.T) {
+	for _, s := range []status.Status{status.Deleted, 0} {
+		h, commands, _ := newFakeCatalog()
+		_, err := h.updateCommandStatus(context.Background(), &command.Command{Object: object.Object{ID: `x1`, User: `bob`}, Status: s})
+		if !errors.Is(err, ErrBadRequest) {
+			t.Errorf("status %d: got error %v, want %v", s, err, ErrBadRequest)
+		}
+		if len(commands.calls) > 0 {
+			t.Errorf("status %d: store calls %v, want none", s, commands.calls)
+		}
+	}
 }
 
 // TestGetCommands turns the query string into the store's query and wraps the result. A status

@@ -1,9 +1,14 @@
 package heimdall
 
 import (
+	"context"
+	"errors"
 	"reflect"
+	"strings"
 	"testing"
 
+	"github.com/patterninc/heimdall/pkg/object/cluster"
+	"github.com/patterninc/heimdall/pkg/object/command"
 	"github.com/patterninc/heimdall/pkg/object/status"
 	"github.com/patterninc/heimdall/pkg/plugin"
 )
@@ -40,4 +45,23 @@ func TestCatalogFilterQuery(t *testing.T) {
 		})
 	}
 
+}
+
+// reconcileCatalog hands each store the whole config, and names the kind when a store fails.
+func TestReconcileCatalog(t *testing.T) {
+	h, commands, clusters := newFakeCatalog()
+	h.Commands = command.Commands{`c1`: newCommand(`c1`, status.Active, `alice`, `shell`)}
+	h.Clusters = cluster.Clusters{`k1`: newCluster(`k1`, status.Active, `alice`), `k2`: newCluster(`k2`, status.Inactive, `bob`)}
+
+	if err := h.reconcileCatalog(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(commands.configured) != 1 || len(clusters.configured) != 2 {
+		t.Errorf("reconciled %d commands and %d clusters, want 1 and 2", len(commands.configured), len(clusters.configured))
+	}
+
+	clusters.err = errors.New(`boom`)
+	if err := h.reconcileCatalog(context.Background()); err == nil || !strings.Contains(err.Error(), `reconcile clusters: boom`) {
+		t.Errorf("got %v, want the clusters' error", err)
+	}
 }

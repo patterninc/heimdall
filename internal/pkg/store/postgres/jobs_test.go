@@ -36,14 +36,14 @@ func newJobFixture(t *testing.T) *jobFixture {
 	db := &Database{ConnectionString: testdb.DSN(t)}
 	s := New(db)
 	f := &jobFixture{db: db, jobs: s.Jobs(), command: uniqueID(`cmd`), cluster: uniqueID(`cl`)}
-	// tags as heimdall always sends them: it validates routing before any upsert
+	// tags as heimdall always sends them: it validates routing before it reconciles
 	c := &command.Command{Object: object.Object{ID: f.command, Name: f.command, Version: `1`, User: `alice`, Tags: set.New([]string{`type:shell`})},
 		Status: status.Active, Plugin: `shell`, ClusterTags: set.New([]string{`type:local`})}
-	if err := s.Commands().Upsert(ctx, c); err != nil {
+	if err := s.Commands().Reconcile(ctx, []*command.Command{c}); err != nil {
 		t.Fatal(err)
 	}
 	cl := &cluster.Cluster{Object: object.Object{ID: f.cluster, Name: f.cluster, Version: `1`, User: `alice`, Tags: set.New([]string{`type:local`})}, Status: status.Active}
-	if err := s.Clusters().Upsert(ctx, cl); err != nil {
+	if err := s.Clusters().Reconcile(ctx, []*cluster.Cluster{cl}); err != nil {
 		t.Fatal(err)
 	}
 	return f

@@ -57,8 +57,8 @@ func (st *suite) newJobFixture(t *testing.T) *jobFixture {
 	t.Helper()
 	s, fx := st.open(t)
 	f := &jobFixture{jobs: s.Jobs(), fx: fx, command: uniqueID(`cmd`), cluster: uniqueID(`cl`)}
-	mustUpsertCommand(t, s.Commands(), newCommand(f.command, status.Active, `alice`, `shell`))
-	mustUpsertCluster(t, s.Clusters(), newCluster(f.cluster, status.Active, `alice`))
+	mustReconcileCommands(t, s.Commands(), newCommand(f.command, status.Active, `alice`, `shell`))
+	mustReconcileClusters(t, s.Clusters(), newCluster(f.cluster, status.Active, `alice`))
 	return f
 }
 

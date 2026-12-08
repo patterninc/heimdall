@@ -12,10 +12,13 @@ import (
 
 var ErrUnknownClusterID = fmt.Errorf(`unknown cluster_id`)
 
-// unknownCluster turns the store's ErrNotFound into the API's error for a cluster.
+// unknownCluster turns the store's ErrNotFound and ErrDeleted into the API's errors for a cluster.
 func unknownCluster(err error) error {
-	if errors.Is(err, plugin.ErrNotFound) {
+	switch {
+	case errors.Is(err, plugin.ErrNotFound):
 		return ErrUnknownClusterID
+	case errors.Is(err, plugin.ErrDeleted):
+		return fmt.Errorf("%w: %w", ErrCatalogEntryDeleted, err)
 	}
 	return err
 }
@@ -37,6 +40,9 @@ func (h *Heimdall) getClusterStatus(ctx context.Context, c *cluster.Cluster) (an
 }
 
 func (h *Heimdall) updateClusterStatus(ctx context.Context, c *cluster.Cluster) (any, error) {
+	if err := settableStatus(c.Status); err != nil {
+		return nil, err
+	}
 	if err := h.Store.Clusters.SetStatus(ctx, c.ID, c.Status, c.User); err != nil {
 		return nil, unknownCluster(err)
 	}

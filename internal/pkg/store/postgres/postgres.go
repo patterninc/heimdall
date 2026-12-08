@@ -15,6 +15,7 @@ import (
 
 	"github.com/lib/pq"
 
+	"github.com/patterninc/heimdall/pkg/object/status"
 	"github.com/patterninc/heimdall/pkg/plugin"
 )
 
@@ -81,6 +82,26 @@ func notFound(err error, what, id string) error {
 
 func missing(what, id string) error {
 	return fmt.Errorf("%w: %s %s", plugin.ErrNotFound, what, id)
+}
+
+// deletedOrMissing tells why a status update changed no row: the object is DELETED, or there's no
+// such object. statusQuery selects an object's status and updated_at by id.
+func deletedOrMissing(sess *Session, statusQuery, what, id string) error {
+	row, err := sess.QueryRow(statusQuery, id)
+	if err != nil {
+		return err
+	}
+	var st status.Status
+	var updatedAt int
+	if err := row.Scan(&st, &updatedAt); err != nil {
+		return notFound(err, what, id)
+	}
+	if st != status.Deleted {
+		// a reconcile revived or created it between the update and this read: a conflict the
+		// caller can retry, like a DELETED one
+		return fmt.Errorf("%w: %s %s changed while its status was set", plugin.ErrDeleted, what, id)
+	}
+	return fmt.Errorf("%w: %s %s", plugin.ErrDeleted, what, id)
 }
 
 // replaceSet replaces the rows of a set the object with this system id owns (its tags, say): it

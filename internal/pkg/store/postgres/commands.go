@@ -4,9 +4,12 @@ import (
 	"context"
 	_ "embed"
 	"encoding/json"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/hladush/go-telemetry/pkg/telemetry"
+	"github.com/lib/pq"
 
 	"github.com/patterninc/heimdall/pkg/object"
 	"github.com/patterninc/heimdall/pkg/object/command"
@@ -16,6 +19,12 @@ import (
 
 //go:embed queries/command/upsert.sql
 var queryCommandUpsert string
+
+//go:embed queries/command/mark_deleted.sql
+var queryCommandMarkDeleted string
+
+//go:embed queries/command/statuses_select.sql
+var queryCommandStatusesSelect string
 
 //go:embed queries/command/select.sql
 var queryCommandSelect string
@@ -48,7 +57,8 @@ var queryCommandTagsSelect string
 var queryCommandClusterTagsSelect string
 
 var (
-	upsertCommandMethod       = telemetry.NewMethod("db_connection", "upsert_command")
+	reconcileCommandsMethod   = telemetry.NewMethod("db_connection", "reconcile_commands")
+	getCommandStatusesMethod  = telemetry.NewMethod("db_connection", "get_command_statuses")
 	getCommandMethod          = telemetry.NewMethod("db_connection", "get_command")
 	getCommandStatusMethod    = telemetry.NewMethod("db_connection", "get_command_status")
 	updateCommandStatusMethod = telemetry.NewMethod("db_connection", "update_command_status")
@@ -60,17 +70,47 @@ type commandStore struct {
 	db *Database
 }
 
-func (s *commandStore) Upsert(ctx context.Context, c *command.Command) error {
+func (s *commandStore) Reconcile(ctx context.Context, configured []*command.Command) error {
 
-	defer upsertCommandMethod.RecordLatency(time.Now())
-	upsertCommandMethod.CountRequest()
+	defer reconcileCommandsMethod.RecordLatency(time.Now())
+	reconcileCommandsMethod.CountRequest()
 
 	sess, err := s.db.NewSessionContext(ctx, true)
 	if err != nil {
-		upsertCommandMethod.LogAndCountError(err, "new_session")
+		reconcileCommandsMethod.LogAndCountError(err, "new_session")
 		return err
 	}
 	defer sess.Close()
+
+	// in id order, so replicas reconciling at once lock rows in the same order and can't deadlock
+	sorted := slices.SortedFunc(slices.Values(configured), func(a, b *command.Command) int { return strings.Compare(a.ID, b.ID) })
+	ids := make([]string, len(sorted))
+	for i, c := range sorted {
+		if err := upsertCommand(sess, c); err != nil {
+			reconcileCommandsMethod.LogAndCountError(err, "upsert")
+			return err
+		}
+		ids[i] = c.ID
+	}
+
+	if _, err := sess.Exec(queryCommandMarkDeleted, pq.Array(ids)); err != nil {
+		reconcileCommandsMethod.LogAndCountError(err, "mark_deleted")
+		return err
+	}
+
+	if err := sess.Commit(); err != nil {
+		reconcileCommandsMethod.LogAndCountError(err, "commit")
+		return err
+	}
+
+	reconcileCommandsMethod.CountSuccess()
+	return nil
+
+}
+
+// upsertCommand records a configured command's definition and tags. Its status is set only when the row is
+// new or DELETED: otherwise the status the store has wins.
+func upsertCommand(sess *Session, c *command.Command) error {
 
 	commandID, err := sess.InsertRow(queryCommandUpsert, c.Status, c.ID, c.Name, c.Version, c.Plugin, c.Description, c.Context.String(), c.User, c.IsSync)
 	if err != nil {
@@ -84,13 +124,43 @@ func (s *commandStore) Upsert(ctx context.Context, c *command.Command) error {
 		return err
 	}
 
-	if err := sess.Commit(); err != nil {
-		upsertCommandMethod.LogAndCountError(err, "commit")
-		return err
+	return nil
+
+}
+
+func (s *commandStore) Statuses(ctx context.Context) (map[string]status.Status, error) {
+
+	defer getCommandStatusesMethod.RecordLatency(time.Now())
+	getCommandStatusesMethod.CountRequest()
+
+	sess, err := s.db.NewSessionContext(ctx, false)
+	if err != nil {
+		getCommandStatusesMethod.LogAndCountError(err, "new_session")
+		return nil, err
+	}
+	defer sess.Close()
+
+	rows, err := sess.Query(queryCommandStatusesSelect)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	statuses := map[string]status.Status{}
+	for rows.Next() {
+		var id string
+		var st status.Status
+		if err := rows.Scan(&id, &st); err != nil {
+			return nil, err
+		}
+		statuses[id] = st
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
 	}
 
-	upsertCommandMethod.CountSuccess()
-	return nil
+	getCommandStatusesMethod.CountSuccess()
+	return statuses, nil
 
 }
 
@@ -172,7 +242,8 @@ func (s *commandStore) SetStatus(ctx context.Context, id string, st status.Statu
 		return err
 	}
 	if rowsAffected == 0 {
-		return missing(`command`, id)
+		// unknown, or DELETED: the update skips DELETED rows
+		return deletedOrMissing(sess, queryCommandStatusSelect, `command`, id)
 	}
 
 	updateCommandStatusMethod.CountSuccess()

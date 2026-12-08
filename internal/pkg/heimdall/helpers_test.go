@@ -42,22 +42,28 @@ func tags(items ...string) *set.Set[string] {
 // fakeCatalog is a CatalogStore that records what heimdall asks of it and answers from its fields.
 // It tests heimdall's handlers without a database; the store's own behaviour is tested in its package.
 type fakeCatalog[T any] struct {
-	item   T     // returned by Get and GetStatus
-	items  []T   // returned by List
-	err    error // returned by every method
-	calls  []string
-	stored T
-	query  plugin.CatalogQuery
-	status struct {
+	item       T     // returned by Get and GetStatus
+	items      []T   // returned by List
+	err        error // returned by every method
+	calls      []string
+	configured []T                      // what Reconcile was given
+	statuses   map[string]status.Status // returned by Statuses
+	query      plugin.CatalogQuery
+	status     struct {
 		id   string
 		to   status.Status
 		user string
 	}
 }
 
-func (f *fakeCatalog[T]) Upsert(_ context.Context, v T) error {
-	f.calls, f.stored = append(f.calls, `Upsert`), v
+func (f *fakeCatalog[T]) Reconcile(_ context.Context, configured []T) error {
+	f.calls, f.configured = append(f.calls, `Reconcile`), configured
 	return f.err
+}
+
+func (f *fakeCatalog[T]) Statuses(context.Context) (map[string]status.Status, error) {
+	f.calls = append(f.calls, `Statuses`)
+	return f.statuses, f.err
 }
 
 func (f *fakeCatalog[T]) Get(_ context.Context, _ string) (T, error) {

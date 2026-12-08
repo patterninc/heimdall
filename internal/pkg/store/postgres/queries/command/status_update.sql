@@ -4,4 +4,5 @@ set
     username = $3,
     updated_at = extract(epoch from now())::int
 where
-    command_id = $1;
+    command_id = $1 and
+    command_status_id <> 3; -- DELETED

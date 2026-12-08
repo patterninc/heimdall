@@ -23,6 +23,9 @@ import (
 var (
 	// ErrNotFound: the command, cluster or job doesn't exist.
 	ErrNotFound = errors.New(`not found`)
+	// ErrDeleted: the command or cluster is DELETED, because it's no longer in the config. Only the
+	// config can bring it back, so its status can't be changed.
+	ErrDeleted = errors.New(`deleted`)
 	// ErrInvalidCursor: a JobsQuery cursor the store didn't issue, or can't read.
 	ErrInvalidCursor = errors.New(`invalid pagination cursor`)
 )
@@ -135,18 +138,26 @@ func (s *Store) Deploy(ctx context.Context, listFile string) error {
 	return d.Deploy(ctx, listFile)
 }
 
-// CatalogStore keeps one kind of catalog object: commands or clusters. Heimdall records each one
-// from its config at startup, and the API reads them and changes their status. Commands and
-// clusters are kept the same way, so they share this interface.
+// CatalogStore keeps one kind of catalog object: commands or clusters. The config owns their
+// definitions and the store owns their status: heimdall reconciles the store with its config at
+// startup, routing reads the statuses, and the API reads the objects and changes their status.
+// Commands and clusters are kept the same way, so they share this interface.
 type CatalogStore[T any] interface {
-	// Upsert records an object, replacing any stored one with the same ID: its definition, status
-	// and tags (and a command's cluster tags).
-	Upsert(ctx context.Context, v T) error
+	// Reconcile makes the store match the config, as one atomic operation:
+	//   - every configured object's definition and tags (and a command's cluster tags) are recorded;
+	//   - a new object gets its configured status, and so does a DELETED one that's back in the
+	//     config; any other object keeps the status it has, so a restart doesn't undo the API's;
+	//   - every stored object that isn't configured becomes DELETED.
+	// Replicas may reconcile at the same time, so it must not deadlock with itself.
+	Reconcile(ctx context.Context, configured []T) error
+	// Statuses returns the status of every stored object, DELETED ones included, by ID.
+	Statuses(ctx context.Context) (map[string]status.Status, error)
 	// Get returns an object by ID, with its context and tags, or ErrNotFound.
 	Get(ctx context.Context, id string) (T, error)
 	// GetStatus returns only an object's Status and UpdatedAt, or ErrNotFound.
 	GetStatus(ctx context.Context, id string) (T, error)
-	// SetStatus sets an object's status, recording who set it, or returns ErrNotFound.
+	// SetStatus sets an object's status, recording who set it. It returns ErrNotFound for an
+	// unknown object and ErrDeleted for a DELETED one, which only Reconcile changes.
 	SetStatus(ctx context.Context, id string, s status.Status, user string) error
 	// List returns the objects that match q, with their context and tags.
 	List(ctx context.Context, q CatalogQuery) ([]T, error)
