@@ -19,10 +19,8 @@ func decodeRBACs(t *testing.T, src string) ([]*RBAC, error) {
 	if err := dec.Decode(&c); err != nil {
 		return nil, err
 	}
-	for _, r := range c.RBACs {
-		if err := r.Init(); err != nil {
-			return nil, err
-		}
+	if err := initRBACs(c.RBACs); err != nil {
+		return nil, err
 	}
 	return c.RBACs, nil
 }
@@ -72,6 +70,8 @@ func TestRBACRejects(t *testing.T) {
 		{`no name`, "rbac:\n  - on_deny: block\n", ErrRBACNameRequired.Error()},
 		{`empty name`, "rbac:\n  - name: ''\n", ErrRBACNameRequired.Error()},
 		{`bare name, no name: key`, "rbac:\n  - lake\n", "cannot unmarshal !!str `lake`"},
+		{`empty entry`, "rbac:\n  - name: lake\n  -\n", `rbac[1]: ` + ErrRBACEntryEmpty.Error()},
+		{`null entry`, "rbac:\n  - null\n", `rbac[0]: ` + ErrRBACEntryEmpty.Error()},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

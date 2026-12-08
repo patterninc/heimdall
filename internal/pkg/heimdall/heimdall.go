@@ -159,6 +159,9 @@ func (h *Heimdall) validateRBACs() error {
 
 	names := make(map[string]bool, len(h.RBACs))
 	for i, r := range h.RBACs {
+		if r == nil {
+			return fmt.Errorf("rbac[%d]: %w", i, cluster.ErrRBACEntryEmpty)
+		}
 		if r.Name == `` {
 			return fmt.Errorf("rbac[%d]: %w", i, plugin.ErrRBACNameRequired)
 		}

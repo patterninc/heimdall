@@ -18,6 +18,8 @@ const (
 
 var (
 	ErrRBACNameRequired = errors.New(`rbac name is required`)
+	// ErrRBACEntryEmpty: a list item with nothing in it (`-` or `- null`), which YAML decodes as nil.
+	ErrRBACEntryEmpty = errors.New(`rbac entry is empty`)
 	// ErrQueryDenied: an rbac denied the query. CheckQuery wraps it with the rbac and the user.
 	ErrQueryDenied = errors.New(`query denied`)
 )
@@ -99,4 +101,17 @@ func (r *RBAC) check(ctx context.Context, user, query string) error {
 
 	return nil
 
+}
+
+// initRBACs sets each entry's defaults and checks it. An empty entry is an error, not a crash.
+func initRBACs(rbacs []*RBAC) error {
+	for i, r := range rbacs {
+		if r == nil {
+			return fmt.Errorf("rbac[%d]: %w", i, ErrRBACEntryEmpty)
+		}
+		if err := r.Init(); err != nil {
+			return err
+		}
+	}
+	return nil
 }

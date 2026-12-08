@@ -69,12 +69,6 @@ func (c *Cluster) Init() error {
 		c.Status = status.Active
 	}
 
-	for _, r := range c.RBACs {
-		if err := r.Init(); err != nil {
-			return err
-		}
-	}
-
-	return nil
+	return initRBACs(c.RBACs)
 
 }
