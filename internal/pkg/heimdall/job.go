@@ -90,7 +90,7 @@ func (h *Heimdall) submitJob(ctx context.Context, j *job.Job) (any, error) {
 	// let's set the mode in which we'll execute our job
 	// ...and if our job is an async job, we just log it and return
 	if j.IsSync = command.IsSync; !j.IsSync {
-		if err := h.store.Jobs.Insert(ctx, j, command.ID, cluster.ID); err != nil {
+		if err := h.Store.Jobs.Insert(ctx, j, command.ID, cluster.ID); err != nil {
 			return nil, err
 		}
 		return j, nil
@@ -101,7 +101,7 @@ func (h *Heimdall) submitJob(ctx context.Context, j *job.Job) (any, error) {
 
 	// before we process the error, we'll make the best effort to record this job in the database;
 	// the record outlives the request, so a client that hangs up mustn't cancel it
-	go h.store.Jobs.Insert(context.WithoutCancel(ctx), j, command.ID, cluster.ID)
+	go h.Store.Jobs.Insert(context.WithoutCancel(ctx), j, command.ID, cluster.ID)
 
 	return j, err
 
@@ -321,7 +321,7 @@ func writeFileStreamed(name string, write func(io.Writer) error) error {
 
 func (h *Heimdall) cancelJob(ctx context.Context, req *jobRequest) (any, error) {
 
-	canceled, err := h.store.Jobs.Cancel(ctx, req.ID, req.User)
+	canceled, err := h.Store.Jobs.Cancel(ctx, req.ID, req.User)
 	if err != nil {
 		return nil, err
 	}

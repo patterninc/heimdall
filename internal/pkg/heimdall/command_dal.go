@@ -28,7 +28,7 @@ func (h *Heimdall) submitCommand(ctx context.Context, c *command.Command) (any, 
 		return nil, fmt.Errorf("%w: %w", ErrBadRequest, err)
 	}
 
-	if err := h.store.Commands.Upsert(ctx, c); err != nil {
+	if err := h.Store.Commands.Upsert(ctx, c); err != nil {
 		return nil, err
 	}
 
@@ -37,7 +37,7 @@ func (h *Heimdall) submitCommand(ctx context.Context, c *command.Command) (any, 
 }
 
 func (h *Heimdall) getCommand(ctx context.Context, c *command.Command) (any, error) {
-	r, err := h.store.Commands.Get(ctx, c.ID)
+	r, err := h.Store.Commands.Get(ctx, c.ID)
 	if err != nil {
 		return nil, unknownCommand(err)
 	}
@@ -45,7 +45,7 @@ func (h *Heimdall) getCommand(ctx context.Context, c *command.Command) (any, err
 }
 
 func (h *Heimdall) getCommandStatus(ctx context.Context, c *command.Command) (any, error) {
-	r, err := h.store.Commands.GetStatus(ctx, c.ID)
+	r, err := h.Store.Commands.GetStatus(ctx, c.ID)
 	if err != nil {
 		return nil, unknownCommand(err)
 	}
@@ -53,7 +53,7 @@ func (h *Heimdall) getCommandStatus(ctx context.Context, c *command.Command) (an
 }
 
 func (h *Heimdall) updateCommandStatus(ctx context.Context, c *command.Command) (any, error) {
-	if err := h.store.Commands.SetStatus(ctx, c.ID, c.Status, c.User); err != nil {
+	if err := h.Store.Commands.SetStatus(ctx, c.ID, c.Status, c.User); err != nil {
 		return nil, unknownCommand(err)
 	}
 	return h.getCommandStatus(ctx, c)
@@ -66,7 +66,7 @@ func (h *Heimdall) getCommands(ctx context.Context, f *catalogFilter) (any, erro
 		return &resultset{}, nil
 	}
 
-	result, err := h.store.Commands.List(ctx, q)
+	result, err := h.Store.Commands.List(ctx, q)
 	if err != nil {
 		return nil, err
 	}

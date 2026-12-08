@@ -1,6 +1,7 @@
-// Package plugins lists the plugins that ship with heimdall, for builds that compile them in:
+// Package plugins lists the plugins that ship with heimdall, for builds that compile them in. A
+// build compiles in exactly one store, such as PostgresStore:
 //
-//	heimdall.Main(plugins.Public()...)
+//	heimdall.Main(append(plugins.Public(), plugins.PostgresStore)...)
 //
 // plugins/<kind>/<name>/ builds the same plugins as .so files for plugin_directory, as <kind>/<name>.so.
 package plugins
@@ -19,10 +20,15 @@ import (
 	"github.com/patterninc/heimdall/internal/pkg/object/command/sparkeks"
 	"github.com/patterninc/heimdall/internal/pkg/object/command/starrocks"
 	"github.com/patterninc/heimdall/internal/pkg/object/command/trino"
+	postgresStore "github.com/patterninc/heimdall/internal/pkg/store/postgres"
 	"github.com/patterninc/heimdall/pkg/plugin"
 )
 
-// Public returns the plugins that ship with heimdall.
+// PostgresStore is the store.postgres plugin: heimdall's store on PostgreSQL. It isn't in Public,
+// because a build has exactly one store and picks it.
+var PostgresStore = postgresStore.Plugin
+
+// Public returns the command and identity plugins that ship with heimdall.
 func Public() []plugin.Plugin {
 	return []plugin.Plugin{
 		clickhouse.Plugin,

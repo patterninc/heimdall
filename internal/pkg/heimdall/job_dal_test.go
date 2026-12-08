@@ -101,7 +101,7 @@ func (f *fakeJobs) Keepalive(_ context.Context, systemJobID int64, _ string) err
 
 func newFakeJobs() (*Heimdall, *fakeJobs) {
 	jobs := &fakeJobs{}
-	return &Heimdall{store: &plugin.Store{Jobs: jobs}}, jobs
+	return &Heimdall{Store: &plugin.Store{Jobs: jobs}}, jobs
 }
 
 var errJobNotFound = fmt.Errorf("%w: job j1", plugin.ErrNotFound)

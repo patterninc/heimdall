@@ -30,7 +30,7 @@ func unknownJob(err error) error {
 }
 
 func (h *Heimdall) getJob(ctx context.Context, j *jobRequest) (any, error) {
-	r, err := h.store.Jobs.Get(ctx, j.ID)
+	r, err := h.Store.Jobs.Get(ctx, j.ID)
 	if err != nil {
 		return nil, unknownJob(err)
 	}
@@ -38,7 +38,7 @@ func (h *Heimdall) getJob(ctx context.Context, j *jobRequest) (any, error) {
 }
 
 func (h *Heimdall) getJobStatus(ctx context.Context, j *jobRequest) (any, error) {
-	r, err := h.store.Jobs.GetStatus(ctx, j.ID)
+	r, err := h.Store.Jobs.GetStatus(ctx, j.ID)
 	if err != nil {
 		return nil, unknownJob(err)
 	}
@@ -52,7 +52,7 @@ func (h *Heimdall) getJobs(ctx context.Context, f *jobsFilter) (any, error) {
 		return &resultset{}, nil
 	}
 
-	page, err := h.store.Jobs.List(ctx, q)
+	page, err := h.Store.Jobs.List(ctx, q)
 	if errors.Is(err, plugin.ErrInvalidCursor) {
 		return nil, ErrInvalidCursor
 	}

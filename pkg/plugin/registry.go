@@ -33,6 +33,11 @@ type Plugin struct {
 	build  func(*context.Context) (any, error) // decodes the settings and runs Init
 }
 
+// Kind is what the plugin extends.
+func (p Plugin) Kind() Kind {
+	return p.kind
+}
+
 // ID is the plugin's unique name: `<kind>.<name>`.
 func (p Plugin) ID() string {
 	return string(p.kind) + idSeparator + p.name
@@ -159,6 +164,19 @@ func (r *Registry) Resolve(kind Kind, ref string) (Plugin, error) {
 
 	return p, nil
 
+}
+
+// only returns the one plugin of a kind that a build registers exactly once, such as its store.
+func (r *Registry) only(kind Kind) (Plugin, error) {
+	names := r.names(kind)
+	switch len(names) {
+	case 0:
+		return Plugin{}, fmt.Errorf("no %s plugin is registered", kind)
+	case 1:
+		return r.plugins[string(kind)+idSeparator+names[0]], nil
+	default:
+		return Plugin{}, fmt.Errorf("a build registers one %s plugin, found %d: %s", kind, len(names), strings.Join(names, `, `))
+	}
 }
 
 // CheckCommand resolves ref to a command plugin and checks that ctx decodes into its settings,

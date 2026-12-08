@@ -28,7 +28,7 @@ func (h *Heimdall) jobKeepalive(done <-chan struct{}, jobID int64, agentName str
 			// make the best effort to keep the job "alive" (eat the error!); a tick that can't
 			// finish before the next one gives up
 			ctx, cancel := context.WithTimeout(context.Background(), interval)
-			h.store.Jobs.Keepalive(ctx, jobID, agentName)
+			h.Store.Jobs.Keepalive(ctx, jobID, agentName)
 			cancel()
 		case _, stillOpen := <-done:
 			if !stillOpen {

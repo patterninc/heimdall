@@ -28,7 +28,7 @@ func (h *Heimdall) submitCluster(ctx context.Context, c *cluster.Cluster) (any, 
 		return nil, fmt.Errorf("%w: %w", ErrBadRequest, err)
 	}
 
-	if err := h.store.Clusters.Upsert(ctx, c); err != nil {
+	if err := h.Store.Clusters.Upsert(ctx, c); err != nil {
 		return nil, err
 	}
 
@@ -37,7 +37,7 @@ func (h *Heimdall) submitCluster(ctx context.Context, c *cluster.Cluster) (any, 
 }
 
 func (h *Heimdall) getCluster(ctx context.Context, c *cluster.Cluster) (any, error) {
-	r, err := h.store.Clusters.Get(ctx, c.ID)
+	r, err := h.Store.Clusters.Get(ctx, c.ID)
 	if err != nil {
 		return nil, unknownCluster(err)
 	}
@@ -45,7 +45,7 @@ func (h *Heimdall) getCluster(ctx context.Context, c *cluster.Cluster) (any, err
 }
 
 func (h *Heimdall) getClusterStatus(ctx context.Context, c *cluster.Cluster) (any, error) {
-	r, err := h.store.Clusters.GetStatus(ctx, c.ID)
+	r, err := h.Store.Clusters.GetStatus(ctx, c.ID)
 	if err != nil {
 		return nil, unknownCluster(err)
 	}
@@ -53,7 +53,7 @@ func (h *Heimdall) getClusterStatus(ctx context.Context, c *cluster.Cluster) (an
 }
 
 func (h *Heimdall) updateClusterStatus(ctx context.Context, c *cluster.Cluster) (any, error) {
-	if err := h.store.Clusters.SetStatus(ctx, c.ID, c.Status, c.User); err != nil {
+	if err := h.Store.Clusters.SetStatus(ctx, c.ID, c.Status, c.User); err != nil {
 		return nil, unknownCluster(err)
 	}
 	return h.getClusterStatus(ctx, c)
@@ -66,7 +66,7 @@ func (h *Heimdall) getClusters(ctx context.Context, f *catalogFilter) (any, erro
 		return &resultset{}, nil
 	}
 
-	result, err := h.store.Clusters.List(ctx, q)
+	result, err := h.Store.Clusters.List(ctx, q)
 	if err != nil {
 		return nil, err
 	}

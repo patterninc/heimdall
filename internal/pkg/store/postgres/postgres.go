@@ -13,22 +13,46 @@ import (
 	"github.com/patterninc/heimdall/pkg/plugin"
 )
 
+// Plugin is the store.postgres plugin: heimdall's default store. The `store:` section configures it:
+//
+//	store:
+//	  connection_string: postgres://heimdall@db:5432/heimdall?sslmode=disable
+//	  max_open_conns: 25
+//	  max_idle_conns: 10
+var Plugin = plugin.StorePlugin(`postgres`, func() *store { return &store{} })
+
+var errConnectionStringRequired = errors.New(`connection_string is required`)
+
 // store keeps heimdall's commands, clusters and jobs in PostgreSQL.
 type store struct {
-	db       *database.Database
+	Settings database.Database `yaml:",inline"`
+
 	commands *commandStore
 	clusters *clusterStore
 	jobs     *jobStore
 }
 
-// New returns a store on db.
-func New(db *database.Database) plugin.Storer {
-	return &store{
-		db:       db,
-		commands: &commandStore{db: db},
-		clusters: &clusterStore{db: db},
-		jobs:     &jobStore{db: db},
+// Init checks the settings and wires the stores to the database they configure. It opens no
+// connection: the pool connects on first use.
+func (s *store) Init() error {
+	if s.Settings.ConnectionString == `` {
+		return errConnectionStringRequired
 	}
+	s.use(&s.Settings)
+	return nil
+}
+
+// New returns a store on db, for code that already has a database: tests, mostly.
+func New(db *database.Database) plugin.Storer {
+	s := &store{}
+	s.use(db)
+	return s
+}
+
+func (s *store) use(db *database.Database) {
+	s.commands = &commandStore{db: db}
+	s.clusters = &clusterStore{db: db}
+	s.jobs = &jobStore{db: db}
 }
 
 func (s *store) Commands() plugin.CommandStore { return s.commands }

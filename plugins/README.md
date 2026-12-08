@@ -1,11 +1,12 @@
 # Plugins
 
-A plugin extends heimdall. There are two kinds:
+A plugin extends heimdall. There are three kinds:
 
 | Kind | What it does | Configured in | Ships with heimdall |
 |---|---|---|---|
 | `command` | runs a job | each command's `plugin:` | `plugins/command/*` |
 | `identity` | tells heimdall who made a request | the `identity:` section | [`header`](identity/header/README.md): ⚠️ only safe behind a secure reverse proxy |
+| `store` | keeps commands, clusters and jobs | the `store:` section | `postgres`, compiled in |
 
 Every plugin has an ID, `<kind>.<name>`, such as `command.ping`. Config names a plugin by its bare
 name (`plugin: ping`), since the section says which kind it is, or by its full ID
@@ -13,6 +14,20 @@ name (`plugin: ping`), since the section says which kind it is, or by its full I
 
 An identity plugin is written the same way as the command plugin below: implement
 `plugin.Identifier` (`GetUser`) and register it with `plugin.IdentityPlugin`.
+
+A build has exactly one store, so the `store:` section holds the store's settings directly, with
+no `plugin:` key:
+
+```yaml
+store:
+  connection_string: postgres://heimdall@db:5432/heimdall?sslmode=disable
+```
+
+Each build compiles in exactly one store plugin and passes it to `heimdall.Main`: the distributed
+binary passes `store.postgres` (`plugins.PostgresStore`). A build without one, or with two, fails
+startup. A store isn't loaded from a `.so`. To write one, implement `plugin.Storer` and register it
+with `plugin.StorePlugin`; the contract, and what each method must guarantee, is in
+`pkg/plugin/store.go`.
 
 ## Writing a command plugin
 
@@ -69,11 +84,12 @@ import (
 )
 
 func main() {
-	heimdall.Main(append(plugins.Public(), echo.Plugin)...)
+	heimdall.Main(append(plugins.Public(), plugins.PostgresStore, echo.Plugin)...)
 }
 ```
 
-`plugins.Public()` is every plugin that ships with heimdall.
+`plugins.Public()` is every command and identity plugin that ships with heimdall. The store is
+separate, because a build picks exactly one: `plugins.PostgresStore`, or your own.
 
 **As a `.so` file** in `plugin_directory`, or any directory under it (heimdall loads them all;
 the plugin itself says what kind it is). Build a `main` package that exports the same list:

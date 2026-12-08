@@ -21,7 +21,7 @@ var (
 
 // getAsyncJobs claims up to limit queued jobs for this agent.
 func (h *Heimdall) getAsyncJobs(limit int) ([]*job.Job, error) {
-	return h.store.Jobs.Claim(context.Background(), h.agentName, limit)
+	return h.Store.Jobs.Claim(context.Background(), h.agentName, limit)
 }
 
 func (h *Heimdall) runAsyncJob(ctx context.Context, j *job.Job) error {
@@ -34,7 +34,7 @@ func (h *Heimdall) runAsyncJob(ctx context.Context, j *job.Job) error {
 	resume := j.Status == status.Running
 
 	// let's update job status that we're running it...
-	if err := h.store.Jobs.SetRunning(ctx, j); err != nil {
+	if err := h.Store.Jobs.SetRunning(ctx, j); err != nil {
 		runAsyncJobMethod.LogAndCountError(err, "set_running")
 		return h.updateAsyncJobStatus(j, err)
 	}
@@ -60,7 +60,7 @@ func (h *Heimdall) runAsyncJob(ctx context.Context, j *job.Job) error {
 // own error: a failure to record it is only logged.
 func (h *Heimdall) updateAsyncJobStatus(j *job.Job, jobError error) error {
 
-	if err := h.store.Jobs.Finish(context.Background(), j); err != nil {
+	if err := h.Store.Jobs.Finish(context.Background(), j); err != nil {
 		// TODO: implement proper logging
 		fmt.Println(`job status update error:`, err)
 	}

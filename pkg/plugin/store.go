@@ -2,8 +2,14 @@ package plugin
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"time"
+
+	"gopkg.in/yaml.v3"
+
+	heimdallContext "github.com/patterninc/heimdall/pkg/context"
 
 	"github.com/patterninc/heimdall/pkg/object/cluster"
 	"github.com/patterninc/heimdall/pkg/object/command"
@@ -34,16 +40,81 @@ type Storer interface {
 	Jobs() JobStore
 }
 
-// Store is the store heimdall uses, one field per kind of object: h.store.Jobs.Insert(ctx, j).
+// Store is the `store:` config section, and once built, the store heimdall uses, one field per
+// kind of object: h.Store.Jobs.Insert(ctx, j).
+//
+// The section holds the store's settings directly; the build decides which store they configure,
+// because a build registers exactly one store plugin:
+//
+//	store:
+//	  connection_string: postgres://heimdall@db:5432/heimdall
 type Store struct {
-	Commands CommandStore
-	Clusters ClusterStore
-	Jobs     JobStore
+	Commands CommandStore `yaml:"-" json:"-"` // set by Build
+	Clusters ClusterStore `yaml:"-" json:"-"`
+	Jobs     JobStore     `yaml:"-" json:"-"`
+
+	settings *heimdallContext.Context
 }
 
 // NewStore returns the stores st hands out.
 func NewStore(st Storer) *Store {
-	return &Store{Commands: st.Commands(), Clusters: st.Clusters(), Jobs: st.Jobs()}
+	s := &Store{}
+	s.use(st)
+	return s
+}
+
+func (s *Store) use(st Storer) {
+	s.Commands, s.Clusters, s.Jobs = st.Commands(), st.Clusters(), st.Jobs()
+}
+
+// UnmarshalYAML keeps the section's settings for the store plugin: which plugin that is isn't
+// known until the registry is.
+func (s *Store) UnmarshalYAML(node *yaml.Node) error {
+	settings := heimdallContext.Context{}
+	if err := node.Decode(&settings); err != nil {
+		return err
+	}
+	s.settings = &settings
+	return nil
+}
+
+// MarshalYAML prints the settings with secrets redacted: sensitive keys, and passwords inside
+// connection strings.
+func (s Store) MarshalYAML() (any, error) {
+	return s.redacted(), nil
+}
+
+// MarshalJSON prints the settings the same way.
+func (s Store) MarshalJSON() ([]byte, error) {
+	return json.Marshal(s.redacted())
+}
+
+// Resolve finds the build's store plugin and checks that the settings decode into it, without
+// building it: no Init, so no I/O.
+func (s *Store) Resolve(r *Registry) error {
+	p, err := r.only(KindStore)
+	if err != nil {
+		return err
+	}
+	if err := p.decode(s.settings); err != nil {
+		return fmt.Errorf("plugin %s: %w", p.ID(), err)
+	}
+	return nil
+}
+
+// Build builds the build's store plugin, configured with the settings, and uses its stores.
+func (s *Store) Build(r *Registry) error {
+	p, err := r.only(KindStore)
+	if err != nil {
+		return err
+	}
+	v, err := p.build(s.settings)
+	if err != nil {
+		return fmt.Errorf("plugin %s: %w", p.ID(), err)
+	}
+	// StorePlugin only accepts newFuncs that return a Storer
+	s.use(v.(Storer))
+	return nil
 }
 
 // CatalogStore keeps one kind of catalog object: commands or clusters. Heimdall records each one

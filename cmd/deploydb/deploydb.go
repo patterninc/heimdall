@@ -26,7 +26,7 @@ func init() {
 }
 
 type deploy struct {
-	Database *database.Database `yaml:"database,omitempty" json:"database,omitempty"`
+	Store *database.Database `yaml:"store,omitempty" json:"store,omitempty"` // heimdall's store section: the database to deploy to
 }
 
 func main() {
@@ -37,7 +37,11 @@ func main() {
 		process.Bail(`config`, err)
 	}
 
-	if err := d.Database.Deploy(flag.Arg(0)); err != nil {
+	if d.Store == nil {
+		process.Bail(`config`, fmt.Errorf(`store: is required`))
+	}
+
+	if err := d.Store.Deploy(flag.Arg(0)); err != nil {
 		process.Bail(`deploy`, err)
 	}
 

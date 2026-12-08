@@ -86,7 +86,7 @@ func TestStorePluginBuilds(t *testing.T) {
 
 }
 
-// Store is the plugin's stores, one field per kind of object: h.store.Jobs.Insert(ctx, j).
+// Store is the plugin's stores, one field per kind of object: h.Store.Jobs.Insert(ctx, j).
 func TestStoreUsesThePluginsStores(t *testing.T) {
 
 	m := &memo{}

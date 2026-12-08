@@ -25,7 +25,7 @@ var idCounter atomic.Int64
 func newDAL(t *testing.T) *Heimdall {
 	t.Helper()
 	db := testdb.Open(t)
-	return &Heimdall{Database: db, store: plugin.NewStore(postgres.New(db))}
+	return &Heimdall{Store: plugin.NewStore(postgres.New(db))}
 }
 
 // uniqueID returns a short id that no other test or run has used: command and cluster ids are
@@ -83,5 +83,5 @@ func (f *fakeCatalog[T]) List(_ context.Context, q plugin.CatalogQuery) ([]T, er
 // newFakeCatalog returns a Heimdall whose commands and clusters are kept by fakes.
 func newFakeCatalog() (*Heimdall, *fakeCatalog[*command.Command], *fakeCatalog[*cluster.Cluster]) {
 	commands, clusters := &fakeCatalog[*command.Command]{}, &fakeCatalog[*cluster.Cluster]{}
-	return &Heimdall{store: &plugin.Store{Commands: commands, Clusters: clusters}}, commands, clusters
+	return &Heimdall{Store: &plugin.Store{Commands: commands, Clusters: clusters}}, commands, clusters
 }
