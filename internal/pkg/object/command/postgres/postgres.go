@@ -54,6 +54,7 @@ func (p *postgresCommandContext) StreamResult(ctx context.Context, w io.Writer, 
 	}
 
 	db := &database.Database{ConnectionString: clusterContext.ConnectionString}
+	defer db.Close()
 
 	if jobContext.ReturnResult {
 		return executeSyncQuery(w, db, jobContext.Query)
@@ -167,6 +168,7 @@ func (p *postgresCommandContext) HealthCheck(_ context.Context, c *cluster.Clust
 	}
 
 	db := &database.Database{ConnectionString: clusterContext.ConnectionString}
+	defer db.Close()
 	sess, err := db.NewSession(false)
 	if err != nil {
 		return err
