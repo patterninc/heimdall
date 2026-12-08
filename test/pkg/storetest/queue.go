@@ -181,6 +181,41 @@ func (st *suite) testJobFinish(t *testing.T) {
 	}
 }
 
+// testJobFinishCanceling: every job that hasn't reached a final status is on the queue. An agent
+// that stops a canceled job finishes it as CANCELING: the job stays on the queue, released, for the
+// janitor to run its plugin's Cleanup and end it CANCELED. Finish refuses any other status that
+// isn't final, so no job can leave the queue unfinished.
+func (st *suite) testJobFinishCanceling(t *testing.T) {
+	f := st.newJobFixture(t)
+	ctx := context.Background()
+
+	j := f.insert(t, f.newJob(uniqueID(`job`), jobStatus.Running, `alice`))
+	f.setLease(t, j.SystemID, Claimed, `agent-a`, 5, 0)
+
+	j.Status = jobStatus.Canceling
+	if err := f.jobs.Finish(ctx, j); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.get(t, j.ID); got.Status != jobStatus.Canceling {
+		t.Errorf("status %v, want %v", got.Status, jobStatus.Canceling)
+	}
+	if l := f.fx.Lease(t, j.SystemID); l.State != Released {
+		t.Errorf("lease %+v after Finish as CANCELING, want %s: the janitor must still find the job", l, Released)
+	}
+
+	for _, s := range []jobStatus.Status{jobStatus.New, jobStatus.Accepted, jobStatus.Running} {
+		other := f.insert(t, f.newJob(uniqueID(`job`), jobStatus.Running, `alice`))
+		f.setLease(t, other.SystemID, Claimed, `agent-a`, 5, 0)
+		other.Status = s
+		if err := f.jobs.Finish(ctx, other); err == nil {
+			t.Errorf("Finish as %v succeeded, want an error: the status isn't final", s)
+		}
+		if l := f.fx.Lease(t, other.SystemID); l.State != Claimed {
+			t.Errorf("lease %+v after a refused Finish as %v, want it kept %s", l, s, Claimed)
+		}
+	}
+}
+
 // testJobKeepalive refreshes only the agent's own RUN claim. When a janitor holds the job for
 // cleanup, even a janitor in the same agent and so under the same name, Keepalive must leave that
 // claim alone: otherwise a failed cleanup never goes stale and is never retried.

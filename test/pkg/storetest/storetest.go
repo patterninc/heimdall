@@ -100,6 +100,7 @@ func Run(t *testing.T, open Open) {
 		{`ClusterReconcileKeepsStatus`, st.testClusterReconcileKeepsStatus},
 		{`ClusterReconcileMarksDeleted`, st.testClusterReconcileMarksDeleted},
 		{`ClusterStatuses`, st.testClusterStatuses},
+		{`CatalogPurgeDeleted`, st.testCatalogPurgeDeleted},
 		{`ClusterContextKeepsSecrets`, st.testClusterContextKeepsSecrets},
 		{`ClusterSetStatus`, st.testClusterSetStatus},
 		{`ClusterUnknownID`, st.testClusterUnknownID},
@@ -120,6 +121,7 @@ func Run(t *testing.T, open Open) {
 		{`JobClaimLimit`, st.testJobClaimLimit},
 		{`JobSetRunning`, st.testJobSetRunning},
 		{`JobFinish`, st.testJobFinish},
+		{`JobFinishCanceling`, st.testJobFinishCanceling},
 		{`JobKeepalive`, st.testJobKeepalive},
 
 		// the janitor

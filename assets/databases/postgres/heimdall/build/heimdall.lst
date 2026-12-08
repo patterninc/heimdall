@@ -8,7 +8,8 @@ tables/command_cluster_tags.sql
 tables/clusters.sql
 tables/cluster_tags.sql
 tables/jobs.sql
-tables/jobs_status_system_job_id_idx.sql
+tables/indexes/jobs/jobs_job_command_id_idx.sql
+tables/indexes/jobs/jobs_job_cluster_id_idx.sql
 tables/job_tags.sql
 tables/job_statuses.sql
 tables/routine_types.sql

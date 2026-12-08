@@ -1,13 +1,13 @@
 with candidate_ids as
 (
     select
-        j.system_job_id
+        aj.system_job_id
     from
-        jobs j
-        left join active_jobs aj on aj.system_job_id = j.system_job_id
+        active_jobs aj
+        join jobs j on j.system_job_id = aj.system_job_id
     where
         j.job_status_id = 7 and -- CANCELING
-        (aj.system_job_id is null or aj.last_heartbeat is null or aj.agent_name is null)
+        (aj.last_heartbeat is null or aj.agent_name is null)
     union
     select
         s.system_job_id

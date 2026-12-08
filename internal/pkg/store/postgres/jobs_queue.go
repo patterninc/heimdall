@@ -4,6 +4,7 @@ import (
 	"context"
 	_ "embed"
 	"encoding/json"
+	"fmt"
 	"time"
 
 	"github.com/hladush/go-telemetry/pkg/telemetry"
@@ -118,6 +119,20 @@ func (s *jobStore) Finish(ctx context.Context, j *job.Job) error {
 	defer updateAsyncJobStatusMethod.RecordLatency(time.Now())
 	updateAsyncJobStatusMethod.CountRequest()
 
+	// a job leaves the queue only when it's final; a canceling one stays, released, for the
+	// janitor to run its plugin's Cleanup and end it CANCELED
+	var queueQuery string
+	switch {
+	case j.Status.IsFinal():
+		queueQuery = queryActiveJobDelete
+	case j.Status == jobStatus.Canceling:
+		queueQuery = queryActiveJobsRelease
+	default:
+		err := fmt.Errorf("finish job %d: status %d is neither final nor CANCELING", j.SystemID, j.Status)
+		updateAsyncJobStatusMethod.LogAndCountError(err, "status_check")
+		return err
+	}
+
 	sess, err := s.db.NewSessionContext(ctx, true)
 	if err != nil {
 		updateAsyncJobStatusMethod.LogAndCountError(err, "new_session")
@@ -130,8 +145,8 @@ func (s *jobStore) Finish(ctx context.Context, j *job.Job) error {
 		return err
 	}
 
-	if _, err := sess.Exec(queryActiveJobDelete, j.SystemID); err != nil {
-		updateAsyncJobStatusMethod.LogAndCountError(err, "active_delete")
+	if _, err := sess.Exec(queueQuery, j.SystemID); err != nil {
+		updateAsyncJobStatusMethod.LogAndCountError(err, "queue_update")
 		return err
 	}
 

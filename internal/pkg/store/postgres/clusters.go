@@ -26,6 +26,9 @@ var queryClusterMarkDeleted string
 //go:embed queries/cluster/statuses_select.sql
 var queryClusterStatusesSelect string
 
+//go:embed queries/cluster/purge_deleted.sql
+var queryClusterPurgeDeleted string
+
 //go:embed queries/cluster/select.sql
 var queryClusterSelect string
 
@@ -50,6 +53,7 @@ var queryClusterTagsSelect string
 var (
 	reconcileClustersMethod   = telemetry.NewMethod("db_connection", "reconcile_clusters")
 	getClusterStatusesMethod  = telemetry.NewMethod("db_connection", "get_cluster_statuses")
+	purgeClustersMethod       = telemetry.NewMethod("db_connection", "purge_deleted_clusters")
 	getClusterMethod          = telemetry.NewMethod("db_connection", "get_cluster")
 	getClusterStatusMethod    = telemetry.NewMethod("db_connection", "get_cluster_status")
 	updateClusterStatusMethod = telemetry.NewMethod("db_connection", "update_cluster_status")
@@ -296,6 +300,29 @@ func clusterParseContextAndTags(c *cluster.Cluster, clusterContext string, sess 
 		return err
 	}
 
+	return nil
+
+}
+
+func (s *clusterStore) PurgeDeleted(ctx context.Context, before time.Time) error {
+
+	defer purgeClustersMethod.RecordLatency(time.Now())
+	purgeClustersMethod.CountRequest()
+
+	sess, err := s.db.NewSessionContext(ctx, false)
+	if err != nil {
+		purgeClustersMethod.LogAndCountError(err, "new_session")
+		return err
+	}
+	defer sess.Close()
+
+	// one statement: the rows and their tags go together
+	if _, err := sess.Exec(queryClusterPurgeDeleted, before.Unix()); err != nil {
+		purgeClustersMethod.LogAndCountError(err, "purge")
+		return err
+	}
+
+	purgeClustersMethod.CountSuccess()
 	return nil
 
 }

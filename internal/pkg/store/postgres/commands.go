@@ -26,6 +26,9 @@ var queryCommandMarkDeleted string
 //go:embed queries/command/statuses_select.sql
 var queryCommandStatusesSelect string
 
+//go:embed queries/command/purge_deleted.sql
+var queryCommandPurgeDeleted string
+
 //go:embed queries/command/select.sql
 var queryCommandSelect string
 
@@ -59,6 +62,7 @@ var queryCommandClusterTagsSelect string
 var (
 	reconcileCommandsMethod   = telemetry.NewMethod("db_connection", "reconcile_commands")
 	getCommandStatusesMethod  = telemetry.NewMethod("db_connection", "get_command_statuses")
+	purgeCommandsMethod       = telemetry.NewMethod("db_connection", "purge_deleted_commands")
 	getCommandMethod          = telemetry.NewMethod("db_connection", "get_command")
 	getCommandStatusMethod    = telemetry.NewMethod("db_connection", "get_command_status")
 	updateCommandStatusMethod = telemetry.NewMethod("db_connection", "update_command_status")
@@ -312,6 +316,29 @@ func commandParseContextAndTags(c *command.Command, commandContext string, sess 
 		return err
 	}
 
+	return nil
+
+}
+
+func (s *commandStore) PurgeDeleted(ctx context.Context, before time.Time) error {
+
+	defer purgeCommandsMethod.RecordLatency(time.Now())
+	purgeCommandsMethod.CountRequest()
+
+	sess, err := s.db.NewSessionContext(ctx, false)
+	if err != nil {
+		purgeCommandsMethod.LogAndCountError(err, "new_session")
+		return err
+	}
+	defer sess.Close()
+
+	// one statement: the rows and their tags go together
+	if _, err := sess.Exec(queryCommandPurgeDeleted, before.Unix()); err != nil {
+		purgeCommandsMethod.LogAndCountError(err, "purge")
+		return err
+	}
+
+	purgeCommandsMethod.CountSuccess()
 	return nil
 
 }

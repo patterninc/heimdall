@@ -63,3 +63,12 @@ func TestNames(t *testing.T) {
 		t.Errorf("got %v, want %v", got, want)
 	}
 }
+
+func TestIsFinal(t *testing.T) {
+	final := map[Status]bool{Failed: true, Killed: true, Succeeded: true, Canceled: true}
+	for _, s := range []Status{New, Accepted, Running, Failed, Killed, Succeeded, Canceling, Canceled} {
+		if got := s.IsFinal(); got != final[s] {
+			t.Errorf("Status(%d).IsFinal() = %v, want %v", s, got, final[s])
+		}
+	}
+}

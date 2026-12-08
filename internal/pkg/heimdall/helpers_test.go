@@ -61,6 +61,11 @@ func (f *fakeCatalog[T]) Reconcile(_ context.Context, configured []T) error {
 	return f.err
 }
 
+func (f *fakeCatalog[T]) PurgeDeleted(context.Context, time.Time) error {
+	f.calls = append(f.calls, `PurgeDeleted`)
+	return f.err
+}
+
 func (f *fakeCatalog[T]) Statuses(context.Context) (map[string]status.Status, error) {
 	f.calls = append(f.calls, `Statuses`)
 	return f.statuses, f.err

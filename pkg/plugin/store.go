@@ -161,6 +161,10 @@ type CatalogStore[T any] interface {
 	SetStatus(ctx context.Context, id string, s status.Status, user string) error
 	// List returns the objects that match q, with their context and tags.
 	List(ctx context.Context, q CatalogQuery) ([]T, error)
+	// PurgeDeleted deletes, with their tags, the DELETED objects that became DELETED before
+	// `before` and that no job refers to. Jobs that ran on an object keep it, so their history
+	// still names it. Janitors on several replicas may purge at the same time.
+	PurgeDeleted(ctx context.Context, before time.Time) error
 }
 
 type (
@@ -196,7 +200,9 @@ type JobStore interface {
 	Claim(ctx context.Context, agent string, limit int) ([]*job.Job, error)
 	// SetRunning moves a claimed job to RUNNING and records j.JobAttributes.
 	SetRunning(ctx context.Context, j *job.Job) error
-	// Finish records j.Status, j.Error and j.JobAttributes, and removes the job from the queue.
+	// Finish records j.Status, j.Error and j.JobAttributes. A final status removes the job from
+	// the queue; CANCELING keeps it there, released, for the janitor to clean up and end. Any other
+	// status is an error and changes nothing: a job that isn't final never leaves the queue.
 	Finish(ctx context.Context, j *job.Job) error
 	// Keepalive refreshes the agent's claim on a job it runs. It never touches a claim the agent
 	// doesn't hold, including the janitor's claim under the same agent name.
