@@ -1,6 +1,7 @@
 package testdb
 
 import (
+	"database/sql"
 	"strings"
 	"testing"
 )
@@ -18,23 +19,24 @@ func TestWithSearchPath(t *testing.T) {
 	}
 }
 
-// Each test binary works in a schema of its own, so packages running at the same time never see
-// each other's rows.
-func TestOpenUsesOwnSchema(t *testing.T) {
-	sess, err := Open(t).NewSession(false)
+// Each test binary works in a schema of its own, with heimdall deployed in it, so packages running
+// at the same time never see each other's rows.
+func TestDSNUsesOwnSchema(t *testing.T) {
+	db, err := sql.Open(`postgres`, DSN(t))
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer sess.Close()
-	row, err := sess.QueryRow(`select current_schema()`)
-	if err != nil {
-		t.Fatal(err)
-	}
+	defer db.Close()
+
 	var schema string
-	if err := row.Scan(&schema); err != nil {
+	var tables int
+	if err := db.QueryRow(`select current_schema(), count(*) from information_schema.tables where table_schema = current_schema()`).Scan(&schema, &tables); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.HasSuffix(deployed.ConnectionString, `search_path=`+schema) || schema == `public` {
+	if !strings.HasSuffix(deployed, `search_path=`+schema) || schema == `public` {
 		t.Errorf("current schema %q, want this binary's own", schema)
+	}
+	if tables == 0 {
+		t.Errorf("schema %s has no tables, want heimdall deployed", schema)
 	}
 }

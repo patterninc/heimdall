@@ -24,7 +24,7 @@ var idCounter atomic.Int64
 // It skips the test when HEIMDALL_TEST_DATABASE is not set.
 func newDAL(t *testing.T) *Heimdall {
 	t.Helper()
-	db := testdb.Open(t)
+	db := &postgres.Database{ConnectionString: testdb.DSN(t)}
 	return &Heimdall{Store: plugin.NewStore(postgres.New(db))}
 }
 

@@ -7,7 +7,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/patterninc/heimdall/internal/pkg/database"
 	"github.com/patterninc/heimdall/pkg/object/job"
 	jobStatus "github.com/patterninc/heimdall/pkg/object/job/status"
 	"github.com/patterninc/heimdall/pkg/plugin"
@@ -243,7 +242,7 @@ func jobIDs(jobs []*job.Job) []string {
 // run Cleanup and use up an attempt.
 func TestClaimTakesOnlyUnheldJobs(t *testing.T) {
 
-	sess, err := testdb.Open(t).NewSession(true) // rolled back on Close
+	sess, err := (&Database{ConnectionString: testdb.DSN(t)}).NewSession(true) // rolled back on Close
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -454,7 +453,7 @@ func (f *jobFixture) count(t *testing.T, table string, systemID int64) int {
 	return n
 }
 
-func mustExec(t *testing.T, sess *database.Session, query string, args ...any) {
+func mustExec(t *testing.T, sess *Session, query string, args ...any) {
 	t.Helper()
 	if _, err := sess.Exec(query, args...); err != nil {
 		t.Fatal(err)

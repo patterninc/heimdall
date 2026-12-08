@@ -1,6 +1,7 @@
-package database_test
+package postgres
 
 import (
+	"context"
 	"fmt"
 	"maps"
 	"testing"
@@ -8,12 +9,15 @@ import (
 	"github.com/patterninc/heimdall/test/pkg/testdb"
 )
 
-// TestDeployIsRepeatable deploys the schema a second time (testdb.Open did the first) and checks
-// that it doesn't fail and that the reference tables still hold exactly their rows.
+// TestDeployIsRepeatable deploys the schema a second time with the store's Deploy (testdb deployed
+// it first, from the same list file) and checks that it doesn't fail and that the reference tables
+// still hold exactly their rows.
 func TestDeployIsRepeatable(t *testing.T) {
 
-	db := testdb.Open(t)
-	testdb.DeploySchema(t, db)
+	db := &Database{ConnectionString: testdb.DSN(t)}
+	if err := db.Deploy(context.Background(), testdb.ListFile()); err != nil {
+		t.Fatalf("deploy again: %v", err)
+	}
 
 	lifecycle := map[int]string{1: `ACTIVE`, 2: `INACTIVE`, 3: `DELETED`}
 	tests := []struct {
@@ -67,7 +71,7 @@ func TestDeployIsRepeatable(t *testing.T) {
 // The janitor marks rows it cleans up as CLEANUP and counts its attempts.
 func TestActiveJobsRowStartsAsRun(t *testing.T) {
 
-	sess, err := testdb.Open(t).NewSession(true)
+	sess, err := (&Database{ConnectionString: testdb.DSN(t)}).NewSession(true)
 	if err != nil {
 		t.Fatal(err)
 	}

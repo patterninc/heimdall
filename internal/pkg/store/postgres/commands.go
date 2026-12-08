@@ -8,7 +8,6 @@ import (
 
 	"github.com/hladush/go-telemetry/pkg/telemetry"
 
-	"github.com/patterninc/heimdall/internal/pkg/database"
 	"github.com/patterninc/heimdall/pkg/object"
 	"github.com/patterninc/heimdall/pkg/object/command"
 	"github.com/patterninc/heimdall/pkg/object/status"
@@ -58,7 +57,7 @@ var (
 
 // commandStore keeps commands: plugin.CommandStore.
 type commandStore struct {
-	db *database.Database
+	db *Database
 }
 
 func (s *commandStore) Upsert(ctx context.Context, c *command.Command) error {
@@ -226,7 +225,7 @@ func (s *commandStore) List(ctx context.Context, q plugin.CatalogQuery) ([]*comm
 
 }
 
-func commandParseContextAndTags(c *command.Command, commandContext string, sess *database.Session) (err error) {
+func commandParseContextAndTags(c *command.Command, commandContext string, sess *Session) (err error) {
 
 	if commandContext != `` {
 		if err = json.Unmarshal([]byte(commandContext), &c.Context); err != nil {

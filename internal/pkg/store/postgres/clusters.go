@@ -8,7 +8,6 @@ import (
 
 	"github.com/hladush/go-telemetry/pkg/telemetry"
 
-	"github.com/patterninc/heimdall/internal/pkg/database"
 	"github.com/patterninc/heimdall/pkg/object"
 	"github.com/patterninc/heimdall/pkg/object/cluster"
 	"github.com/patterninc/heimdall/pkg/object/status"
@@ -49,7 +48,7 @@ var (
 
 // clusterStore keeps clusters: plugin.ClusterStore.
 type clusterStore struct {
-	db *database.Database
+	db *Database
 }
 
 func (s *clusterStore) Upsert(ctx context.Context, c *cluster.Cluster) error {
@@ -214,7 +213,7 @@ func (s *clusterStore) List(ctx context.Context, q plugin.CatalogQuery) ([]*clus
 
 }
 
-func clusterParseContextAndTags(c *cluster.Cluster, clusterContext string, sess *database.Session) (err error) {
+func clusterParseContextAndTags(c *cluster.Cluster, clusterContext string, sess *Session) (err error) {
 
 	if clusterContext != `` {
 		if err = json.Unmarshal([]byte(clusterContext), &c.Context); err != nil {

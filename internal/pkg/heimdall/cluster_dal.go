@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/patterninc/heimdall/internal/pkg/database"
 	"github.com/patterninc/heimdall/pkg/object"
 	"github.com/patterninc/heimdall/pkg/object/cluster"
 	"github.com/patterninc/heimdall/pkg/object/status"
@@ -75,6 +74,6 @@ func (h *Heimdall) getClusters(ctx context.Context, f *catalogFilter) (any, erro
 
 }
 
-func (h *Heimdall) getClusterStatuses(context.Context, *database.Filter) (any, error) {
+func (h *Heimdall) getClusterStatuses(context.Context, *struct{}) (any, error) {
 	return status.Names(), nil
 }

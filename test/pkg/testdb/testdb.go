@@ -1,4 +1,6 @@
-// Package testdb gives tests a Postgres database with the heimdall schema deployed.
+// Package testdb gives tests a Postgres database with the heimdall schema deployed, as a
+// connection string. It imports no heimdall package, so any package's tests can use it, including
+// the Postgres store's own.
 //
 // Tests that use it are skipped unless HEIMDALL_TEST_DATABASE holds a connection string.
 // `make test-integration` sets it to a throwaway database that is recreated on every run.
@@ -20,8 +22,6 @@ import (
 	"time"
 
 	_ "github.com/lib/pq"
-
-	"github.com/patterninc/heimdall/internal/pkg/database"
 )
 
 // envVar holds the connection string of the test database.
@@ -29,13 +29,13 @@ const envVar = `HEIMDALL_TEST_DATABASE`
 
 var (
 	deployOnce sync.Once
-	deployed   *database.Database // this binary's schema, once deployed
+	deployed   string // the connection string of this binary's schema, once deployed
 	deployErr  error
 )
 
-// Open returns the test database, deploying the schema on the first call in this test binary.
-// It skips the test when HEIMDALL_TEST_DATABASE is not set.
-func Open(t *testing.T) *database.Database {
+// DSN returns the connection string of the test database, deploying the schema on the first call
+// in this test binary. It skips the test when HEIMDALL_TEST_DATABASE is not set.
+func DSN(t *testing.T) string {
 
 	t.Helper()
 
@@ -49,42 +49,30 @@ func Open(t *testing.T) *database.Database {
 		t.Fatalf("deploy schema: %v", deployErr)
 	}
 
-	return &database.Database{ConnectionString: deployed.ConnectionString}
-
-}
-
-// DeploySchema deploys the heimdall schema into db again. Open already does this once per test
-// binary; call it only to test that deploying is repeatable.
-func DeploySchema(t *testing.T, db *database.Database) {
-
-	t.Helper()
-
-	if err := deploySchema(db); err != nil {
-		t.Fatalf("deploy schema: %v", err)
-	}
+	return deployed
 
 }
 
 // openSchema creates a schema of its own for this test binary, deploys heimdall into it, and
-// returns a database whose connections use it.
-func openSchema(connectionString string) (*database.Database, error) {
+// returns the connection string that uses it.
+func openSchema(connectionString string) (string, error) {
 
 	schema := fmt.Sprintf("test_%d_%d", os.Getpid(), time.Now().UnixNano())
 
 	pool, err := sql.Open(`postgres`, connectionString)
 	if err != nil {
-		return nil, err
+		return ``, err
 	}
 	defer pool.Close()
 	if _, err := pool.Exec(`create schema ` + schema); err != nil {
-		return nil, fmt.Errorf("create schema %s: %w", schema, err)
+		return ``, fmt.Errorf("create schema %s: %w", schema, err)
 	}
 
-	db := &database.Database{ConnectionString: withSearchPath(connectionString, schema)}
-	if err := deploySchema(db); err != nil {
-		return nil, err
+	dsn := withSearchPath(connectionString, schema)
+	if err := deploySchema(dsn); err != nil {
+		return ``, err
 	}
-	return db, nil
+	return dsn, nil
 
 }
 
@@ -101,16 +89,51 @@ func withSearchPath(connectionString, schema string) string {
 	}
 }
 
-// deploySchema deploys heimdall into the schema db connects to. It takes no lock: each test binary
-// deploys into a schema of its own. A lock across binaries would deadlock, because the schema's
-// `create index concurrently` waits for every open transaction in the database, including another
-// binary's wait for that lock.
-func deploySchema(db *database.Database) error {
-	return db.Deploy(context.Background(), listFile())
+// deploySchema runs the scripts ListFile names, in order, on the schema dsn connects to: the same
+// list-file format the Postgres store's Deploy reads (one path per line, relative to the schema's
+// directory; # starts a comment). It's repeated here so this package imports no heimdall code; the
+// store's own deploy test runs its Deploy on the same files.
+//
+// It takes no lock: each test binary deploys into a schema of its own. A lock across binaries would
+// deadlock, because the schema's `create index concurrently` waits for every open transaction in
+// the database, including another binary's wait for that lock.
+func deploySchema(dsn string) error {
+
+	list := ListFile()
+	data, err := os.ReadFile(list)
+	if err != nil {
+		return err
+	}
+
+	db, err := sql.Open(`postgres`, dsn)
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+
+	schemaDir := filepath.Dir(filepath.Dir(list))
+	for line := range strings.Lines(string(data)) {
+		if i := strings.Index(line, `#`); i >= 0 {
+			line = line[:i]
+		}
+		if line = strings.TrimSpace(line); line == `` {
+			continue
+		}
+		script, err := os.ReadFile(filepath.Join(schemaDir, line))
+		if err != nil {
+			return err
+		}
+		if _, err := db.ExecContext(context.Background(), string(script)); err != nil {
+			return fmt.Errorf("%s: %w", line, err)
+		}
+	}
+	return nil
+
 }
 
-// listFile is the schema list file, found from this source file so it works from any package directory.
-func listFile() string {
+// ListFile is the heimdall schema's list file, found from this source file so it works from any
+// package directory.
+func ListFile() string {
 
 	_, self, _, _ := runtime.Caller(0)
 	root := filepath.Join(filepath.Dir(self), `..`, `..`, `..`)

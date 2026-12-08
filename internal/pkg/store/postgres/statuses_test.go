@@ -13,7 +13,7 @@ import (
 // the API lists the enums' names. A status added to one side only would break one or the other.
 func TestStatusTablesMatchEnums(t *testing.T) {
 
-	sess, err := testdb.Open(t).NewSession(false)
+	sess, err := (&Database{ConnectionString: testdb.DSN(t)}).NewSession(false)
 	if err != nil {
 		t.Fatal(err)
 	}

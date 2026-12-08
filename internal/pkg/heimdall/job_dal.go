@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/patterninc/heimdall/internal/pkg/database"
 	jobStatus "github.com/patterninc/heimdall/pkg/object/job/status"
 	"github.com/patterninc/heimdall/pkg/plugin"
 )
@@ -64,6 +63,6 @@ func (h *Heimdall) getJobs(ctx context.Context, f *jobsFilter) (any, error) {
 
 }
 
-func (h *Heimdall) getJobStatuses(context.Context, *database.Filter) (any, error) {
+func (h *Heimdall) getJobStatuses(context.Context, *struct{}) (any, error) {
 	return jobStatus.Names(), nil
 }

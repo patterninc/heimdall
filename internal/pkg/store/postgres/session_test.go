@@ -1,4 +1,4 @@
-package database_test
+package postgres
 
 import (
 	"context"
@@ -13,7 +13,7 @@ import (
 func TestSessionStopsWithItsContext(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(context.Background())
-	sess, err := testdb.Open(t).NewSessionContext(ctx, false)
+	sess, err := (&Database{ConnectionString: testdb.DSN(t)}).NewSessionContext(ctx, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -30,7 +30,7 @@ func TestSessionStopsWithItsContext(t *testing.T) {
 // matched nothing from one that did.
 func TestExecCountsRowsInTransaction(t *testing.T) {
 
-	sess, err := testdb.Open(t).NewSession(true) // rolled back on Close
+	sess, err := (&Database{ConnectionString: testdb.DSN(t)}).NewSession(true) // rolled back on Close
 	if err != nil {
 		t.Fatal(err)
 	}

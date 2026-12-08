@@ -1,5 +1,10 @@
-// Package postgres is heimdall's store on PostgreSQL. Its schema is deployed from
-// assets/databases/postgres/heimdall by deploydb, through the store's Deploy.
+// Package postgres is heimdall's PostgreSQL package:
+//
+//   - the client: Database (connection settings and pool) and Session (queries, optionally in a
+//     transaction), for any code that talks to Postgres;
+//   - the store: the store.postgres plugin (Plugin), heimdall's commands, clusters and jobs;
+//   - deploying: Database.Deploy runs a list file of scripts; deploydb reaches it through the
+//     store. heimdall's own schema is in assets/databases/postgres/heimdall.
 package postgres
 
 import (
@@ -10,7 +15,6 @@ import (
 
 	"github.com/lib/pq"
 
-	"github.com/patterninc/heimdall/internal/pkg/database"
 	"github.com/patterninc/heimdall/pkg/plugin"
 )
 
@@ -26,9 +30,9 @@ var errConnectionStringRequired = errors.New(`connection_string is required`)
 
 // store keeps heimdall's commands, clusters and jobs in PostgreSQL.
 type store struct {
-	Settings database.Database `yaml:",inline"`
+	Settings Database `yaml:",inline"`
 
-	db       *database.Database
+	db       *Database
 	commands *commandStore
 	clusters *clusterStore
 	jobs     *jobStore
@@ -45,13 +49,13 @@ func (s *store) Init() error {
 }
 
 // New returns a store on db, for code that already has a database: tests, mostly.
-func New(db *database.Database) plugin.Storer {
+func New(db *Database) plugin.Storer {
 	s := &store{}
 	s.use(db)
 	return s
 }
 
-func (s *store) use(db *database.Database) {
+func (s *store) use(db *Database) {
 	s.db = db
 	s.commands = &commandStore{db: db}
 	s.clusters = &clusterStore{db: db}
@@ -81,7 +85,7 @@ func missing(what, id string) error {
 
 // replaceSet replaces the rows of a set the object with this system id owns (its tags, say): it
 // deletes them all, then inserts items, one row each.
-func replaceSet(sess *database.Session, deleteQuery, insertQuery string, systemID int64, items []any) error {
+func replaceSet(sess *Session, deleteQuery, insertQuery string, systemID int64, items []any) error {
 
 	if _, err := sess.Exec(deleteQuery, systemID); err != nil {
 		return err
@@ -91,7 +95,7 @@ func replaceSet(sess *database.Session, deleteQuery, insertQuery string, systemI
 		return nil
 	}
 
-	query, args, err := database.PrepareSliceQuery(insertQuery, `($1, $%d)`, items, systemID)
+	query, args, err := prepareSliceQuery(insertQuery, `($1, $%d)`, items, systemID)
 	if err != nil {
 		return err
 	}

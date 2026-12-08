@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"testing"
 
-	"github.com/patterninc/heimdall/internal/pkg/database"
 	"github.com/patterninc/heimdall/internal/pkg/store/postgres"
 	"github.com/patterninc/heimdall/pkg/object/cluster"
 	jobStatus "github.com/patterninc/heimdall/pkg/object/job/status"
@@ -52,7 +51,7 @@ func (f forbiddenCleanup) Cleanup(_ context.Context, jobID string, _ *cluster.Cl
 // rows are committed, in this test binary's own schema, and deleted when the test ends.
 func TestStaleJobs(t *testing.T) {
 
-	db := testdb.Open(t)
+	db := &postgres.Database{ConnectionString: testdb.DSN(t)}
 	sess, err := db.NewSession(false)
 	if err != nil {
 		t.Fatal(err)
@@ -151,7 +150,7 @@ func TestStaleJobs(t *testing.T) {
 }
 
 // jobState returns a job's status and the state of its active_jobs row, with its cleanup attempts.
-func jobState(t *testing.T, sess *database.Session, jobID string) (status jobStatus.Status, lease string, attempts int) {
+func jobState(t *testing.T, sess *postgres.Session, jobID string) (status jobStatus.Status, lease string, attempts int) {
 
 	t.Helper()
 
@@ -184,7 +183,7 @@ func jobState(t *testing.T, sess *database.Session, jobID string) (status jobSta
 
 }
 
-func mustExec(t *testing.T, sess *database.Session, query string, args ...any) {
+func mustExec(t *testing.T, sess *postgres.Session, query string, args ...any) {
 	t.Helper()
 	if _, err := sess.Exec(query, args...); err != nil {
 		t.Fatal(err)
@@ -193,7 +192,7 @@ func mustExec(t *testing.T, sess *database.Session, query string, args ...any) {
 
 // deleteTestRows deletes every job, command and cluster the janitor tests committed: the
 // janitor-test- prefix marks them.
-func deleteTestRows(t *testing.T, db *database.Database) {
+func deleteTestRows(t *testing.T, db *postgres.Database) {
 	t.Helper()
 	sess, err := db.NewSession(false)
 	if err != nil {

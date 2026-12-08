@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/patterninc/heimdall/internal/pkg/database"
 	"github.com/patterninc/heimdall/pkg/object/job"
 	"github.com/patterninc/heimdall/pkg/plugin"
 )
@@ -115,7 +114,7 @@ func (s *jobStore) ClaimForCleanup(ctx context.Context, req plugin.CleanupReques
 }
 
 // cleanupCandidates picks up to limit stale and canceling jobs and locks them until the session ends.
-func cleanupCandidates(sess *database.Session, staleAfter, limit, awolAfter int) ([]plugin.CleanupCandidate, error) {
+func cleanupCandidates(sess *Session, staleAfter, limit, awolAfter int) ([]plugin.CleanupCandidate, error) {
 
 	rows, err := sess.Query(queryStaleAndCancelingJobsSelect, staleAfter, limit, awolAfter)
 	if err != nil {
@@ -143,7 +142,7 @@ func cleanupCandidates(sess *database.Session, staleAfter, limit, awolAfter int)
 
 // claimForCleanup claims a job for the agent's cleanup. It returns false when someone else holds
 // the job: another janitor or an agent claimed it after it was picked.
-func claimForCleanup(sess *database.Session, systemJobID int64, agent string, staleAfter int) (bool, error) {
+func claimForCleanup(sess *Session, systemJobID int64, agent string, staleAfter int) (bool, error) {
 
 	row, err := sess.QueryRow(queryActiveJobsClaim, systemJobID, agent, staleAfter)
 	if err != nil {
@@ -206,7 +205,7 @@ func (s *jobStore) FinalizeCleanup(ctx context.Context, agent string, systemJobI
 // finalizeCleanup ends the jobs the agent still holds for cleanup: a canceling job is canceled, an
 // accepted or running one is failed, and the claim is removed. A job whose agent finished it, or
 // whose claim another janitor took over, is left alone.
-func finalizeCleanup(sess *database.Session, agent string, systemJobIDs ...int64) error {
+func finalizeCleanup(sess *Session, agent string, systemJobIDs ...int64) error {
 
 	for _, id := range systemJobIDs {
 		for _, q := range []string{queryJobsSetCanceled, queryJobsSetFailed, queryActiveJobsDelete} {

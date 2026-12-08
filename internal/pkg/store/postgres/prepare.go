@@ -1,4 +1,4 @@
-package database
+package postgres
 
 import (
 	"fmt"
@@ -10,7 +10,7 @@ const (
 	sliceTag = `Slice`
 )
 
-func PrepareSliceQuery(queryTemplate, sliceTemplate string, slice []any, args ...any) (string, []any, error) {
+func prepareSliceQuery(queryTemplate, sliceTemplate string, slice []any, args ...any) (string, []any, error) {
 
 	// append slice to args
 	start := len(args) + 1

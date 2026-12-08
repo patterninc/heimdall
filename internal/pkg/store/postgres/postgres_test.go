@@ -24,7 +24,7 @@ var idCounter atomic.Int64
 // is not set.
 func openStore(t *testing.T) plugin.Storer {
 	t.Helper()
-	return New(testdb.Open(t))
+	return New(&Database{ConnectionString: testdb.DSN(t)})
 }
 
 // uniqueID returns a short id that no other test or run has used: command and cluster ids are

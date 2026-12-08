@@ -6,7 +6,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/patterninc/heimdall/internal/pkg/database"
 	"github.com/patterninc/heimdall/internal/pkg/store/postgres"
 	"github.com/patterninc/heimdall/pkg/object/cluster"
 	"github.com/patterninc/heimdall/pkg/plugin"
@@ -32,7 +31,7 @@ func (b blockingCleanup) Cleanup(context.Context, string, *cluster.Cluster) erro
 // reapFixture commits one command, one cluster and one RUNNING job whose agent stopped heartbeating
 // a minute ago, so the janitor reaps it. The rows are committed because the test writes to them
 // from a second connection; they're deleted when the test ends.
-func reapFixture(t *testing.T, db *database.Database, name string) (systemJobID int64) {
+func reapFixture(t *testing.T, db *postgres.Database, name string) (systemJobID int64) {
 	t.Helper()
 
 	sess, err := db.NewSession(false)
@@ -84,7 +83,7 @@ func reapFixture(t *testing.T, db *database.Database, name string) (systemJobID 
 // reporting its result.
 func TestReapHoldsNoTransactionDuringCleanup(t *testing.T) {
 
-	db := testdb.Open(t)
+	db := &postgres.Database{ConnectionString: testdb.DSN(t)}
 	const name = `janitor-want-reap`
 	systemJobID := reapFixture(t, db, name)
 

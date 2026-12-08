@@ -9,7 +9,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/patterninc/heimdall/internal/pkg/database"
 	heimdallContext "github.com/patterninc/heimdall/pkg/context"
 	"github.com/patterninc/heimdall/pkg/object"
 	"github.com/patterninc/heimdall/pkg/object/job"
@@ -48,7 +47,7 @@ func viewJob(j *job.Job) jobView {
 // jobFixture is a store with a command and a cluster for jobs to point at. db is the store's
 // database, for the setup and checks the store has no method for.
 type jobFixture struct {
-	db      *database.Database
+	db      *Database
 	jobs    plugin.JobStore
 	command string // id, which is also its name
 	cluster string
@@ -56,7 +55,7 @@ type jobFixture struct {
 
 func newJobFixture(t *testing.T) *jobFixture {
 	t.Helper()
-	db := testdb.Open(t)
+	db := &Database{ConnectionString: testdb.DSN(t)}
 	s := New(db)
 	f := &jobFixture{db: db, jobs: s.Jobs(), command: uniqueID(`cmd`), cluster: uniqueID(`cl`)}
 	mustUpsertCommand(t, s.Commands(), newCommand(f.command, status.Active, `alice`, `shell`))

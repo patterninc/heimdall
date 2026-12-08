@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	pg "github.com/patterninc/heimdall/internal/pkg/store/postgres"
 	heimdallContext "github.com/patterninc/heimdall/pkg/context"
 	"github.com/patterninc/heimdall/pkg/object"
 	"github.com/patterninc/heimdall/pkg/object/cluster"
@@ -21,7 +22,7 @@ import (
 // the user's server.
 func TestClosesItsConnections(t *testing.T) {
 
-	db := testdb.Open(t)
+	db := &pg.Database{ConnectionString: testdb.DSN(t)}
 	appName := fmt.Sprintf("heimdall-test-%d", time.Now().UnixNano())
 	c := &cluster.Cluster{Object: object.Object{Context: &heimdallContext.Context{
 		`connection_string`: withApplicationName(db.ConnectionString, appName),

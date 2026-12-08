@@ -9,7 +9,6 @@ import (
 	"github.com/hladush/go-telemetry/pkg/telemetry"
 	"github.com/lib/pq"
 
-	"github.com/patterninc/heimdall/internal/pkg/database"
 	"github.com/patterninc/heimdall/pkg/object"
 	"github.com/patterninc/heimdall/pkg/object/job"
 	"github.com/patterninc/heimdall/pkg/plugin"
@@ -58,7 +57,7 @@ var (
 
 // jobStore keeps jobs: plugin.JobStore.
 type jobStore struct {
-	db *database.Database
+	db *Database
 }
 
 var _ plugin.JobStore = (*jobStore)(nil)
@@ -273,13 +272,13 @@ func (s *jobStore) List(ctx context.Context, q plugin.JobsQuery) (*plugin.JobsPa
 }
 
 // insertSet inserts the rows of a set the job with this system id owns (its tags, say), one row each.
-func insertSet(sess *database.Session, insertQuery string, systemID int64, items []any) error {
+func insertSet(sess *Session, insertQuery string, systemID int64, items []any) error {
 
 	if len(items) == 0 {
 		return nil
 	}
 
-	query, args, err := database.PrepareSliceQuery(insertQuery, `($1, $%d)`, items, systemID)
+	query, args, err := prepareSliceQuery(insertQuery, `($1, $%d)`, items, systemID)
 	if err != nil {
 		return err
 	}
@@ -291,7 +290,7 @@ func insertSet(sess *database.Session, insertQuery string, systemID int64, items
 
 // readJobDetails fills in what a job row doesn't hold directly: its context and attributes, stored
 // as JSON, and its tags and criteria, stored in their own tables.
-func readJobDetails(sess *database.Session, j *job.Job, jobContext, jobAttributes string) (err error) {
+func readJobDetails(sess *Session, j *job.Job, jobContext, jobAttributes string) (err error) {
 
 	if jobContext != `` {
 		if err = json.Unmarshal([]byte(jobContext), &j.Context); err != nil {
