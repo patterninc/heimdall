@@ -32,12 +32,6 @@ func redactDSNs(v any) any {
 			out[k] = redactDSNs(item)
 		}
 		return out
-	case map[any]any: // YAML decodes a mapping whose keys aren't all strings into this
-		out := make(map[any]any, len(t))
-		for k, item := range t {
-			out[k] = redactDSNs(item)
-		}
-		return out
 	case []any:
 		out := make([]any, len(t))
 		for i, item := range t {
