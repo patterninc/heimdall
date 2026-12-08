@@ -10,7 +10,7 @@ It checks queries, not calls to heimdall's API.
 ## ⚙️ Configuration
 
 ```yaml
-rbacs:
+rbac:
   - name: lake                        # clusters refer to the rbac by this name
     plugin: ranger                    # or rbac.ranger
     context:
@@ -26,8 +26,13 @@ rbacs:
 
 clusters:
   - name: trino-prod
-    rbacs: [lake]                     # every rbac listed must allow the query
+    rbac:
+      - name: lake
+        on_deny: block                # warn (the default) runs the query and warns in its stderr
 ```
+
+`on_deny` is the cluster's choice, per rbac: start with `warn` to see in jobs' stderr what would
+be denied, then switch to `block`. Under `block`, a query the parser can't handle is refused too.
 
 An unknown or misspelled setting fails `heimdall validate`.
 

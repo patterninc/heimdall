@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"io"
-	"log"
 	"net/http"
 	"time"
 
@@ -60,10 +59,10 @@ func (t *commandContext) Execute(ctx context.Context, r *plugin.Runtime, j *job.
 	}
 	jobCtx.Query = normalizeTrinoQuery(jobCtx.Query)
 
-	if !canQueryBeExecuted(ctx, jobCtx.Query, j.User, j.ID, c) {
-		log.Printf("user %s is not allowed to run the query", j.User)
-		// this code will be enabled in prod after some testing
+	if err := checkAccess(ctx, r, j, c, jobCtx.Query); err != nil {
+		return err
 	}
+
 	// let's submit our query to trino
 	req, err := newRequest(ctx, r, j, c, jobCtx)
 	if err != nil {
@@ -125,26 +124,21 @@ func (t *commandContext) Cleanup(ctx context.Context, jobID string, c *cluster.C
 	return nil
 }
 
-func canQueryBeExecuted(ctx context.Context, query, user, id string, c *cluster.Cluster) bool {
+// checkAccess runs the query past the cluster's rbacs. A warning goes to the job's stderr, where its
+// user sees it, and to the log; a blocking denial is returned, and the query must not run.
+func checkAccess(ctx context.Context, r *plugin.Runtime, j *job.Job, c *cluster.Cluster, query string) error {
 	defer canBeExecutedMethod.RecordLatency(time.Now())
-	if query == `` {
-		return false
-	}
 
-	for _, rbac := range c.RBACs {
-		allowed, err := rbac.HasAccess(ctx, user, query)
-		if err != nil {
-			err = fmt.Errorf("error checking an access for user %s and jobID %s cause: %w", user, id, err)
-			canBeExecutedMethod.LogAndCountError(err)
-			return false
-		}
-		if !allowed {
-			err = fmt.Errorf("access denied for user %s to run the query in jobID %s", user, id)
-			canBeExecutedMethod.LogAndCountError(err)
-			return false
-		}
+	warnings, err := c.CheckQuery(ctx, j.User, query)
+	for _, w := range warnings {
+		fmt.Fprintf(r.Stderr, "warning: %v\n", w)
+		canBeExecutedMethod.LogAndCountError(fmt.Errorf("job %s: %w", j.ID, w))
+	}
+	if err != nil {
+		canBeExecutedMethod.LogAndCountError(fmt.Errorf("job %s: %w", j.ID, err))
+		return err
 	}
 
 	canBeExecutedMethod.CountSuccess()
-	return true
+	return nil
 }

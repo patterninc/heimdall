@@ -53,6 +53,15 @@ Each Trino cluster must define a coordinator `endpoint`, and can optionally set 
 
 🔹 The `endpoint` points to the Trino coordinator. If a `catalog` is defined here, it becomes the default for all jobs targeting this cluster unless overridden by job-specific configurations.
 
+🔹 A cluster can check every query against rbacs, such as [Ranger](../../rbac/ranger/README.md), before it runs:
+
+```yaml
+    rbac:
+      - name: lake
+        on_deny: block   # the job fails and the query never reaches Trino
+      - name: audit      # on_deny defaults to warn: the query runs; the job's stderr says it was denied
+```
+
 ---
 
 ## 🚀 Submitting a Trino Job
