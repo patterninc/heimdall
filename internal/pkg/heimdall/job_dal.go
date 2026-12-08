@@ -3,25 +3,12 @@ package heimdall
 import (
 	"context"
 	_ "embed"
-	"encoding/json"
 	"errors"
 	"fmt"
 
 	"github.com/patterninc/heimdall/internal/pkg/database"
-	"github.com/patterninc/heimdall/pkg/object/job"
 	"github.com/patterninc/heimdall/pkg/plugin"
 )
-
-// The tag queries and jobParseContextAndTags serve getAsyncJobs until the queue moves into the store.
-
-//go:embed queries/job/tags_select.sql
-var queryJobTagsSelect string
-
-//go:embed queries/job/cluster_tags_select.sql
-var queryJobClusterTagsSelect string
-
-//go:embed queries/job/command_tags_select.sql
-var queryJobCommandTagsSelect string
 
 //go:embed queries/job/select_statuses.sql
 var queryJobStatusesSelect string
@@ -77,34 +64,6 @@ func (h *Heimdall) getJobs(ctx context.Context, f *jobsFilter) (any, error) {
 	}
 
 	return &resultset{Data: page.Jobs, HasMore: page.Next != ``, NextCursor: page.Next}, nil
-
-}
-
-func jobParseContextAndTags(j *job.Job, jobContext string, sess *database.Session) (err error) {
-
-	// ...and add job context
-	if jobContext != `` {
-		if err = json.Unmarshal([]byte(jobContext), &j.Context); err != nil {
-			return err
-		}
-	}
-
-	// let's add tags
-	if j.Tags, err = sess.SelectSet(queryJobTagsSelect, j.SystemID); err != nil {
-		return err
-	}
-
-	// let's add cluster criteria
-	if j.ClusterCriteria, err = sess.SelectSet(queryJobClusterTagsSelect, j.SystemID); err != nil {
-		return err
-	}
-
-	// let's add command criteria
-	if j.CommandCriteria, err = sess.SelectSet(queryJobCommandTagsSelect, j.SystemID); err != nil {
-		return err
-	}
-
-	return nil
 
 }
 

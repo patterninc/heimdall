@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
-	"strings"
 	"testing"
 
 	heimdallContext "github.com/patterninc/heimdall/pkg/context"
@@ -37,6 +36,16 @@ type fakeJobs struct {
 		commandID, clusterID string
 	}
 	cancel struct{ id, user string }
+
+	claimed   []*job.Job // returned by Claim
+	runErr    error      // returned by SetRunning
+	finishErr error      // returned by Finish
+	claim     struct {
+		agent string
+		limit int
+	}
+	finished   *job.Job // a copy of the job as Finish received it
+	keepalives chan int64
 }
 
 func (f *fakeJobs) Insert(_ context.Context, j *job.Job, commandID, clusterID string) error {
@@ -64,6 +73,30 @@ func (f *fakeJobs) Cancel(_ context.Context, id, user string) (bool, error) {
 	f.calls = append(f.calls, `Cancel`)
 	f.cancel.id, f.cancel.user = id, user
 	return f.canceled, f.err
+}
+
+func (f *fakeJobs) Claim(_ context.Context, agent string, limit int) ([]*job.Job, error) {
+	f.calls = append(f.calls, `Claim`)
+	f.claim.agent, f.claim.limit = agent, limit
+	return f.claimed, f.err
+}
+
+func (f *fakeJobs) SetRunning(context.Context, *job.Job) error {
+	f.calls = append(f.calls, `SetRunning`)
+	return f.runErr
+}
+
+func (f *fakeJobs) Finish(_ context.Context, j *job.Job) error {
+	f.calls = append(f.calls, `Finish`)
+	finished := *j
+	f.finished = &finished
+	return f.finishErr
+}
+
+// Keepalive only reports the job on keepalives, so the keepalive goroutine can call it safely.
+func (f *fakeJobs) Keepalive(_ context.Context, systemJobID int64, _ string) error {
+	f.keepalives <- systemJobID
+	return nil
 }
 
 func newFakeJobs() (*Heimdall, *fakeJobs) {
@@ -246,99 +279,6 @@ func TestSubmitAsyncJobRecordsIt(t *testing.T) {
 		})
 	}
 
-}
-
-// jobFixture is a command and a cluster for jobs to point at, in the test database. It serves the
-// tests of what heimdall still does with SQL; the rest is tested in the store's package.
-type jobFixture struct {
-	h       *Heimdall
-	command string // id, which is also its name
-	cluster string
-}
-
-func newJobFixture(t *testing.T) *jobFixture {
-	t.Helper()
-	h := newDAL(t)
-	f := &jobFixture{h: h, command: uniqueID(`cmd`), cluster: uniqueID(`cl`)}
-	mustSubmitCommand(t, h, newCommand(f.command, status.Active, `alice`, `shell`))
-	mustSubmitCluster(t, h, newCluster(f.cluster, status.Active, `alice`))
-	return f
-}
-
-// insert stores a new async job and returns it as the store reads it back.
-func (f *jobFixture) insert(t *testing.T, id string) *job.Job {
-	t.Helper()
-	ctx := context.Background()
-	j := &job.Job{
-		Object:          object.Object{ID: id, Name: id, Version: `1`, User: `alice`, Tags: tags(`_id:` + id)},
-		Status:          jobStatus.New,
-		CommandCriteria: tags(`type:shell`),
-		ClusterCriteria: tags(`type:local`),
-	}
-	if err := f.h.store.Jobs.Insert(ctx, j, f.command, f.cluster); err != nil {
-		t.Fatal(err)
-	}
-	return f.get(t, id)
-}
-
-func (f *jobFixture) get(t *testing.T, id string) *job.Job {
-	t.Helper()
-	got, err := f.h.store.Jobs.Get(context.Background(), id)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return got
-}
-
-func (f *jobFixture) hasActiveRow(t *testing.T, systemID int64) bool {
-	t.Helper()
-	sess, err := f.h.Database.NewSession(false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer sess.Close()
-	row, err := sess.QueryRow(`select count(*) from active_jobs where system_job_id = $1`, systemID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var n int
-	if err := row.Scan(&n); err != nil {
-		t.Fatal(err)
-	}
-	return n > 0
-}
-
-// TestJobStatusUpdate records an async job's outcome: status, error (cut to the column's 1024
-// characters) and attributes, and releases its active_jobs row. A later update without
-// attributes keeps the ones already stored.
-func TestJobStatusUpdate(t *testing.T) {
-	f := newJobFixture(t)
-
-	j := f.insert(t, uniqueID(`job`))
-
-	attributes := map[string]job.Attribute{`log`: {Kind: job.AttributeKindLink, Value: `https://example.com/log`}}
-	j.Status, j.Error, j.JobAttributes = jobStatus.Failed, strings.Repeat(`e`, 2000), attributes
-	jobErr := errors.New(`plugin failed`)
-	if err := f.h.updateAsyncJobStatus(j, jobErr); err != jobErr {
-		t.Errorf("updateAsyncJobStatus returned %v, want the job's own error back", err)
-	}
-
-	got := f.get(t, j.ID)
-	if got.Status != jobStatus.Failed || got.Error != strings.Repeat(`e`, 1024) || !reflect.DeepEqual(got.JobAttributes, attributes) {
-		t.Errorf("after update: status %v, error of %d chars, attributes %v; want %v, 1024, %v",
-			got.Status, len(got.Error), got.JobAttributes, jobStatus.Failed, attributes)
-	}
-	if f.hasActiveRow(t, j.SystemID) {
-		t.Error("active_jobs row still there after the final status")
-	}
-
-	j.JobAttributes = nil
-	if err := f.h.updateAsyncJobStatus(j, nil); err != nil {
-		t.Fatal(err)
-	}
-	if got := f.get(t, j.ID); !reflect.DeepEqual(got.JobAttributes, attributes) {
-		t.Errorf("attributes after an update without any: %v, want %v kept", got.JobAttributes, attributes)
-	}
 }
 
 func TestJobStatuses(t *testing.T) {

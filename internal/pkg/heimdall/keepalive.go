@@ -1,7 +1,7 @@
 package heimdall
 
 import (
-	_ "embed"
+	"context"
 	"time"
 
 	"github.com/hladush/go-telemetry/pkg/telemetry"
@@ -11,34 +11,25 @@ var (
 	jobKeepaliveMethod = telemetry.NewMethod("db_connection", "job_keepalive")
 )
 
-//go:embed queries/job/active_keepalive.sql
-var queryActiveJobKeepalive string
-
+// jobKeepalive refreshes the agent's claim on a job every keepalive interval until done closes.
 func (h *Heimdall) jobKeepalive(done <-chan struct{}, jobID int64, agentName string) {
 
-	ticker := time.NewTicker(h.Janitor.KeepaliveInterval())
+	interval := h.Janitor.KeepaliveInterval()
+	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 
 	// Track DB connection for job keepalive
 	defer jobKeepaliveMethod.RecordLatency(time.Now())
 	jobKeepaliveMethod.CountRequest()
 
-	// set the db session
-	sess, err := h.Database.NewSession(false)
-	if err != nil {
-		jobKeepaliveMethod.LogAndCountError(err, "new_session")
-		sess = nil
-	}
-	defer sess.Close()
-
 	for {
 		select {
 		case <-ticker.C:
-			// let's update job's keepalive timestamp
-			if sess != nil {
-				// make the best effort to keep the job "alive" (eat the error!)
-				sess.Exec(queryActiveJobKeepalive, jobID, agentName)
-			}
+			// make the best effort to keep the job "alive" (eat the error!); a tick that can't
+			// finish before the next one gives up
+			ctx, cancel := context.WithTimeout(context.Background(), interval)
+			h.store.Jobs.Keepalive(ctx, jobID, agentName)
+			cancel()
 		case _, stillOpen := <-done:
 			if !stillOpen {
 				jobKeepaliveMethod.CountSuccess()

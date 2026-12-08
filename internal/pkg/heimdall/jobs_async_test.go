@@ -1,0 +1,126 @@
+package heimdall
+
+import (
+	"context"
+	"errors"
+	"reflect"
+	"testing"
+	"time"
+
+	"github.com/patterninc/heimdall/internal/pkg/janitor"
+	"github.com/patterninc/heimdall/pkg/object"
+	"github.com/patterninc/heimdall/pkg/object/command"
+	"github.com/patterninc/heimdall/pkg/object/job"
+	jobStatus "github.com/patterninc/heimdall/pkg/object/job/status"
+	"github.com/patterninc/heimdall/pkg/object/status"
+)
+
+// TestGetAsyncJobs claims jobs under this agent's name, as many as the pool asks for.
+func TestGetAsyncJobs(t *testing.T) {
+
+	h, jobs := newFakeJobs()
+	h.agentName = `agent-1`
+	jobs.claimed = []*job.Job{{Object: object.Object{ID: `j1`}}}
+
+	got, err := h.getAsyncJobs(7)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(got, jobs.claimed) {
+		t.Errorf("got %v, want the claimed jobs", got)
+	}
+	if jobs.claim.agent != `agent-1` || jobs.claim.limit != 7 {
+		t.Errorf("claimed for %q, limit %d; want agent-1, 7", jobs.claim.agent, jobs.claim.limit)
+	}
+
+}
+
+// TestRunAsyncJobEndsOnEveryPath: whatever stops an async job before it runs, heimdall still asks
+// the store to finish it, so it leaves the queue, and returns the reason.
+func TestRunAsyncJobEndsOnEveryPath(t *testing.T) {
+
+	storeErr := errors.New(`store down`)
+
+	tests := []struct {
+		name      string
+		commandID string
+		runErr    error
+		wantCalls []string
+		wantErr   string
+	}{
+		{`SetRunning fails`, `c1`, storeErr, []string{`SetRunning`, `Finish`}, `store down`},
+		{`unknown command`, `nope`, nil, []string{`SetRunning`, `Finish`}, `unknown command: nope`},
+		{`unknown cluster`, `c1`, nil, []string{`SetRunning`, `Finish`}, `unknown cluster: cl1`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			h, jobs := newFakeJobs()
+			jobs.runErr = tt.runErr
+			h.Commands = command.Commands{`c1`: newCommand(`c1`, status.Active, `alice`, `shell`)}
+			j := &job.Job{Object: object.Object{ID: `j1`}, CommandID: tt.commandID, ClusterID: `cl1`}
+
+			err := h.runAsyncJob(context.Background(), j)
+			if err == nil || err.Error() != tt.wantErr {
+				t.Errorf("error %v, want %q", err, tt.wantErr)
+			}
+			if !reflect.DeepEqual(jobs.calls, tt.wantCalls) {
+				t.Errorf("store calls %v, want %v", jobs.calls, tt.wantCalls)
+			}
+		})
+	}
+
+}
+
+// TestUpdateAsyncJobStatus records the job as it ended and returns the job's own error, even when
+// the store can't record it.
+func TestUpdateAsyncJobStatus(t *testing.T) {
+
+	jobErr := errors.New(`plugin failed`)
+
+	for _, finishErr := range []error{nil, errors.New(`store down`)} {
+		h, jobs := newFakeJobs()
+		jobs.finishErr = finishErr
+		j := &job.Job{Object: object.Object{ID: `j1`}, Status: jobStatus.Failed, Error: `plugin failed`}
+
+		if err := h.updateAsyncJobStatus(j, jobErr); err != jobErr {
+			t.Errorf("finish error %v: returned %v, want the job's error", finishErr, err)
+		}
+		if f := jobs.finished; f == nil || f.Status != jobStatus.Failed || f.Error != `plugin failed` {
+			t.Errorf("finish error %v: finished %+v, want the failed job", finishErr, f)
+		}
+	}
+
+}
+
+// TestJobKeepalive refreshes the agent's claim every interval while the job runs, and stops when
+// it ends.
+func TestJobKeepalive(t *testing.T) {
+
+	h, jobs := newFakeJobs()
+	h.Janitor = &janitor.Janitor{Keepalive: 1}
+	jobs.keepalives = make(chan int64, 10)
+
+	done := make(chan struct{})
+	stopped := make(chan struct{})
+	go func() {
+		h.jobKeepalive(done, 42, `agent-1`)
+		close(stopped)
+	}()
+
+	select {
+	case id := <-jobs.keepalives:
+		if id != 42 {
+			t.Errorf("kept job %d alive, want 42", id)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("no keepalive within 3s of a 1s interval")
+	}
+
+	close(done)
+	select {
+	case <-stopped:
+	case <-time.After(time.Second):
+		t.Fatal("keepalive still running after the job ended")
+	}
+
+}

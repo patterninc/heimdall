@@ -30,15 +30,6 @@ func newCommand(id string, s status.Status, user, plugin string) *command.Comman
 	}
 }
 
-func mustSubmitCommand(t *testing.T, h *Heimdall, c *command.Command) *command.Command {
-	t.Helper()
-	got, err := h.submitCommand(context.Background(), c)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return got.(*command.Command)
-}
-
 // TestCommandHandlersMapStoreErrors: the store's ErrNotFound is the API's unknown command_id, and
 // any other store error reaches the caller unchanged.
 func TestCommandHandlersMapStoreErrors(t *testing.T) {

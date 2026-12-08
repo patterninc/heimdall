@@ -56,8 +56,8 @@ var (
 	cancelJobMethod    = telemetry.NewMethod("db_connection", "cancel_job")
 )
 
-// jobStore keeps jobs: plugin.JobStore. The queue and janitor methods move here in the next
-// commits; until then the embedded interface is nil, and nothing calls them.
+// jobStore keeps jobs: plugin.JobStore. The janitor's methods move here in the next commit;
+// until then the embedded interface is nil, and nothing calls them.
 type jobStore struct {
 	plugin.JobStore
 	db *database.Database

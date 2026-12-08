@@ -27,15 +27,6 @@ func newCluster(id string, s status.Status, user string) *cluster.Cluster {
 	}
 }
 
-func mustSubmitCluster(t *testing.T, h *Heimdall, c *cluster.Cluster) *cluster.Cluster {
-	t.Helper()
-	got, err := h.submitCluster(context.Background(), c)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return got.(*cluster.Cluster)
-}
-
 // TestClusterHandlersMapStoreErrors: the store's ErrNotFound is the API's unknown cluster_id, and
 // any other store error reaches the caller unchanged.
 func TestClusterHandlersMapStoreErrors(t *testing.T) {
