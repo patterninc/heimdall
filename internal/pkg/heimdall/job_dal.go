@@ -2,16 +2,13 @@ package heimdall
 
 import (
 	"context"
-	_ "embed"
 	"errors"
 	"fmt"
 
 	"github.com/patterninc/heimdall/internal/pkg/database"
+	jobStatus "github.com/patterninc/heimdall/pkg/object/job/status"
 	"github.com/patterninc/heimdall/pkg/plugin"
 )
-
-//go:embed queries/job/select_statuses.sql
-var queryJobStatusesSelect string
 
 var (
 	ErrUnknownJobID  = fmt.Errorf(`unknown job_id`)
@@ -67,8 +64,6 @@ func (h *Heimdall) getJobs(ctx context.Context, f *jobsFilter) (any, error) {
 
 }
 
-func (h *Heimdall) getJobStatuses(ctx context.Context, _ *database.Filter) (any, error) {
-
-	return database.GetSlice(h.Database, queryJobStatusesSelect)
-
+func (h *Heimdall) getJobStatuses(context.Context, *database.Filter) (any, error) {
+	return jobStatus.Names(), nil
 }

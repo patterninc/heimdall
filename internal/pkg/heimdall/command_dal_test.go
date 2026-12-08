@@ -189,15 +189,14 @@ func TestGetCommands(t *testing.T) {
 
 }
 
+// TestCommandStatuses lists every command status by name, sorted: the API's answer needs no database.
 func TestCommandStatuses(t *testing.T) {
-	h := newDAL(t)
-
-	res, err := h.getCommandStatuses(context.Background(), nil)
+	res, err := (&Heimdall{}).getCommandStatuses(context.Background(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	want := []any{`ACTIVE`, `DELETED`, `INACTIVE`}
+	want := []string{`ACTIVE`, `DELETED`, `INACTIVE`}
 	if !reflect.DeepEqual(res, want) {
 		t.Errorf("got %v, want %v", res, want)
 	}

@@ -185,15 +185,14 @@ func TestGetClusters(t *testing.T) {
 
 }
 
+// TestClusterStatuses lists every cluster status by name, sorted: the API's answer needs no database.
 func TestClusterStatuses(t *testing.T) {
-	h := newDAL(t)
-
-	res, err := h.getClusterStatuses(context.Background(), nil)
+	res, err := (&Heimdall{}).getClusterStatuses(context.Background(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	want := []any{`ACTIVE`, `DELETED`, `INACTIVE`}
+	want := []string{`ACTIVE`, `DELETED`, `INACTIVE`}
 	if !reflect.DeepEqual(res, want) {
 		t.Errorf("got %v, want %v", res, want)
 	}

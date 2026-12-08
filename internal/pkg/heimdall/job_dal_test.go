@@ -281,15 +281,14 @@ func TestSubmitAsyncJobRecordsIt(t *testing.T) {
 
 }
 
+// TestJobStatuses lists every job status by name, sorted: the API's answer needs no database.
 func TestJobStatuses(t *testing.T) {
-	h := newDAL(t)
-
-	res, err := h.getJobStatuses(context.Background(), nil)
+	res, err := (&Heimdall{}).getJobStatuses(context.Background(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	want := []any{`ACCEPTED`, `CANCELED`, `CANCELING`, `FAILED`, `KILLED`, `NEW`, `RUNNING`, `SUCCEEDED`}
+	want := []string{`ACCEPTED`, `CANCELED`, `CANCELING`, `FAILED`, `KILLED`, `NEW`, `RUNNING`, `SUCCEEDED`}
 	if !reflect.DeepEqual(res, want) {
 		t.Errorf("got %v, want %v", res, want)
 	}

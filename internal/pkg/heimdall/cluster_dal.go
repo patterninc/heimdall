@@ -2,18 +2,15 @@ package heimdall
 
 import (
 	"context"
-	_ "embed"
 	"errors"
 	"fmt"
 
 	"github.com/patterninc/heimdall/internal/pkg/database"
 	"github.com/patterninc/heimdall/pkg/object"
 	"github.com/patterninc/heimdall/pkg/object/cluster"
+	"github.com/patterninc/heimdall/pkg/object/status"
 	"github.com/patterninc/heimdall/pkg/plugin"
 )
-
-//go:embed queries/cluster/select_statuses.sql
-var queryClusterStatusesSelect string
 
 var ErrUnknownClusterID = fmt.Errorf(`unknown cluster_id`)
 
@@ -78,8 +75,6 @@ func (h *Heimdall) getClusters(ctx context.Context, f *catalogFilter) (any, erro
 
 }
 
-func (h *Heimdall) getClusterStatuses(ctx context.Context, _ *database.Filter) (any, error) {
-
-	return database.GetSlice(h.Database, queryClusterStatusesSelect)
-
+func (h *Heimdall) getClusterStatuses(context.Context, *database.Filter) (any, error) {
+	return status.Names(), nil
 }

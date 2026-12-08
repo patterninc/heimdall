@@ -2,18 +2,15 @@ package heimdall
 
 import (
 	"context"
-	_ "embed"
 	"errors"
 	"fmt"
 
 	"github.com/patterninc/heimdall/internal/pkg/database"
 	"github.com/patterninc/heimdall/pkg/object"
 	"github.com/patterninc/heimdall/pkg/object/command"
+	"github.com/patterninc/heimdall/pkg/object/status"
 	"github.com/patterninc/heimdall/pkg/plugin"
 )
-
-//go:embed queries/command/select_statuses.sql
-var queryCommandStatusesSelect string
 
 var ErrUnknownCommandID = fmt.Errorf(`unknown command_id`)
 
@@ -78,8 +75,6 @@ func (h *Heimdall) getCommands(ctx context.Context, f *catalogFilter) (any, erro
 
 }
 
-func (h *Heimdall) getCommandStatuses(ctx context.Context, _ *database.Filter) (any, error) {
-
-	return database.GetSlice(h.Database, queryCommandStatusesSelect)
-
+func (h *Heimdall) getCommandStatuses(context.Context, *database.Filter) (any, error) {
+	return status.Names(), nil
 }
