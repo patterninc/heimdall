@@ -126,7 +126,7 @@ func (h *Heimdall) runJob(ctx context.Context, j *job.Job, command *command.Comm
 	defer runtime.Close()
 
 	if err := runtime.Set(); err != nil {
-		return err
+		return failJob(j, err)
 	}
 
 	// set keepalive logic that will maintain the last timestamp the runJob function was active

@@ -3,12 +3,17 @@ package heimdall
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"reflect"
 	"testing"
 	"time"
 
+	"github.com/babourine/x/pkg/build"
+
 	"github.com/patterninc/heimdall/internal/pkg/janitor"
 	"github.com/patterninc/heimdall/pkg/object"
+	"github.com/patterninc/heimdall/pkg/object/cluster"
 	"github.com/patterninc/heimdall/pkg/object/command"
 	"github.com/patterninc/heimdall/pkg/object/job"
 	jobStatus "github.com/patterninc/heimdall/pkg/object/job/status"
@@ -66,8 +71,47 @@ func TestRunAsyncJobEndsOnEveryPath(t *testing.T) {
 			if !reflect.DeepEqual(jobs.calls, tt.wantCalls) {
 				t.Errorf("store calls %v, want %v", jobs.calls, tt.wantCalls)
 			}
+			// Finish takes the job off the queue for good, so it must end FAILED: left ACCEPTED or
+			// RUNNING, nothing would ever pick it up again
+			if f := jobs.finished; f == nil || f.Status != jobStatus.Failed || f.Error != tt.wantErr {
+				t.Errorf("finished %+v, want FAILED with error %q", f, tt.wantErr)
+			}
 		})
 	}
+
+}
+
+// A job whose runtime can't be set up fails, with the reason, instead of keeping the status it had:
+// an async job is taken off the queue after runJob, and a sync job is recorded.
+func TestRunJobFailsWhenItCantStart(t *testing.T) {
+
+	dir := t.TempDir()
+	notADir := filepath.Join(dir, `file`)
+	if err := os.WriteFile(notADir, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	h, _ := newFakeJobs()
+	h.Build = &build.Build{}
+	h.JobsDirectory = filepath.Join(dir, `jobs`)
+	h.ArchiveDirectory = filepath.Join(dir, `archive`)
+	h.ResultDirectory = notADir // creating the result directory fails
+	j := &job.Job{Object: object.Object{ID: `j1`}, Status: jobStatus.Running}
+
+	err := h.runJob(context.Background(), j, newCommand(`c1`, status.Active, `alice`, `shell`), &cluster.Cluster{}, false)
+	if err == nil {
+		t.Fatal("runJob succeeded with no result directory")
+	}
+	if j.Status != jobStatus.Failed || j.Error != err.Error() {
+		t.Errorf("job ended %v with error %q, want FAILED with %q", j.Status, j.Error, err)
+	}
+
+	// runtime.Close archives the working directory in the background, then removes it: wait, so
+	// it doesn't outlive the test
+	waitUntil(t, func() bool {
+		_, err := os.Stat(filepath.Join(h.JobsDirectory, j.ID))
+		return os.IsNotExist(err)
+	})
 
 }
 
@@ -123,4 +167,15 @@ func TestJobKeepalive(t *testing.T) {
 		t.Fatal("keepalive still running after the job ended")
 	}
 
+}
+
+// waitUntil polls done for up to 5 seconds and fails the test if it never holds.
+func waitUntil(t *testing.T, done func() bool) {
+	t.Helper()
+	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+		if done() {
+			return
+		}
+	}
+	t.Fatal("timed out waiting")
 }

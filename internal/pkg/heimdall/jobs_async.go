@@ -36,24 +36,32 @@ func (h *Heimdall) runAsyncJob(ctx context.Context, j *job.Job) error {
 	// let's update job status that we're running it...
 	if err := h.Store.Jobs.SetRunning(ctx, j); err != nil {
 		runAsyncJobMethod.LogAndCountError(err, "set_running")
-		return h.updateAsyncJobStatus(j, err)
+		return h.updateAsyncJobStatus(j, failJob(j, err))
 	}
 
 	// do we have the command?
 	command, found := h.Commands[j.CommandID]
 	if !found {
-		return h.updateAsyncJobStatus(j, fmt.Errorf(formatErrUnknownCommand, j.CommandID))
+		return h.updateAsyncJobStatus(j, failJob(j, fmt.Errorf(formatErrUnknownCommand, j.CommandID)))
 	}
 
 	// do we have hte cluster?
 	cluster, found := h.Clusters[j.ClusterID]
 	if !found {
-		return h.updateAsyncJobStatus(j, fmt.Errorf(formatErrUnknownCluster, j.ClusterID))
+		return h.updateAsyncJobStatus(j, failJob(j, fmt.Errorf(formatErrUnknownCluster, j.ClusterID)))
 	}
 
 	runAsyncJobMethod.CountSuccess()
 	return h.updateAsyncJobStatus(j, h.runJob(ctx, j, command, cluster, resume))
 
+}
+
+// failJob marks a job that couldn't run as FAILED, with err as the reason, and returns err. A job
+// taken off the queue (Finish) must end in a final status: nothing picks it up again.
+func failJob(j *job.Job, err error) error {
+	j.Status = status.Failed
+	j.Error = err.Error()
+	return err
 }
 
 // updateAsyncJobStatus records the job's outcome and takes it off the queue. It returns the job's
