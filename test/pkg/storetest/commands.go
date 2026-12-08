@@ -1,4 +1,4 @@
-package postgres
+package storetest
 
 import (
 	"context"
@@ -67,8 +67,8 @@ func mustUpsertCommand(t *testing.T, s plugin.CommandStore, c *command.Command) 
 
 // TestCommandUpsert inserts a command, then upserts it with every field changed: the row is
 // updated in place, and tags and cluster tags are replaced, not appended.
-func TestCommandUpsert(t *testing.T) {
-	s := openStore(t).Commands()
+func (st *suite) testCommandUpsert(t *testing.T) {
+	s := st.store(t).Commands()
 	id := uniqueID(`cmd`)
 
 	first := newCommand(id, status.Active, `alice`, `shell`)
@@ -100,8 +100,8 @@ func TestCommandUpsert(t *testing.T) {
 
 // TestCommandContextKeepsSecrets checks that sensitive context values are stored and read back
 // as is: only API responses and `heimdall print` redact them, and plugins need the real values.
-func TestCommandContextKeepsSecrets(t *testing.T) {
-	s := openStore(t).Commands()
+func (st *suite) testCommandContextKeepsSecrets(t *testing.T) {
+	s := st.store(t).Commands()
 
 	c := newCommand(uniqueID(`cmd`), status.Active, `alice`, `shell`)
 	c.Context = &heimdallContext.Context{
@@ -116,8 +116,8 @@ func TestCommandContextKeepsSecrets(t *testing.T) {
 }
 
 // TestCommandSetStatus changes a command's status and records who changed it.
-func TestCommandSetStatus(t *testing.T) {
-	s := openStore(t).Commands()
+func (st *suite) testCommandSetStatus(t *testing.T) {
+	s := st.store(t).Commands()
 	id := uniqueID(`cmd`)
 	mustUpsertCommand(t, s, newCommand(id, status.Active, `alice`, `shell`))
 
@@ -126,12 +126,12 @@ func TestCommandSetStatus(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	st, err := s.GetStatus(ctx, id)
+	statusOnly, err := s.GetStatus(ctx, id)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if st.Status != status.Inactive || st.UpdatedAt == 0 {
-		t.Errorf("status %v, updated_at %d; want %v and a time", st.Status, st.UpdatedAt, status.Inactive)
+	if statusOnly.Status != status.Inactive || statusOnly.UpdatedAt == 0 {
+		t.Errorf("status %v, updated_at %d; want %v and a time", statusOnly.Status, statusOnly.UpdatedAt, status.Inactive)
 	}
 
 	got, err := s.Get(ctx, id)
@@ -143,8 +143,8 @@ func TestCommandSetStatus(t *testing.T) {
 	}
 }
 
-func TestCommandUnknownID(t *testing.T) {
-	s := openStore(t).Commands()
+func (st *suite) testCommandUnknownID(t *testing.T) {
+	s := st.store(t).Commands()
 	ctx := context.Background()
 	id := uniqueID(`missing`)
 
@@ -167,8 +167,8 @@ func TestCommandUnknownID(t *testing.T) {
 
 // TestCommandList lists three commands under a prefix no other test uses. Results are newest
 // first and carry their tags.
-func TestCommandList(t *testing.T) {
-	s := openStore(t).Commands()
+func (st *suite) testCommandList(t *testing.T) {
+	s := st.store(t).Commands()
 	prefix := uniqueID(`ls`)
 
 	created := map[string]*command.Command{}

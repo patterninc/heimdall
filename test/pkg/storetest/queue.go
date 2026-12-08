@@ -1,11 +1,8 @@
-package postgres
+package storetest
 
 import (
 	"context"
-	"database/sql"
-	"errors"
 	"reflect"
-	"strings"
 	"testing"
 	"time"
 
@@ -36,36 +33,22 @@ func (f *jobFixture) claimAll(t *testing.T, agent string, ids ...string) map[str
 // agentOf returns the agent that holds a queued job, and whether the job is queued at all.
 func (f *jobFixture) agentOf(t *testing.T, systemID int64) (string, bool) {
 	t.Helper()
-	sess, err := f.db.NewSession(false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer sess.Close()
-	row, err := sess.QueryRow(`select coalesce(agent_name, '') from active_jobs where system_job_id = $1`, systemID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var agent string
-	if err := row.Scan(&agent); errors.Is(err, sql.ErrNoRows) {
-		return ``, false
-	} else if err != nil {
-		t.Fatal(err)
-	}
-	return agent, true
+	l := f.fx.Lease(t, systemID)
+	return l.Agent, l.State != NoLease
 }
 
-// TestJobClaim claims the queued jobs no agent holds, except CANCELING ones. A claimed job moves to
+// testJobClaim claims the queued jobs no agent holds, except CANCELING ones. A claimed job moves to
 // ACCEPTED, unless it is RUNNING: then the janitor released it for this agent to resume. Claimed
 // jobs come with what an agent needs to run them.
-func TestJobClaim(t *testing.T) {
-	f := newJobFixture(t)
+func (st *suite) testJobClaim(t *testing.T) {
+	f := st.newJobFixture(t)
 	agent := uniqueID(`agent`)
 
 	queued := f.insert(t, f.newJob(uniqueID(`queued`), jobStatus.New, `alice`, `team:a`))
 	released := f.insert(t, f.newJob(uniqueID(`released`), jobStatus.Running, `alice`))
 	canceling := f.insert(t, f.newJob(uniqueID(`canceling`), jobStatus.Canceling, `alice`))
 	held := f.insert(t, f.newJob(uniqueID(`held`), jobStatus.Accepted, `alice`))
-	f.exec(t, `update active_jobs set agent_name = 'someone-else', last_heartbeat = extract(epoch from now())::int where system_job_id = $1`, held.SystemID)
+	f.fx.SetLease(t, held.SystemID, Lease{State: Claimed, Agent: `someone-else`})
 	syncJob := f.newJob(uniqueID(`sync`), jobStatus.Running, `alice`)
 	syncJob.IsSync = true
 	syncJob = f.insert(t, syncJob)
@@ -122,9 +105,9 @@ func TestJobClaim(t *testing.T) {
 	})
 }
 
-// TestJobClaimLimit claims no more jobs than asked for.
-func TestJobClaimLimit(t *testing.T) {
-	f := newJobFixture(t)
+// testJobClaimLimit claims no more jobs than asked for.
+func (st *suite) testJobClaimLimit(t *testing.T) {
+	f := st.newJobFixture(t)
 	for range 3 {
 		f.insert(t, f.newJob(uniqueID(`job`), jobStatus.New, `alice`))
 	}
@@ -137,10 +120,10 @@ func TestJobClaimLimit(t *testing.T) {
 	}
 }
 
-// TestJobSetRunning moves a claimed job to RUNNING with its attributes; without attributes it
+// testJobSetRunning moves a claimed job to RUNNING with its attributes; without attributes it
 // keeps the ones already stored.
-func TestJobSetRunning(t *testing.T) {
-	f := newJobFixture(t)
+func (st *suite) testJobSetRunning(t *testing.T) {
+	f := st.newJobFixture(t)
 	ctx := context.Background()
 
 	j := f.insert(t, f.newJob(uniqueID(`job`), jobStatus.Accepted, `alice`))
@@ -162,11 +145,11 @@ func TestJobSetRunning(t *testing.T) {
 	}
 }
 
-// TestJobFinish records an async job's outcome: status, error (cut to the column's 1024
-// characters) and attributes, and takes it off the queue. A later Finish without attributes keeps
+// testJobFinish records an async job's outcome: status, error and attributes, and takes it off the
+// queue. A later Finish without attributes keeps
 // the ones already stored.
-func TestJobFinish(t *testing.T) {
-	f := newJobFixture(t)
+func (st *suite) testJobFinish(t *testing.T) {
+	f := st.newJobFixture(t)
 	ctx := context.Background()
 
 	j := f.insert(t, f.newJob(uniqueID(`job`), jobStatus.Running, `alice`))
@@ -175,15 +158,15 @@ func TestJobFinish(t *testing.T) {
 	}
 
 	attributes := map[string]job.Attribute{`log`: {Kind: job.AttributeKindLink, Value: `https://example.com/log`}}
-	j.Status, j.Error, j.JobAttributes = jobStatus.Failed, strings.Repeat(`e`, 2000), attributes
+	j.Status, j.Error, j.JobAttributes = jobStatus.Failed, `plugin failed`, attributes
 	if err := f.jobs.Finish(ctx, j); err != nil {
 		t.Fatal(err)
 	}
 
 	got := f.get(t, j.ID)
-	if got.Status != jobStatus.Failed || got.Error != strings.Repeat(`e`, 1024) || !reflect.DeepEqual(got.JobAttributes, attributes) {
-		t.Errorf("after Finish: status %v, error of %d chars, attributes %v; want %v, 1024, %v",
-			got.Status, len(got.Error), got.JobAttributes, jobStatus.Failed, attributes)
+	if got.Status != jobStatus.Failed || got.Error != `plugin failed` || !reflect.DeepEqual(got.JobAttributes, attributes) {
+		t.Errorf("after Finish: status %v, error %q, attributes %v; want %v, %q, %v",
+			got.Status, got.Error, got.JobAttributes, jobStatus.Failed, `plugin failed`, attributes)
 	}
 	if f.isQueued(t, j.SystemID) {
 		t.Error("job still queued after Finish")
@@ -198,28 +181,27 @@ func TestJobFinish(t *testing.T) {
 	}
 }
 
-// TestJobKeepalive refreshes only the agent's own RUN claim. When a janitor holds the job for
+// testJobKeepalive refreshes only the agent's own RUN claim. When a janitor holds the job for
 // cleanup, even a janitor in the same agent and so under the same name, Keepalive must leave that
 // claim alone: otherwise a failed cleanup never goes stale and is never retried.
-func TestJobKeepalive(t *testing.T) {
-	f := newJobFixture(t)
+func (st *suite) testJobKeepalive(t *testing.T) {
+	f := st.newJobFixture(t)
 	agent := uniqueID(`agent`)
 
 	tests := []struct {
 		name      string
 		agent     string
-		routine   int // 1 RUN, 2 CLEANUP
+		lease     LeaseState // Claimed: a RUN claim; Cleaning: a CLEANUP one
 		wantFresh bool
 	}{
-		{`the agent's own RUN claim`, agent, 1, true},
-		{`a CLEANUP claim under the agent's name`, agent, 2, false},
-		{`another agent's RUN claim`, uniqueID(`other`), 1, false},
+		{`the agent's own RUN claim`, agent, Claimed, true},
+		{`a CLEANUP claim under the agent's name`, agent, Cleaning, false},
+		{`another agent's RUN claim`, uniqueID(`other`), Claimed, false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			j := f.insert(t, f.newJob(uniqueID(`job`), jobStatus.Running, `alice`))
-			f.exec(t, `update active_jobs set agent_name = $2, routine_type_id = $3, last_heartbeat = extract(epoch from now())::int - 60 where system_job_id = $1`,
-				j.SystemID, tt.agent, tt.routine)
+			f.fx.SetLease(t, j.SystemID, Lease{State: tt.lease, Agent: tt.agent, Attempts: 1, HeartbeatAge: time.Minute})
 
 			if err := f.jobs.Keepalive(context.Background(), j.SystemID, agent); err != nil {
 				t.Fatal(err)
@@ -234,18 +216,5 @@ func TestJobKeepalive(t *testing.T) {
 
 func (f *jobFixture) heartbeatAge(t *testing.T, systemID int64) time.Duration {
 	t.Helper()
-	sess, err := f.db.NewSession(false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer sess.Close()
-	row, err := sess.QueryRow(`select extract(epoch from now())::int - last_heartbeat from active_jobs where system_job_id = $1`, systemID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var seconds int
-	if err := row.Scan(&seconds); err != nil {
-		t.Fatal(err)
-	}
-	return time.Duration(seconds) * time.Second
+	return f.fx.Lease(t, systemID).HeartbeatAge
 }

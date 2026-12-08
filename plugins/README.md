@@ -27,7 +27,8 @@ Each build compiles in exactly one store plugin and passes it to `heimdall.Main`
 binary passes `store.postgres` (`plugins.PostgresStore`). A build without one, or with two, fails
 startup. A store isn't loaded from a `.so`. To write one, implement `plugin.Storer` and register it
 with `plugin.StorePlugin`; the contract, and what each method must guarantee, is in
-`pkg/plugin/store.go`.
+`pkg/plugin/store.go`. Run the conformance suite, `test/pkg/storetest`, from your store's tests:
+it checks those guarantees through the interface (see `internal/pkg/store/postgres/conformance_test.go`).
 
 ## Writing a command plugin
 
