@@ -3,7 +3,6 @@ package heimdall
 import (
 	"context"
 	"fmt"
-	"slices"
 	"strconv"
 	"sync/atomic"
 	"testing"
@@ -33,14 +32,6 @@ func newDAL(t *testing.T) *Heimdall {
 // varchar(32), and the test database is shared by every test binary in a run.
 func uniqueID(prefix string) string {
 	return fmt.Sprintf("%s-%s%d", prefix, strconv.FormatInt(time.Now().UnixNano(), 36), idCounter.Add(1))
-}
-
-// sorted returns a set's items in order (nil for a nil set), so sets compare with reflect.DeepEqual.
-func sorted(s *set.Set[string]) []string {
-	if s == nil {
-		return nil
-	}
-	return slices.Sorted(slices.Values(s.Slice()))
 }
 
 func tags(items ...string) *set.Set[string] {

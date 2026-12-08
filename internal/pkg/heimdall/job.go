@@ -48,13 +48,9 @@ var (
 	ErrResultNotReady             = fmt.Errorf(`result is not available until the job has succeeded`)
 	ErrJobNotResumable            = fmt.Errorf(`awol: job is stale, marking failed`)
 	runJobMethod                  = telemetry.NewMethod("runJob", "heimdall")
-	cancelJobMethod               = telemetry.NewMethod("db_connection", "cancel_job")
 	renderAttributesMethod        = telemetry.NewMethod("renderAttributes", "heimdall")
 	getJobFileMethod              = telemetry.NewMethod("getJobFile", "heimdall")
 )
-
-//go:embed queries/job/status_cancel_update.sql
-var queryJobCancelUpdate string
 
 type commandOnCluster struct {
 	command *command.Command
@@ -94,7 +90,7 @@ func (h *Heimdall) submitJob(ctx context.Context, j *job.Job) (any, error) {
 	// let's set the mode in which we'll execute our job
 	// ...and if our job is an async job, we just log it and return
 	if j.IsSync = command.IsSync; !j.IsSync {
-		if _, err := h.insertJob(j, cluster.ID, command.ID); err != nil {
+		if err := h.store.Jobs.Insert(ctx, j, command.ID, cluster.ID); err != nil {
 			return nil, err
 		}
 		return j, nil
@@ -103,8 +99,9 @@ func (h *Heimdall) submitJob(ctx context.Context, j *job.Job) (any, error) {
 	// let's run the job
 	err = h.runJob(ctx, j, command, cluster, false)
 
-	// before we process the error, we'll make the best effort to record this job in the database
-	go h.insertJob(j, cluster.ID, command.ID)
+	// before we process the error, we'll make the best effort to record this job in the database;
+	// the record outlives the request, so a client that hangs up mustn't cancel it
+	go h.store.Jobs.Insert(context.WithoutCancel(ctx), j, command.ID, cluster.ID)
 
 	return j, err
 
@@ -324,23 +321,12 @@ func writeFileStreamed(name string, write func(io.Writer) error) error {
 
 func (h *Heimdall) cancelJob(ctx context.Context, req *jobRequest) (any, error) {
 
-	defer cancelJobMethod.RecordLatency(time.Now())
-	cancelJobMethod.CountRequest()
-
-	sess, err := h.Database.NewSession(false)
-	if err != nil {
-		cancelJobMethod.LogAndCountError(err, "new_session")
-		return nil, err
-	}
-	defer sess.Close()
-
-	// Attempt to cancel
-	rowsAffected, err := sess.Exec(queryJobCancelUpdate, req.ID, req.User)
+	canceled, err := h.store.Jobs.Cancel(ctx, req.ID, req.User)
 	if err != nil {
 		return nil, err
 	}
 
-	if rowsAffected == 0 {
+	if !canceled {
 		// nothing to cancel: an unknown job is a 404, a finished one a 409
 		if _, err := h.getJobStatus(ctx, req); err != nil {
 			return nil, err
@@ -348,10 +334,10 @@ func (h *Heimdall) cancelJob(ctx context.Context, req *jobRequest) (any, error) 
 		return nil, ErrJobCancelFailed
 	}
 
-	// return job status
 	return &job.Job{
 		Status: jobStatus.Canceling,
 	}, nil
+
 }
 
 func (h *Heimdall) getJobFile(w http.ResponseWriter, r *http.Request) {

@@ -68,7 +68,7 @@ func mustUpsertCommand(t *testing.T, s plugin.CommandStore, c *command.Command) 
 // TestCommandUpsert inserts a command, then upserts it with every field changed: the row is
 // updated in place, and tags and cluster tags are replaced, not appended.
 func TestCommandUpsert(t *testing.T) {
-	s := newStore(t).Commands()
+	s := openStore(t).Commands()
 	id := uniqueID(`cmd`)
 
 	first := newCommand(id, status.Active, `alice`, `shell`)
@@ -101,7 +101,7 @@ func TestCommandUpsert(t *testing.T) {
 // TestCommandContextKeepsSecrets checks that sensitive context values are stored and read back
 // as is: only API responses and `heimdall print` redact them, and plugins need the real values.
 func TestCommandContextKeepsSecrets(t *testing.T) {
-	s := newStore(t).Commands()
+	s := openStore(t).Commands()
 
 	c := newCommand(uniqueID(`cmd`), status.Active, `alice`, `shell`)
 	c.Context = &heimdallContext.Context{
@@ -117,7 +117,7 @@ func TestCommandContextKeepsSecrets(t *testing.T) {
 
 // TestCommandSetStatus changes a command's status and records who changed it.
 func TestCommandSetStatus(t *testing.T) {
-	s := newStore(t).Commands()
+	s := openStore(t).Commands()
 	id := uniqueID(`cmd`)
 	mustUpsertCommand(t, s, newCommand(id, status.Active, `alice`, `shell`))
 
@@ -144,7 +144,7 @@ func TestCommandSetStatus(t *testing.T) {
 }
 
 func TestCommandUnknownID(t *testing.T) {
-	s := newStore(t).Commands()
+	s := openStore(t).Commands()
 	ctx := context.Background()
 	id := uniqueID(`missing`)
 
@@ -168,7 +168,7 @@ func TestCommandUnknownID(t *testing.T) {
 // TestCommandList lists three commands under a prefix no other test uses. Results are newest
 // first and carry their tags.
 func TestCommandList(t *testing.T) {
-	s := newStore(t).Commands()
+	s := openStore(t).Commands()
 	prefix := uniqueID(`ls`)
 
 	created := map[string]*command.Command{}

@@ -13,8 +13,8 @@ import (
 	"github.com/patterninc/heimdall/pkg/plugin"
 )
 
-// Store keeps heimdall's commands, clusters and jobs in PostgreSQL.
-type Store struct {
+// store keeps heimdall's commands, clusters and jobs in PostgreSQL.
+type store struct {
 	db       *database.Database
 	commands *commandStore
 	clusters *clusterStore
@@ -22,24 +22,18 @@ type Store struct {
 }
 
 // New returns a store on db.
-func New(db *database.Database) *Store {
-	return &Store{
+func New(db *database.Database) plugin.Storer {
+	return &store{
 		db:       db,
 		commands: &commandStore{db: db},
 		clusters: &clusterStore{db: db},
-		jobs:     &jobStore{},
+		jobs:     &jobStore{db: db},
 	}
 }
 
-func (s *Store) Commands() plugin.CommandStore { return s.commands }
-func (s *Store) Clusters() plugin.ClusterStore { return s.clusters }
-func (s *Store) Jobs() plugin.JobStore         { return s.jobs }
-
-// jobStore keeps jobs. Its methods move here from heimdall and the janitor in the next commits;
-// until then nothing calls it.
-type jobStore struct {
-	plugin.JobStore
-}
+func (s *store) Commands() plugin.CommandStore { return s.commands }
+func (s *store) Clusters() plugin.ClusterStore { return s.clusters }
+func (s *store) Jobs() plugin.JobStore         { return s.jobs }
 
 // notFound turns sql.ErrNoRows into plugin.ErrNotFound, naming what wasn't found.
 func notFound(err error, what, id string) error {

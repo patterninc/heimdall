@@ -20,9 +20,9 @@ import (
 
 var idCounter atomic.Int64
 
-// newStore returns a store on the test database. It skips the test when HEIMDALL_TEST_DATABASE
+// openStore returns a store on the test database. It skips the test when HEIMDALL_TEST_DATABASE
 // is not set.
-func newStore(t *testing.T) *Store {
+func openStore(t *testing.T) plugin.Storer {
 	t.Helper()
 	return New(testdb.Open(t))
 }

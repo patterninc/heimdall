@@ -2,7 +2,6 @@ package heimdall
 
 import (
 	"encoding/json"
-	"fmt"
 	"strconv"
 	"strings"
 
@@ -22,22 +21,36 @@ type catalogFilter struct {
 	Status   string `json:"status"`
 }
 
-// query turns the filter into the store's query. An unknown status name is the client's mistake.
-func (f *catalogFilter) query() (plugin.CatalogQuery, error) {
+// query turns the filter into the store's query. It returns false when the filter can match
+// nothing: its status list names only unknown statuses.
+func (f *catalogFilter) query() (plugin.CatalogQuery, bool) {
 
-	q := plugin.CatalogQuery{ID: f.ID, Name: f.Name, Version: f.Version, User: f.Username, Plugin: f.Plugin}
+	statuses, ok := parseStatuses(f.Status, func(name string) (s status.Status, err error) {
+		return s, json.Unmarshal([]byte(strconv.Quote(name)), &s)
+	})
 
-	for _, name := range strings.Split(f.Status, `,`) {
+	return plugin.CatalogQuery{
+		ID: f.ID, Name: f.Name, Version: f.Version, User: f.Username, Plugin: f.Plugin, Statuses: statuses,
+	}, ok
+
+}
+
+// parseStatuses parses a comma-separated list of status names, in any case. An unknown name
+// matches no row, as it always has: it's dropped, and a list of only unknown names returns false.
+func parseStatuses[T any](list string, parse func(string) (T, error)) ([]T, bool) {
+
+	var statuses []T
+	named := false
+	for _, name := range strings.Split(list, `,`) {
 		if name = strings.TrimSpace(name); name == `` {
 			continue
 		}
-		var s status.Status
-		if err := json.Unmarshal([]byte(strconv.Quote(name)), &s); err != nil {
-			return q, fmt.Errorf("%w: status: %w", ErrBadRequest, err)
+		named = true
+		if s, err := parse(name); err == nil {
+			statuses = append(statuses, s)
 		}
-		q.Statuses = append(q.Statuses, s)
 	}
 
-	return q, nil
+	return statuses, !named || len(statuses) > 0
 
 }

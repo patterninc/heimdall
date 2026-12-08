@@ -141,8 +141,8 @@ func TestUpdateCommandStatus(t *testing.T) {
 
 }
 
-// TestGetCommands turns the query string into the store's query and wraps the result. A bad
-// status name is the client's mistake and never reaches the store.
+// TestGetCommands turns the query string into the store's query and wraps the result. A status
+// list of only unknown names matches nothing, without asking the store.
 func TestGetCommands(t *testing.T) {
 
 	listed := []*command.Command{newCommand(`c1`, status.Active, `alice`, `shell`)}
@@ -163,7 +163,7 @@ func TestGetCommands(t *testing.T) {
 			wantCalls: []string{`List`},
 		},
 		{name: `no filter`, wantCalls: []string{`List`}},
-		{name: `bad status`, filter: catalogFilter{Status: `ACTIVE,GONE`}, wantErr: ErrBadRequest},
+		{name: `only unknown statuses`, filter: catalogFilter{Status: `GONE`}},
 		{name: `store fails`, storeErr: boom, wantErr: boom, wantCalls: []string{`List`}},
 	}
 	for _, tt := range tests {
@@ -179,6 +179,12 @@ func TestGetCommands(t *testing.T) {
 				t.Errorf("store calls %v, want %v", commands.calls, tt.wantCalls)
 			}
 			if tt.wantErr != nil {
+				return
+			}
+			if tt.wantCalls == nil {
+				if rs, ok := got.(*resultset); !ok || rs.Data != nil {
+					t.Errorf("returned %#v, want an empty resultset", got)
+				}
 				return
 			}
 			if !reflect.DeepEqual(commands.query, tt.wantQuery) {

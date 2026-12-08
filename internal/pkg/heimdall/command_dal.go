@@ -64,9 +64,9 @@ func (h *Heimdall) updateCommandStatus(ctx context.Context, c *command.Command) 
 
 func (h *Heimdall) getCommands(ctx context.Context, f *catalogFilter) (any, error) {
 
-	q, err := f.query()
-	if err != nil {
-		return nil, err
+	q, ok := f.query()
+	if !ok {
+		return &resultset{}, nil
 	}
 
 	result, err := h.store.Commands.List(ctx, q)

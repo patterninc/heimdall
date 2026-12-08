@@ -3,46 +3,253 @@ package heimdall
 import (
 	"context"
 	"errors"
+	"fmt"
 	"reflect"
-	"slices"
 	"strings"
 	"testing"
 
-	"github.com/patterninc/heimdall/internal/pkg/database"
 	heimdallContext "github.com/patterninc/heimdall/pkg/context"
 	"github.com/patterninc/heimdall/pkg/object"
+	"github.com/patterninc/heimdall/pkg/object/cluster"
+	"github.com/patterninc/heimdall/pkg/object/command"
 	"github.com/patterninc/heimdall/pkg/object/job"
 	jobStatus "github.com/patterninc/heimdall/pkg/object/job/status"
 	"github.com/patterninc/heimdall/pkg/object/status"
+	"github.com/patterninc/heimdall/pkg/plugin"
 )
 
-// jobView is what the DAL stores for a job, in a form reflect.DeepEqual can compare.
-type jobView struct {
-	ID, Name, Version, User, Description, Error, CanceledBy string
-	Status                                                  jobStatus.Status
-	IsSync, StoreResultSync                                 bool
-	CommandID, CommandName, ClusterID, ClusterName          string
-	Tags, CommandCriteria, ClusterCriteria                  []string
-	Context                                                 map[string]any
-	Attributes                                              map[string]job.Attribute
+// The job handler tests run against a fake store; the store's behaviour is tested in its package.
+
+// fakeJobs is a JobStore that records what heimdall asks of it and answers from its fields. Its
+// queue and janitor methods aren't implemented: the embedded nil interface panics if called.
+type fakeJobs struct {
+	plugin.JobStore
+	item      *job.Job         // returned by Get and GetStatus
+	page      *plugin.JobsPage // returned by List
+	canceled  bool             // returned by Cancel
+	err       error            // returned by Insert, Get, List and Cancel
+	statusErr error            // returned by GetStatus
+
+	calls  []string
+	query  plugin.JobsQuery
+	insert struct {
+		job                  *job.Job
+		commandID, clusterID string
+	}
+	cancel struct{ id, user string }
 }
 
-func viewJob(j *job.Job) jobView {
-	v := jobView{
-		ID: j.ID, Name: j.Name, Version: j.Version, User: j.User, Description: j.Description,
-		Error: j.Error, CanceledBy: j.CanceledBy, Status: j.Status,
-		IsSync: j.IsSync, StoreResultSync: j.StoreResultSync,
-		CommandID: j.CommandID, CommandName: j.CommandName, ClusterID: j.ClusterID, ClusterName: j.ClusterName,
-		Tags: sorted(j.Tags), CommandCriteria: sorted(j.CommandCriteria), ClusterCriteria: sorted(j.ClusterCriteria),
-		Attributes: j.JobAttributes,
-	}
-	if j.Context != nil {
-		v.Context = map[string]any(*j.Context)
-	}
-	return v
+func (f *fakeJobs) Insert(_ context.Context, j *job.Job, commandID, clusterID string) error {
+	f.calls = append(f.calls, `Insert`)
+	f.insert.job, f.insert.commandID, f.insert.clusterID = j, commandID, clusterID
+	return f.err
 }
 
-// jobFixture is a command and a cluster for jobs to point at.
+func (f *fakeJobs) Get(context.Context, string) (*job.Job, error) {
+	f.calls = append(f.calls, `Get`)
+	return f.item, f.err
+}
+
+func (f *fakeJobs) GetStatus(context.Context, string) (*job.Job, error) {
+	f.calls = append(f.calls, `GetStatus`)
+	return f.item, f.statusErr
+}
+
+func (f *fakeJobs) List(_ context.Context, q plugin.JobsQuery) (*plugin.JobsPage, error) {
+	f.calls, f.query = append(f.calls, `List`), q
+	return f.page, f.err
+}
+
+func (f *fakeJobs) Cancel(_ context.Context, id, user string) (bool, error) {
+	f.calls = append(f.calls, `Cancel`)
+	f.cancel.id, f.cancel.user = id, user
+	return f.canceled, f.err
+}
+
+func newFakeJobs() (*Heimdall, *fakeJobs) {
+	jobs := &fakeJobs{}
+	return &Heimdall{store: &plugin.Store{Jobs: jobs}}, jobs
+}
+
+var errJobNotFound = fmt.Errorf("%w: job j1", plugin.ErrNotFound)
+
+// TestJobHandlersMapStoreErrors: the store's ErrNotFound is the API's unknown job_id, and any
+// other store error reaches the caller unchanged.
+func TestJobHandlersMapStoreErrors(t *testing.T) {
+
+	ctx := context.Background()
+	req := &jobRequest{ID: `j1`}
+	boom := errors.New(`boom`)
+
+	handlers := []struct {
+		name string
+		call func(h *Heimdall) (any, error)
+	}{
+		{`get`, func(h *Heimdall) (any, error) { return h.getJob(ctx, req) }},
+		{`get status`, func(h *Heimdall) (any, error) { return h.getJobStatus(ctx, req) }},
+	}
+	for _, hd := range handlers {
+		for _, se := range []struct {
+			name string
+			err  error
+			want error
+		}{
+			{`not found`, errJobNotFound, ErrUnknownJobID},
+			{`other`, boom, boom},
+		} {
+			t.Run(hd.name+`/`+se.name, func(t *testing.T) {
+				h, jobs := newFakeJobs()
+				jobs.err, jobs.statusErr = se.err, se.err
+				if _, err := hd.call(h); !errors.Is(err, se.want) {
+					t.Errorf("got error %v, want %v", err, se.want)
+				}
+			})
+		}
+	}
+
+}
+
+// TestCancelJob: a job the store cancels is CANCELING. When there was nothing to cancel, an
+// unknown job is a 404 and a finished one a 409.
+func TestCancelJob(t *testing.T) {
+
+	boom := errors.New(`boom`)
+
+	tests := []struct {
+		name      string
+		canceled  bool
+		err       error // from Cancel
+		statusErr error // from GetStatus
+		wantErr   error
+		wantCalls []string
+	}{
+		{name: `canceled`, canceled: true, wantCalls: []string{`Cancel`}},
+		{name: `finished`, wantErr: ErrJobCancelFailed, wantCalls: []string{`Cancel`, `GetStatus`}},
+		{name: `unknown`, statusErr: errJobNotFound, wantErr: ErrUnknownJobID, wantCalls: []string{`Cancel`, `GetStatus`}},
+		{name: `store fails`, err: boom, wantErr: boom, wantCalls: []string{`Cancel`}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			h, jobs := newFakeJobs()
+			jobs.canceled, jobs.err, jobs.statusErr = tt.canceled, tt.err, tt.statusErr
+			jobs.item = &job.Job{Status: jobStatus.Succeeded}
+
+			got, err := h.cancelJob(context.Background(), &jobRequest{ID: `j1`, User: `carol`})
+			if !errors.Is(err, tt.wantErr) {
+				t.Fatalf("got error %v, want %v", err, tt.wantErr)
+			}
+			if !reflect.DeepEqual(jobs.calls, tt.wantCalls) {
+				t.Errorf("store calls %v, want %v", jobs.calls, tt.wantCalls)
+			}
+			if jobs.cancel.id != `j1` || jobs.cancel.user != `carol` {
+				t.Errorf("canceled %+v, want j1 by carol", jobs.cancel)
+			}
+			if tt.wantErr == nil && got.(*job.Job).Status != jobStatus.Canceling {
+				t.Errorf("returned %+v, want status CANCELING", got)
+			}
+		})
+	}
+
+}
+
+// TestGetJobs turns the query string into the store's query and the page into a resultset. A
+// status list of only unknown names matches nothing, without asking the store; a bad cursor is the
+// client's mistake.
+func TestGetJobs(t *testing.T) {
+
+	listed := []*job.Job{{Object: object.Object{ID: `j1`}}}
+	boom := errors.New(`boom`)
+
+	tests := []struct {
+		name       string
+		filter     jobsFilter
+		page       *plugin.JobsPage
+		storeErr   error
+		wantQuery  plugin.JobsQuery
+		wantResult *resultset
+		wantErr    error
+	}{
+		{
+			name:       `last page`,
+			filter:     jobsFilter{Name: `n%`, Status: `running`},
+			page:       &plugin.JobsPage{Jobs: listed},
+			wantQuery:  plugin.JobsQuery{Name: `n%`, Statuses: []jobStatus.Status{jobStatus.Running}},
+			wantResult: &resultset{Data: listed},
+		},
+		{
+			name:       `more pages`,
+			filter:     jobsFilter{Cursor: `c1`, Limit: `5`},
+			page:       &plugin.JobsPage{Jobs: listed, Next: `c2`},
+			wantQuery:  plugin.JobsQuery{Cursor: `c1`, Limit: 5},
+			wantResult: &resultset{Data: listed, HasMore: true, NextCursor: `c2`},
+		},
+		{name: `only unknown statuses`, filter: jobsFilter{Status: `DONE`}, wantResult: &resultset{}},
+		{name: `bad cursor`, storeErr: fmt.Errorf("%w: garbage", plugin.ErrInvalidCursor), wantErr: ErrInvalidCursor},
+		{name: `store fails`, storeErr: boom, wantErr: boom},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			h, jobs := newFakeJobs()
+			jobs.page, jobs.err = tt.page, tt.storeErr
+
+			got, err := h.getJobs(context.Background(), &tt.filter)
+			if !errors.Is(err, tt.wantErr) {
+				t.Fatalf("got error %v, want %v", err, tt.wantErr)
+			}
+			if tt.wantErr != nil {
+				return
+			}
+			if tt.page == nil && jobs.calls != nil {
+				t.Errorf("store calls %v, want none", jobs.calls)
+			}
+			if tt.page != nil && !reflect.DeepEqual(jobs.query, tt.wantQuery) {
+				t.Errorf("query %+v, want %+v", jobs.query, tt.wantQuery)
+			}
+			if !reflect.DeepEqual(got, tt.wantResult) {
+				t.Errorf("returned %+v, want %+v", got, tt.wantResult)
+			}
+		})
+	}
+
+}
+
+// TestSubmitAsyncJobRecordsIt: an async job is recorded against the command and cluster it
+// resolved to, and returned without running. A job that can't be recorded is an error.
+func TestSubmitAsyncJobRecordsIt(t *testing.T) {
+
+	boom := errors.New(`boom`)
+
+	for _, storeErr := range []error{nil, boom} {
+		t.Run(fmt.Sprint(storeErr), func(t *testing.T) {
+			h, jobs := newFakeJobs()
+			jobs.err = storeErr
+			h.Commands = map[string]*command.Command{`c1`: newCommand(`c1`, status.Active, `alice`, `shell`)}
+			h.Clusters = map[string]*cluster.Cluster{`cl1`: newCluster(`cl1`, status.Active, `alice`)}
+			h.Commands[`c1`].Tags, h.Commands[`c1`].ClusterTags = tags(`type:shell`), tags(`type:local`)
+			h.Clusters[`cl1`].Tags = tags(`type:local`)
+
+			j := &job.Job{
+				Object:          object.Object{Name: `j`, Version: `1`, User: `alice`, Context: &heimdallContext.Context{}},
+				CommandCriteria: tags(`type:shell`),
+				ClusterCriteria: tags(`type:local`),
+			}
+			got, err := h.submitJob(context.Background(), j)
+			if !errors.Is(err, storeErr) {
+				t.Fatalf("got error %v, want %v", err, storeErr)
+			}
+			if i := jobs.insert; i.job != j || i.commandID != `c1` || i.clusterID != `cl1` {
+				t.Errorf("inserted %p on %s/%s, want %p on c1/cl1", i.job, i.commandID, i.clusterID, j)
+			}
+			if storeErr == nil && (got != j || j.IsSync) {
+				t.Errorf("returned %v (sync %v), want the async job", got, j.IsSync)
+			}
+		})
+	}
+
+}
+
+// jobFixture is a command and a cluster for jobs to point at, in the test database. It serves the
+// tests of what heimdall still does with SQL; the rest is tested in the store's package.
 type jobFixture struct {
 	h       *Heimdall
 	command string // id, which is also its name
@@ -58,44 +265,29 @@ func newJobFixture(t *testing.T) *jobFixture {
 	return f
 }
 
-// newJob builds a job as submitJob hands it to insertJob: Job.Init always adds an `_id:` tag
-// (tags and criteria are mandatory: see TestMissingRoutingTagsReturn400).
-func (f *jobFixture) newJob(id string, s jobStatus.Status, user string, jobTags ...string) *job.Job {
-	return &job.Job{
-		Object: object.Object{
-			ID: id, Name: id, Version: `1`, User: user, Description: `a job`,
-			Tags:    tags(append(jobTags, `_id:`+id)...),
-			Context: &heimdallContext.Context{`query`: `select 1`},
-		},
-		Status:          s,
+// insert stores a new async job and returns it as the store reads it back.
+func (f *jobFixture) insert(t *testing.T, id string) *job.Job {
+	t.Helper()
+	ctx := context.Background()
+	j := &job.Job{
+		Object:          object.Object{ID: id, Name: id, Version: `1`, User: `alice`, Tags: tags(`_id:` + id)},
+		Status:          jobStatus.New,
 		CommandCriteria: tags(`type:shell`),
 		ClusterCriteria: tags(`type:local`),
 	}
-}
-
-// insert stores j and returns it as getJob reads it back.
-func (f *jobFixture) insert(t *testing.T, j *job.Job) *job.Job {
-	t.Helper()
-	if _, err := f.h.insertJob(j, f.cluster, f.command); err != nil {
+	if err := f.h.store.Jobs.Insert(ctx, j, f.command, f.cluster); err != nil {
 		t.Fatal(err)
 	}
-	return f.get(t, j.ID)
+	return f.get(t, id)
 }
 
 func (f *jobFixture) get(t *testing.T, id string) *job.Job {
 	t.Helper()
-	got, err := f.h.getJob(context.Background(), &jobRequest{ID: id})
+	got, err := f.h.store.Jobs.Get(context.Background(), id)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return got.(*job.Job)
-}
-
-// want is what getJob returns for j: j plus the command and cluster it was stored against.
-func (f *jobFixture) want(j *job.Job) jobView {
-	v := viewJob(j)
-	v.CommandID, v.CommandName, v.ClusterID, v.ClusterName = f.command, f.command, f.cluster, f.cluster
-	return v
+	return got
 }
 
 func (f *jobFixture) hasActiveRow(t *testing.T, systemID int64) bool {
@@ -116,44 +308,13 @@ func (f *jobFixture) hasActiveRow(t *testing.T, systemID int64) bool {
 	return n > 0
 }
 
-// TestJobInsert stores a job and reads it back with its context (secrets included), tags and
-// criteria. Async jobs also get an active_jobs row for an agent to claim; sync jobs don't.
-func TestJobInsert(t *testing.T) {
-	f := newJobFixture(t)
-
-	for _, isSync := range []bool{false, true} {
-		name := map[bool]string{false: `async`, true: `sync`}[isSync]
-		t.Run(name, func(t *testing.T) {
-			j := f.newJob(uniqueID(`job`), jobStatus.New, `alice`, `a`, `b`)
-			j.IsSync, j.StoreResultSync = isSync, true
-			j.Context = &heimdallContext.Context{`password`: `s3cret`, `nested`: map[string]any{`token`: `t0k`}}
-
-			got := f.insert(t, j)
-			if !reflect.DeepEqual(viewJob(got), f.want(j)) {
-				t.Errorf("got %+v, want %+v", viewJob(got), f.want(j))
-			}
-			if active := f.hasActiveRow(t, got.SystemID); active == isSync {
-				t.Errorf("active_jobs row: %v, want %v", active, !isSync)
-			}
-		})
-	}
-}
-
 // TestJobStatusUpdate records an async job's outcome: status, error (cut to the column's 1024
 // characters) and attributes, and releases its active_jobs row. A later update without
 // attributes keeps the ones already stored.
 func TestJobStatusUpdate(t *testing.T) {
 	f := newJobFixture(t)
-	ctx := context.Background()
 
-	j := f.insert(t, f.newJob(uniqueID(`job`), jobStatus.New, `alice`))
-	res, err := f.h.getJobStatus(ctx, &jobRequest{ID: j.ID})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if s := res.(*job.Job); s.Status != jobStatus.New || s.User != `alice` {
-		t.Errorf("status before update: %v by %s, want %v by alice", s.Status, s.User, jobStatus.New)
-	}
+	j := f.insert(t, uniqueID(`job`))
 
 	attributes := map[string]job.Attribute{`log`: {Kind: job.AttributeKindLink, Value: `https://example.com/log`}}
 	j.Status, j.Error, j.JobAttributes = jobStatus.Failed, strings.Repeat(`e`, 2000), attributes
@@ -177,217 +338,6 @@ func TestJobStatusUpdate(t *testing.T) {
 	}
 	if got := f.get(t, j.ID); !reflect.DeepEqual(got.JobAttributes, attributes) {
 		t.Errorf("attributes after an update without any: %v, want %v kept", got.JobAttributes, attributes)
-	}
-}
-
-// TestJobCancel moves unfinished jobs to CANCELING and records who asked. Finished jobs are
-// left as they are.
-func TestJobCancel(t *testing.T) {
-	f := newJobFixture(t)
-	ctx := context.Background()
-
-	tests := []struct {
-		name       string
-		from       jobStatus.Status
-		cancelable bool
-	}{
-		{`NEW`, jobStatus.New, true},
-		{`ACCEPTED`, jobStatus.Accepted, true},
-		{`RUNNING`, jobStatus.Running, true},
-		{`CANCELING`, jobStatus.Canceling, true},
-		{`FAILED`, jobStatus.Failed, false},
-		{`KILLED`, jobStatus.Killed, false},
-		{`SUCCEEDED`, jobStatus.Succeeded, false},
-		{`CANCELED`, jobStatus.Canceled, false},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			j := f.insert(t, f.newJob(uniqueID(`job`), tt.from, `alice`))
-
-			_, err := f.h.cancelJob(ctx, &jobRequest{ID: j.ID, User: `carol`})
-			want := viewJob(j)
-			if tt.cancelable {
-				if err != nil {
-					t.Fatal(err)
-				}
-				want.Status, want.CanceledBy = jobStatus.Canceling, `carol`
-			} else if !errors.Is(err, ErrJobCancelFailed) {
-				t.Errorf("got error %v, want %v", err, ErrJobCancelFailed)
-			}
-
-			if got := viewJob(f.get(t, j.ID)); !reflect.DeepEqual(got, want) {
-				t.Errorf("after cancel: got %+v, want %+v", got, want)
-			}
-		})
-	}
-}
-
-func TestJobUnknownID(t *testing.T) {
-	h := newDAL(t)
-	ctx := context.Background()
-	unknown := &jobRequest{ID: uniqueID(`missing`), User: `bob`}
-
-	tests := []struct {
-		name string
-		call func() (any, error)
-		want error
-	}{
-		{`get`, func() (any, error) { return h.getJob(ctx, unknown) }, ErrUnknownJobID},
-		{`get status`, func() (any, error) { return h.getJobStatus(ctx, unknown) }, ErrUnknownJobID},
-		{`cancel`, func() (any, error) { return h.cancelJob(ctx, unknown) }, ErrUnknownJobID},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			if _, err := tt.call(); !errors.Is(err, tt.want) {
-				t.Errorf("got error %v, want %v", err, tt.want)
-			}
-		})
-	}
-}
-
-// listJobIDs runs getJobs and returns the ids it lists without prefix, and the resultset.
-func listJobIDs(t *testing.T, h *Heimdall, prefix string, filter database.Filter) ([]string, *resultset) {
-	t.Helper()
-	filter[`name`] = prefix + `-%`
-	res, err := h.getJobs(context.Background(), &filter)
-	if err != nil {
-		t.Fatal(err)
-	}
-	rs := res.(*resultset)
-	var ids []string
-	for _, j := range rs.Data.([]*job.Job) {
-		ids = append(ids, strings.TrimPrefix(j.ID, prefix+`-`))
-	}
-	return ids, rs
-}
-
-// TestJobListFilters lists three jobs under a prefix no other test uses. Tag filters must all
-// match (AND).
-func TestJobListFilters(t *testing.T) {
-	f := newJobFixture(t)
-	prefix := uniqueID(`ls`)
-
-	f.insert(t, f.newJob(prefix+`-a`, jobStatus.New, `alice`, `t1`, `t2`))
-	f.insert(t, f.newJob(prefix+`-b`, jobStatus.Running, `bob`, `t1`))
-	f.insert(t, f.newJob(prefix+`-c`, jobStatus.Succeeded, `alice`, `t2`))
-
-	tests := []struct {
-		name   string
-		filter database.Filter
-		want   []string // newest first
-	}{
-		{`name only`, database.Filter{}, []string{`c`, `b`, `a`}},
-		{`status list`, database.Filter{`status`: `NEW,RUNNING`}, []string{`b`, `a`}},
-		{`username`, database.Filter{`username`: `bob`}, []string{`b`}},
-		{`one tag`, database.Filter{`tags`: `t1`}, []string{`b`, `a`}},
-		{`all tags must match`, database.Filter{`tags`: `t1,t2`}, []string{`a`}},
-		{`command`, database.Filter{`command`: f.command}, []string{`c`, `b`, `a`}},
-		{`cluster`, database.Filter{`cluster`: f.cluster}, []string{`c`, `b`, `a`}},
-		{`other command`, database.Filter{`command`: uniqueID(`none`)}, nil},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			if ids, _ := listJobIDs(t, f.h, prefix, tt.filter); !reflect.DeepEqual(ids, tt.want) {
-				t.Errorf("got %v, want %v", ids, tt.want)
-			}
-		})
-	}
-}
-
-// TestJobListPaging walks every page for each sort and checks that every job is listed exactly
-// once, in order. created_at is set so that rows tie on it, which the system_job_id tiebreaker
-// must resolve across page boundaries.
-func TestJobListPaging(t *testing.T) {
-	f := newJobFixture(t)
-	prefix := uniqueID(`pg`)
-
-	type row struct {
-		id        string
-		systemID  int64
-		createdAt int
-	}
-	var rows []row
-	for i, createdAt := range []int{100, 100, 100, 200, 200, 300, 300} {
-		id := string(rune('a' + i))
-		j := f.insert(t, f.newJob(prefix+`-`+id, jobStatus.New, `alice`))
-		rows = append(rows, row{id: id, systemID: j.SystemID, createdAt: createdAt})
-	}
-	sess, err := f.h.Database.NewSession(false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer sess.Close()
-	for _, r := range rows {
-		if _, err := sess.Exec(`update jobs set created_at = $1 where system_job_id = $2`, r.createdAt, r.systemID); err != nil {
-			t.Fatal(err)
-		}
-	}
-
-	// expected order: sort key, then system_job_id in the same direction
-	order := func(key func(row) int64, desc bool) []string {
-		s := slices.Clone(rows)
-		slices.SortFunc(s, func(a, b row) int {
-			c := key(a) - key(b)
-			if c == 0 {
-				c = a.systemID - b.systemID
-			}
-			if desc {
-				c = -c
-			}
-			return int(c)
-		})
-		var ids []string
-		for _, r := range s {
-			ids = append(ids, r.id)
-		}
-		return ids
-	}
-	bySystemID := func(r row) int64 { return r.systemID }
-	byCreatedAt := func(r row) int64 { return int64(r.createdAt) }
-	byID := func(r row) int64 { return int64(r.id[0]) } // ids are single letters, so this orders them
-
-	tests := []struct {
-		name    string
-		orderBy string
-		asc     bool
-		want    []string
-	}{
-		{`default`, ``, false, order(bySystemID, true)},
-		{`default asc`, ``, true, order(bySystemID, false)},
-		{`id desc`, `id`, false, order(byID, true)},
-		{`id asc`, `id`, true, order(byID, false)},
-		{`created_at desc`, `created_at`, false, order(byCreatedAt, true)},
-		{`created_at asc`, `created_at`, true, order(byCreatedAt, false)},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			var got []string
-			cursor := ``
-			for page := 0; ; page++ {
-				if page == len(rows) {
-					t.Fatalf("still paging after %d pages: %v", page, got)
-				}
-				filter := database.Filter{`limit`: `3`, `order_by`: tt.orderBy}
-				if tt.asc {
-					filter[`direction`] = `asc`
-				}
-				if cursor != `` {
-					filter[`cursor`] = cursor
-				}
-				ids, rs := listJobIDs(t, f.h, prefix, filter)
-				got = append(got, ids...)
-				if !rs.HasMore {
-					if rs.NextCursor != `` {
-						t.Errorf("last page has a cursor: %q", rs.NextCursor)
-					}
-					break
-				}
-				cursor = rs.NextCursor
-			}
-			if !reflect.DeepEqual(got, tt.want) {
-				t.Errorf("got %v, want %v", got, tt.want)
-			}
-		})
 	}
 }
 

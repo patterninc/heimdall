@@ -64,9 +64,9 @@ func (h *Heimdall) updateClusterStatus(ctx context.Context, c *cluster.Cluster) 
 
 func (h *Heimdall) getClusters(ctx context.Context, f *catalogFilter) (any, error) {
 
-	q, err := f.query()
-	if err != nil {
-		return nil, err
+	q, ok := f.query()
+	if !ok {
+		return &resultset{}, nil
 	}
 
 	result, err := h.store.Clusters.List(ctx, q)

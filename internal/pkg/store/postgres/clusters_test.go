@@ -62,7 +62,7 @@ func mustUpsertCluster(t *testing.T, s plugin.ClusterStore, c *cluster.Cluster) 
 // TestClusterUpsert inserts a cluster, then upserts it with every field changed: the row is updated
 // in place, and tags are replaced, not appended. (The version used to be left out of the update.)
 func TestClusterUpsert(t *testing.T) {
-	s := newStore(t).Clusters()
+	s := openStore(t).Clusters()
 	id := uniqueID(`cl`)
 
 	first := newCluster(id, status.Active, `alice`)
@@ -92,7 +92,7 @@ func TestClusterUpsert(t *testing.T) {
 // TestClusterContextKeepsSecrets checks that sensitive context values are stored and read back
 // as is: only API responses and `heimdall print` redact them, and plugins need the real values.
 func TestClusterContextKeepsSecrets(t *testing.T) {
-	s := newStore(t).Clusters()
+	s := openStore(t).Clusters()
 
 	c := newCluster(uniqueID(`cl`), status.Active, `alice`)
 	c.Context = &heimdallContext.Context{
@@ -108,7 +108,7 @@ func TestClusterContextKeepsSecrets(t *testing.T) {
 
 // TestClusterSetStatus changes a cluster's status and records who changed it.
 func TestClusterSetStatus(t *testing.T) {
-	s := newStore(t).Clusters()
+	s := openStore(t).Clusters()
 	id := uniqueID(`cl`)
 	mustUpsertCluster(t, s, newCluster(id, status.Active, `alice`))
 
@@ -135,7 +135,7 @@ func TestClusterSetStatus(t *testing.T) {
 }
 
 func TestClusterUnknownID(t *testing.T) {
-	s := newStore(t).Clusters()
+	s := openStore(t).Clusters()
 	ctx := context.Background()
 	id := uniqueID(`missing`)
 
@@ -159,7 +159,7 @@ func TestClusterUnknownID(t *testing.T) {
 // TestClusterList lists three clusters under a prefix no other test uses. Results are newest
 // first and carry their tags. Clusters have no plugin, so a plugin filter is ignored.
 func TestClusterList(t *testing.T) {
-	s := newStore(t).Clusters()
+	s := openStore(t).Clusters()
 	prefix := uniqueID(`ls`)
 
 	created := map[string]*cluster.Cluster{}
