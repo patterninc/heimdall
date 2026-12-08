@@ -56,12 +56,12 @@ var (
 	cancelJobMethod    = telemetry.NewMethod("db_connection", "cancel_job")
 )
 
-// jobStore keeps jobs: plugin.JobStore. The janitor's methods move here in the next commit;
-// until then the embedded interface is nil, and nothing calls them.
+// jobStore keeps jobs: plugin.JobStore.
 type jobStore struct {
-	plugin.JobStore
 	db *database.Database
 }
+
+var _ plugin.JobStore = (*jobStore)(nil)
 
 func (s *jobStore) Insert(ctx context.Context, j *job.Job, commandID, clusterID string) error {
 

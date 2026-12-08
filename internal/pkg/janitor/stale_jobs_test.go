@@ -7,8 +7,8 @@ import (
 	"testing"
 
 	"github.com/patterninc/heimdall/internal/pkg/database"
+	"github.com/patterninc/heimdall/internal/pkg/store/postgres"
 	"github.com/patterninc/heimdall/pkg/object/cluster"
-	"github.com/patterninc/heimdall/pkg/object/job"
 	jobStatus "github.com/patterninc/heimdall/pkg/object/job/status"
 	"github.com/patterninc/heimdall/pkg/plugin"
 	"github.com/patterninc/heimdall/test/pkg/testdb"
@@ -47,15 +47,18 @@ func (f forbiddenCleanup) Cleanup(_ context.Context, jobID string, _ *cluster.Cl
 	return nil
 }
 
-// TestStaleJobs runs the janitor's claim, Cleanup and finalize steps until nothing is left to act on,
-// inside a transaction that is rolled back. It runs under `make test-integration` (see testdb).
+// TestStaleJobs runs the janitor against the Postgres store until nothing is left to act on: its
+// policy and the store's claims together. It runs under `make test-integration` (see testdb); the
+// rows are committed, in this test binary's own schema, and deleted when the test ends.
 func TestStaleJobs(t *testing.T) {
 
-	sess, err := testdb.Open(t).NewSession(true)
+	db := testdb.Open(t)
+	sess, err := db.NewSession(false)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer sess.Close()
+	t.Cleanup(func() { deleteTestRows(t, db) })
 
 	const (
 		resumable = `janitor-test-resumable`
@@ -128,21 +131,11 @@ func TestStaleJobs(t *testing.T) {
 	}
 
 	handlers := map[string]plugin.Handler{resumable: resumer{}, plain: handler{}, failing: failingCleanup{}, forbidden: forbiddenCleanup{t: t}}
-	j := &Janitor{StaleJob: 45, AWOLTimeout: 3600, commandHandlers: handlers, agentName: thisJanitor}
+	j := &Janitor{jobs: postgres.New(db).Jobs(), StaleJob: 45, AWOLTimeout: 3600, commandHandlers: handlers, agentName: thisJanitor}
 	// the worker loops without sleeping while it finds jobs, so every job it finds must be acted on
-	for pass := 0; ; pass++ {
+	for pass := 0; j.worker(); pass++ {
 		if pass == 20 {
 			t.Fatal("janitor keeps finding jobs it already acted on")
-		}
-		jobs, found, err := j.claim(sess)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !found {
-			break
-		}
-		if err := j.finalize(sess, j.cleanupAll(jobs)); err != nil {
-			t.Fatal(err)
 		}
 	}
 
@@ -175,7 +168,7 @@ func jobState(t *testing.T, sess *database.Session, jobID string) (status jobSta
 	}
 
 	switch {
-	case hasRow && routine == routineCleanup:
+	case hasRow && routine == 2: // CLEANUP
 		lease = cleaning
 	case hasRow && hasAgent:
 		lease = claimed
@@ -191,69 +184,31 @@ func jobState(t *testing.T, sess *database.Session, jobID string) (status jobSta
 
 }
 
-// finalize ends only jobs the janitor still holds, from their status at that moment.
-func TestFinalize(t *testing.T) {
-
-	sess, err := testdb.Open(t).NewSession(true)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer sess.Close()
-
-	const command = `janitor-test-finalize`
-	mustExec(t, sess, `insert into commands (command_status_id, command_id, command_name, command_version, command_plugin, username, is_sync) values (1, $1, $1, '1', 'test', 'test', false)`, command)
-	mustExec(t, sess, `insert into clusters (cluster_status_id, cluster_id, cluster_name, cluster_version, username) values (1, $1, $1, '1', 'test')`, command)
-
-	tests := []struct {
-		name       string
-		status     jobStatus.Status // when finalize runs
-		holder     string           // agent name on the job's CLEANUP row; empty for no row
-		wantStatus jobStatus.Status
-		wantLease  string
-	}{
-		{`running job is failed`, jobStatus.Running, thisJanitor, jobStatus.Failed, noRow},
-		{`job canceled while it was cleaned up is canceled`, jobStatus.Canceling, thisJanitor, jobStatus.Canceled, noRow},
-		{`job its agent finished meanwhile is left alone`, jobStatus.Succeeded, ``, jobStatus.Succeeded, noRow},
-		{`job another janitor took over is left alone`, jobStatus.Running, otherJanitor, jobStatus.Running, cleaning},
-	}
-
-	j := &Janitor{agentName: thisJanitor}
-	jobID := func(i int) string { return fmt.Sprintf("janitor-test-finalize-%d", i) }
-	jobs := make([]*reapJob, 0, len(tests))
-	for i, tt := range tests {
-		systemID, err := sess.InsertRow(`insert into jobs (job_command_id, job_cluster_id, job_status_id, job_id, job_name, job_version, username, is_sync)
-			select cm.system_command_id, cl.system_cluster_id, $2, $3, 'test', '1', 'test', false
-			from commands cm, clusters cl where cm.command_id = $1 and cl.cluster_id = $1
-			returning system_job_id`, command, tt.status, jobID(i))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if tt.holder != `` {
-			mustExec(t, sess, `insert into active_jobs (system_job_id, agent_name, last_heartbeat, routine_type_id, attempt_count) values ($1, $2, extract(epoch from now())::int, 2, 1)`, systemID, tt.holder)
-		}
-		jb := &reapJob{Job: &job.Job{}}
-		jb.SystemID, jb.ID = systemID, jobID(i)
-		jobs = append(jobs, jb)
-	}
-
-	if err := j.finalize(sess, jobs); err != nil {
-		t.Fatal(err)
-	}
-
-	for i, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			status, lease, _ := jobState(t, sess, jobID(i))
-			if status != tt.wantStatus || lease != tt.wantLease {
-				t.Errorf("got status %v, lease %s; want status %v, lease %s", status, lease, tt.wantStatus, tt.wantLease)
-			}
-		})
-	}
-
-}
-
 func mustExec(t *testing.T, sess *database.Session, query string, args ...any) {
 	t.Helper()
 	if _, err := sess.Exec(query, args...); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// deleteTestRows deletes every job, command and cluster the janitor tests committed: the
+// janitor-test- prefix marks them.
+func deleteTestRows(t *testing.T, db *database.Database) {
+	t.Helper()
+	sess, err := db.NewSession(false)
+	if err != nil {
+		t.Error(err)
+		return
+	}
+	defer sess.Close()
+	for _, q := range []string{
+		`delete from active_jobs where system_job_id in (select system_job_id from jobs where job_id like 'janitor-test-%')`,
+		`delete from jobs where job_id like 'janitor-test-%'`,
+		`delete from commands where command_id like 'janitor-test-%'`,
+		`delete from clusters where cluster_id like 'janitor-test-%'`,
+	} {
+		if _, err := sess.Exec(q); err != nil {
+			t.Error(err)
+		}
 	}
 }

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/patterninc/heimdall/internal/pkg/database"
+	"github.com/patterninc/heimdall/internal/pkg/store/postgres"
 	"github.com/patterninc/heimdall/pkg/object/cluster"
 	"github.com/patterninc/heimdall/pkg/plugin"
 	"github.com/patterninc/heimdall/test/pkg/testdb"
@@ -88,10 +89,10 @@ func TestReapHoldsNoTransactionDuringCleanup(t *testing.T) {
 	systemJobID := reapFixture(t, db, name)
 
 	cleanup := blockingCleanup{called: &atomic.Bool{}, started: make(chan struct{}, 1), release: make(chan struct{})}
-	j := &Janitor{db: db, StaleJob: 45, AWOLTimeout: 3600, commandHandlers: map[string]plugin.Handler{name: cleanup}, agentName: thisJanitor}
+	j := &Janitor{jobs: postgres.New(db).Jobs(), StaleJob: 45, AWOLTimeout: 3600, commandHandlers: map[string]plugin.Handler{name: cleanup}, agentName: thisJanitor}
 
-	// other packages' tests leave jobs for the janitor in the shared database, and it reaps the
-	// oldest first: keep reaping until it reaches this one
+	// other tests in this package may leave jobs for the janitor, and it reaps the oldest first:
+	// keep reaping until it reaches this one
 	reaped := make(chan bool, 1)
 	go func() {
 		for {
