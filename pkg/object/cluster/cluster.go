@@ -1,24 +1,30 @@
 package cluster
 
 import (
+	"context"
 	"fmt"
 
 	"github.com/patterninc/heimdall/pkg/object"
 	"github.com/patterninc/heimdall/pkg/object/job"
 	"github.com/patterninc/heimdall/pkg/object/status"
-	"github.com/patterninc/heimdall/pkg/rbac"
 )
 
 var (
 	ErrClusterIDsAreNotUnique = fmt.Errorf(`cluster IDs are not unique`)
 )
 
+// AccessChecker is one of the cluster's rbacs, built: it decides whether a user's query may run on
+// the cluster. It's plugin.AccessChecker, declared here because package plugin imports this one.
+type AccessChecker interface {
+	HasAccess(ctx context.Context, user, query string) (bool, error)
+}
+
 type Cluster struct {
 	object.Object `yaml:",inline" json:",inline"`
 	Status        status.Status            `yaml:"status,omitempty" json:"status,omitempty"`
 	HealthCheck   bool                     `yaml:"health_check,omitempty" json:"health_check,omitempty"`
 	RBACNames     []string                 `yaml:"rbacs,omitempty" json:"rbacs,omitempty"`
-	RBACs         []rbac.RBAC              `yaml:"-" json:"-"`
+	RBACs         []AccessChecker          `yaml:"-" json:"-"` // set at build, from RBACNames
 	Attributes    map[string]job.Attribute `yaml:"attributes,omitempty" json:"attributes,omitempty"`
 }
 

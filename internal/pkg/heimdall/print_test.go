@@ -1,6 +1,7 @@
 package heimdall
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -14,10 +15,11 @@ const (
 	printContextPassword = `ctx-secret-pw`
 	printCustomSecret    = `custom-secret-value`
 	printDSNPassword     = `dsn-secret-pw`
+	printRangerPassword  = `ranger-secret-pw`
 )
 
 // printConfig has no commands or identity: print loads no plugins anyway (see
-// TestPrintLoadsNoPlugins). The store is only configured, never connected to.
+// TestPrintLoadsNoPlugins). The store is only configured, never connected to, and Ranger never synced.
 const printConfig = `
 plugin_directory: %PLUGINS%
 sensitive_context_keys:
@@ -35,6 +37,14 @@ clusters:
       printtest_api_secret: ` + printCustomSecret + `
     tags:
       - type:print
+rbacs:
+  - name: lake
+    plugin: ranger
+    context:
+      client:
+        endpoint: https://ranger.local
+        username: svc-heimdall
+        password: ` + printRangerPassword + `
 `
 
 // runPrint writes printConfig to a temp file and returns the stdout of `heimdall print`.
@@ -72,6 +82,11 @@ func TestPrintRoundTrips(t *testing.T) {
 			Version string         `yaml:"version"`
 			Context map[string]any `yaml:"context"`
 		} `yaml:"clusters"`
+		RBACs []struct {
+			Name    string         `yaml:"name"`
+			Plugin  string         `yaml:"plugin"`
+			Context map[string]any `yaml:"context"`
+		} `yaml:"rbacs"`
 	}
 	out := runPrint(t)
 	if err := yaml.Unmarshal([]byte(out), &got); err != nil {
@@ -88,18 +103,24 @@ func TestPrintRoundTrips(t *testing.T) {
 	if !found || cl.Version != `0.0.1` || cl.Context[`host`] != `db.local` {
 		t.Errorf("clusters = %+v, want print-cluster-0.0.1 with version 0.0.1 and context host db.local", got.Clusters)
 	}
+	if len(got.RBACs) != 1 || got.RBACs[0].Name != `lake` || got.RBACs[0].Plugin != `ranger` ||
+		!strings.Contains(fmt.Sprint(got.RBACs[0].Context), `svc-heimdall`) {
+		t.Errorf("rbacs = %+v, want lake on ranger, its client username still visible", got.RBACs)
+	}
 }
 
 // `heimdall print` redacts secrets the way the JSON API does. print is yaml.Marshal of the loaded
 // config, and only Context's JSON form used to redact, so context passwords, custom
 // sensitive_context_keys values and the store's database password printed in plain text: into terminals,
-// CI logs and support threads. (The Ranger client password is covered in package ranger.)
+// CI logs and support threads. An rbac's context is redacted at any depth, such as Ranger's
+// client.password.
 func TestPrintRedactsSecrets(t *testing.T) {
 	out := runPrint(t)
 	for name, secret := range map[string]string{
 		`context password`:             printContextPassword,
 		`sensitive_context_keys value`: printCustomSecret,
 		`store database password`:      printDSNPassword,
+		`ranger client password`:       printRangerPassword,
 	} {
 		if strings.Contains(out, secret) {
 			t.Errorf("print output contains the %s (%q)", name, secret)

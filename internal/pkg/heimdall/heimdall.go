@@ -23,17 +23,18 @@ import (
 
 	"github.com/patterninc/heimdall/internal/pkg/janitor"
 	"github.com/patterninc/heimdall/internal/pkg/pool"
-	"github.com/patterninc/heimdall/internal/pkg/rbac"
 	"github.com/patterninc/heimdall/internal/pkg/server"
 	heimdallContext "github.com/patterninc/heimdall/pkg/context"
 	"github.com/patterninc/heimdall/pkg/object/cluster"
 	"github.com/patterninc/heimdall/pkg/object/command"
 	"github.com/patterninc/heimdall/pkg/object/job"
 	"github.com/patterninc/heimdall/pkg/plugin"
-	rbacI "github.com/patterninc/heimdall/pkg/rbac"
 )
 
-var errStoreRequired = errors.New(`store: is required`)
+var (
+	errStoreRequired      = errors.New(`store: is required`)
+	errRBACNamesNotUnique = errors.New(`rbac names are not unique`)
+)
 
 const (
 	defaultJobsDirectory     = `/tmp/heimdall`
@@ -64,7 +65,7 @@ type Heimdall struct {
 	Server               *server.Server       `yaml:"server,omitempty" json:"server,omitempty"`
 	Commands             command.Commands     `yaml:"commands,omitempty" json:"commands,omitempty"`
 	Clusters             cluster.Clusters     `yaml:"clusters,omitempty" json:"clusters,omitempty"`
-	RBACs                rbac.RBACs           `yaml:"rbacs,omitempty" json:"rbacs,omitempty"`
+	RBACs                []*plugin.RBAC       `yaml:"rbacs,omitempty" json:"rbacs,omitempty"`
 	JobsDirectory        string               `yaml:"jobs_directory,omitempty" json:"jobs_directory,omitempty"`
 	ArchiveDirectory     string               `yaml:"archive_directory,omitempty" json:"archive_directory,omitempty"`
 	ResultDirectory      string               `yaml:"result_directory,omitempty" json:"result_directory,omitempty"`
@@ -108,7 +109,8 @@ func New(plugins ...plugin.Plugin) *Heimdall {
 //   - validate: defaults and catalog checks, no I/O. `heimdall print` stops here; `heimdall
 //     validate` also resolves plugin references and checks that their settings decode, without
 //     calling any plugin's Init.
-//   - build: builds plugins, runs RBAC Init (Ranger syncs over the network), wires command handlers.
+//   - build: builds plugins (an rbac plugin's Init may do I/O: Ranger syncs over the network) and
+//     wires command handlers and clusters' rbacs.
 //   - start: catalog, janitor, pool and the API.
 
 // validate applies defaults and checks commands and clusters. It does no I/O.
@@ -148,6 +150,32 @@ func (h *Heimdall) validate() error {
 		}
 	}
 
+	return h.validateRBACs()
+
+}
+
+// validateRBACs checks that every rbac has a unique name and that every rbac a cluster lists exists.
+func (h *Heimdall) validateRBACs() error {
+
+	names := make(map[string]bool, len(h.RBACs))
+	for i, r := range h.RBACs {
+		if r.Name == `` {
+			return fmt.Errorf("rbacs[%d]: %w", i, plugin.ErrRBACNameRequired)
+		}
+		if names[r.Name] {
+			return fmt.Errorf("rbac %s: %w", r.Name, errRBACNamesNotUnique)
+		}
+		names[r.Name] = true
+	}
+
+	for _, c := range h.Clusters {
+		for _, name := range c.RBACNames {
+			if !names[name] {
+				return fmt.Errorf("cluster %s: unknown rbac %q", c.ID, name)
+			}
+		}
+	}
+
 	return nil
 
 }
@@ -183,11 +211,17 @@ func (h *Heimdall) resolvePlugins() (*plugin.Registry, error) {
 		}
 	}
 
+	for _, r := range h.RBACs {
+		if err := r.Resolve(plugins); err != nil {
+			return nil, fmt.Errorf("rbac %s: %w", r.Name, err)
+		}
+	}
+
 	return plugins, nil
 
 }
 
-// build constructs everything the server runs with: plugins, RBACs and command handlers.
+// build constructs everything the server runs with: plugins, rbacs and command handlers.
 func (h *Heimdall) build() error {
 
 	// let's set the agent name
@@ -212,12 +246,12 @@ func (h *Heimdall) build() error {
 		}
 	}
 
-	rbacsByName := map[string]rbacI.RBAC{}
-	for rbacName, r := range h.RBACs {
-		if err := r.Init(); err != nil {
-			return fmt.Errorf("failed to init rbac %s: %w", rbacName, err)
+	rbacsByName := make(map[string]*plugin.RBAC, len(h.RBACs))
+	for _, r := range h.RBACs {
+		if err := r.Build(plugins); err != nil {
+			return fmt.Errorf("rbac %s: %w", r.Name, err)
 		}
-		rbacsByName[rbacName] = r
+		rbacsByName[r.Name] = r
 	}
 
 	// set command handlers (resolvePlugins checked every plugin exists)
@@ -230,14 +264,11 @@ func (h *Heimdall) build() error {
 		h.commandHandlers[c.ID] = handler
 	}
 
-	// set RBACs for each cluster
+	// set each cluster's rbacs (validate checked every name exists)
 	for _, c := range h.Clusters {
-		for _, rbacName := range c.RBACNames {
-			r, found := rbacsByName[rbacName]
-			if !found {
-				return fmt.Errorf("failed to find rbac %s for cluster %s", rbacName, c.Name)
-			}
-			c.RBACs = append(c.RBACs, r)
+		c.RBACs = nil
+		for _, name := range c.RBACNames {
+			c.RBACs = append(c.RBACs, rbacsByName[name])
 		}
 	}
 

@@ -60,7 +60,7 @@ func (t *commandContext) Execute(ctx context.Context, r *plugin.Runtime, j *job.
 	}
 	jobCtx.Query = normalizeTrinoQuery(jobCtx.Query)
 
-	if !canQueryBeExecuted(jobCtx.Query, j.User, j.ID, c) {
+	if !canQueryBeExecuted(ctx, jobCtx.Query, j.User, j.ID, c) {
 		log.Printf("user %s is not allowed to run the query", j.User)
 		// this code will be enabled in prod after some testing
 	}
@@ -125,14 +125,14 @@ func (t *commandContext) Cleanup(ctx context.Context, jobID string, c *cluster.C
 	return nil
 }
 
-func canQueryBeExecuted(query, user, id string, c *cluster.Cluster) bool {
+func canQueryBeExecuted(ctx context.Context, query, user, id string, c *cluster.Cluster) bool {
 	defer canBeExecutedMethod.RecordLatency(time.Now())
 	if query == `` {
 		return false
 	}
 
 	for _, rbac := range c.RBACs {
-		allowed, err := rbac.HasAccess(user, query)
+		allowed, err := rbac.HasAccess(ctx, user, query)
 		if err != nil {
 			err = fmt.Errorf("error checking an access for user %s and jobID %s cause: %w", user, id, err)
 			canBeExecutedMethod.LogAndCountError(err)

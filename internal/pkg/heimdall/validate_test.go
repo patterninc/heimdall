@@ -10,6 +10,7 @@ import (
 
 	"github.com/patterninc/heimdall/internal/pkg/identity/header"
 	"github.com/patterninc/heimdall/internal/pkg/object/command/ping"
+	"github.com/patterninc/heimdall/internal/pkg/rbac/ranger"
 	"github.com/patterninc/heimdall/internal/pkg/store/postgres"
 	"github.com/patterninc/heimdall/pkg/object"
 	"github.com/patterninc/heimdall/pkg/plugin"
@@ -140,22 +141,71 @@ commands:
 	}
 }
 
-// validate doesn't build anything: no plugin constructors, no RBAC Init. Ranger's Init syncs over
+// validate doesn't build anything: no plugin constructors, no rbac Init. Ranger's Init syncs over
 // the network, so an unreachable Ranger must not fail validation.
 func TestValidateDoesNotInitRBAC(t *testing.T) {
-	err := runValidate(t, `
-rbacs:
-  - type: apache_ranger
-    name: ranger
-    service_name: trino
-    client:
-      endpoint: http://127.0.0.1:1
-    parser:
-      type: trino
-      default_catalog: hive
-`)
+	err := runValidateWith(t, rangerRBAC(`lake`, ``), ranger.Plugin)
 	if err != nil {
 		t.Errorf("validate: %v", err)
+	}
+}
+
+// rangerRBAC is an `rbacs:` section with one Ranger rbac, which never syncs during validate, and
+// extra lines appended to its context.
+func rangerRBAC(name, extra string) string {
+	return `
+rbacs:
+  - name: ` + name + `
+    plugin: ranger
+    context:
+      service_name: trino
+      client:
+        endpoint: http://127.0.0.1:1
+      parser:
+        type: trino
+        default_catalog: hive
+` + extra
+}
+
+// validate checks the rbacs and the clusters that use them, so a misnamed rbac or a misspelled
+// setting fails validation rather than the first server start.
+func TestValidateRBACs(t *testing.T) {
+	cluster := func(rbac string) string {
+		return `
+clusters:
+  - name: trino-0.0.1
+    version: 0.0.1
+    tags: [type:trino]
+    rbacs: [` + rbac + `]
+`
+	}
+	tests := []struct {
+		name    string
+		config  string
+		wantErr string
+	}{
+		{`cluster uses an rbac`, rangerRBAC(`lake`, ``) + cluster(`lake`), ``},
+		{`cluster uses an unknown rbac`, rangerRBAC(`lake`, ``) + cluster(`pond`), `cluster trino-0.0.1: unknown rbac "pond"`},
+		{`rbac without a name`, rangerRBAC(`""`, ``), `rbacs[0]: ` + plugin.ErrRBACNameRequired.Error()},
+		{`two rbacs with one name`, rangerRBAC(`lake`, ``) + strings.Replace(rangerRBAC(`lake`, ``), "rbacs:\n", ``, 1), `rbac lake: rbac names are not unique`},
+		{`unknown plugin`, strings.Replace(rangerRBAC(`lake`, ``), `plugin: ranger`, `plugin: nope`, 1), `rbac lake: unknown rbac plugin "nope"; available: ranger`},
+		{`plugin of another kind`, strings.Replace(rangerRBAC(`lake`, ``), `plugin: ranger`, `plugin: identity.header`, 1), `plugin identity.header has kind identity, want rbac`},
+		{`unknown setting`, rangerRBAC(`lake`, "      nope: 1\n"), `field nope not found`},
+		{`missing required setting`, strings.Replace(rangerRBAC(`lake`, ``), `default_catalog: hive`, ``, 1), `ranger parser.default_catalog is required`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := runValidateWith(t, tt.config, ranger.Plugin, header.Plugin)
+			if tt.wantErr == `` {
+				if err != nil {
+					t.Errorf("validate: %v", err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+				t.Errorf("validate: got %v, want an error containing %q", err, tt.wantErr)
+			}
+		})
 	}
 }
 

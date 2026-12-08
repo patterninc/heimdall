@@ -1,12 +1,13 @@
 # Plugins
 
-A plugin extends heimdall. There are three kinds:
+A plugin extends heimdall. There are four kinds:
 
 | Kind | What it does | Configured in | Ships with heimdall |
 |---|---|---|---|
 | `command` | runs a job | each command's `plugin:` | `plugins/command/*` |
 | `identity` | tells heimdall who made a request | the `identity:` section | [`header`](identity/header/README.md): ⚠️ only safe behind a secure reverse proxy |
 | `store` | keeps commands, clusters and jobs | the `store:` section | `postgres`, compiled in |
+| `rbac` | decides whether a user's query may touch the data it reads and writes | each entry of `rbacs:`, used by clusters by name | [`ranger`](rbac/ranger/README.md) |
 
 Every plugin has an ID, `<kind>.<name>`, such as `command.ping`. Config names a plugin by its bare
 name (`plugin: ping`), since the section says which kind it is, or by its full ID
@@ -14,6 +15,20 @@ name (`plugin: ping`), since the section says which kind it is, or by its full I
 
 An identity plugin is written the same way as the command plugin below: implement
 `plugin.Identifier` (`GetUser`) and register it with `plugin.IdentityPlugin`.
+
+An rbac plugin checks the queries that commands such as `trino` run, not calls to heimdall's API.
+Implement `plugin.AccessChecker` (`HasAccess`) and register it with `plugin.RBACPlugin`. Each
+`rbacs:` entry has a `name`, and the clusters that list that name run their queries past it:
+
+```yaml
+rbacs:
+  - name: lake
+    plugin: ranger            # or rbac.ranger
+    context: { ... }          # the plugin's settings
+clusters:
+  - name: trino-prod
+    rbacs: [lake]             # every listed rbac must allow the query
+```
 
 A build has exactly one store, so the `store:` section holds the store's settings directly, with
 no `plugin:` key:
