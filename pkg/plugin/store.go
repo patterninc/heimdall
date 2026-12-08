@@ -40,6 +40,12 @@ type Storer interface {
 	Jobs() JobStore
 }
 
+// Deployer is a store that can deploy a database schema, from a list file naming the scripts to
+// run in order. deploydb uses it; heimdall never deploys, so it isn't part of Storer.
+type Deployer interface {
+	Deploy(ctx context.Context, listFile string) error
+}
+
 // Store is the `store:` config section, and once built, the store heimdall uses, one field per
 // kind of object: h.Store.Jobs.Insert(ctx, j).
 //
@@ -54,6 +60,8 @@ type Store struct {
 	Jobs     JobStore     `yaml:"-" json:"-"`
 
 	settings *heimdallContext.Context
+	built    Storer // set by Build
+	id       string // the built plugin's ID
 }
 
 // NewStore returns the stores st hands out.
@@ -113,8 +121,18 @@ func (s *Store) Build(r *Registry) error {
 		return fmt.Errorf("plugin %s: %w", p.ID(), err)
 	}
 	// StorePlugin only accepts newFuncs that return a Storer
-	s.use(v.(Storer))
+	s.built, s.id = v.(Storer), p.ID()
+	s.use(s.built)
 	return nil
+}
+
+// Deploy deploys the scripts listFile names with the built store, which must be a Deployer.
+func (s *Store) Deploy(ctx context.Context, listFile string) error {
+	d, ok := s.built.(Deployer)
+	if !ok {
+		return fmt.Errorf("store plugin %s can't deploy a schema", s.id)
+	}
+	return d.Deploy(ctx, listFile)
 }
 
 // CatalogStore keeps one kind of catalog object: commands or clusters. Heimdall records each one

@@ -1,8 +1,9 @@
 // Package postgres is heimdall's store on PostgreSQL. Its schema is deployed from
-// assets/databases/postgres/heimdall by deploydb.
+// assets/databases/postgres/heimdall by deploydb, through the store's Deploy.
 package postgres
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"fmt"
@@ -27,6 +28,7 @@ var errConnectionStringRequired = errors.New(`connection_string is required`)
 type store struct {
 	Settings database.Database `yaml:",inline"`
 
+	db       *database.Database
 	commands *commandStore
 	clusters *clusterStore
 	jobs     *jobStore
@@ -50,9 +52,15 @@ func New(db *database.Database) plugin.Storer {
 }
 
 func (s *store) use(db *database.Database) {
+	s.db = db
 	s.commands = &commandStore{db: db}
 	s.clusters = &clusterStore{db: db}
 	s.jobs = &jobStore{db: db}
+}
+
+// Deploy runs the scripts listFile names against the store's database: plugin.Deployer.
+func (s *store) Deploy(ctx context.Context, listFile string) error {
+	return s.db.Deploy(ctx, listFile)
 }
 
 func (s *store) Commands() plugin.CommandStore { return s.commands }

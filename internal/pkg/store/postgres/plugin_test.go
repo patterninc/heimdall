@@ -1,6 +1,10 @@
 package postgres
 
 import (
+	"context"
+	"errors"
+	"io/fs"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -60,4 +64,24 @@ func TestPlugin(t *testing.T) {
 		})
 	}
 
+}
+
+// store.postgres deploys: deploydb builds it from the store section and hands it the list file.
+// A list file that doesn't exist fails before any connection, so this needs no database.
+func TestPluginDeploys(t *testing.T) {
+	r, err := plugin.NewRegistry(Plugin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var s plugin.Store
+	if err := yaml.Unmarshal([]byte("connection_string: postgres://h/db\n"), &s); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Build(r); err != nil {
+		t.Fatal(err)
+	}
+	missing := filepath.Join(t.TempDir(), `none.lst`)
+	if err := s.Deploy(context.Background(), missing); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("Deploy(%s): got %v, want the list file not found", missing, err)
+	}
 }

@@ -1,6 +1,7 @@
 package database
 
 import (
+	"context"
 	"database/sql"
 	"fmt"
 	"os"
@@ -11,7 +12,9 @@ import (
 	_ "github.com/lib/pq"
 )
 
-func (d *Database) Deploy(listFile string) (err error) {
+// Deploy runs the scripts listFile names, in order, each in its own connection. It stops at the
+// first script that fails, or when ctx is done.
+func (d *Database) Deploy(ctx context.Context, listFile string) (err error) {
 
 	// let's get absolute path for the list file
 	if listFile, err = filepath.Abs(listFile); err != nil {
@@ -42,7 +45,7 @@ func (d *Database) Deploy(listFile string) (err error) {
 			// deploy file
 			filename := path.Join(databaseDirectory, item)
 			fmt.Printf("...%s\n", filename[databaseDirectoryRootLength:])
-			if err := d.deployFile(filename); err != nil {
+			if err := d.deployFile(ctx, filename); err != nil {
 				return err
 			}
 		}
@@ -52,7 +55,7 @@ func (d *Database) Deploy(listFile string) (err error) {
 
 }
 
-func (d *Database) deployFile(filename string) error {
+func (d *Database) deployFile(ctx context.Context, filename string) error {
 
 	query, err := os.ReadFile(filename)
 	if err != nil {
@@ -67,7 +70,7 @@ func (d *Database) deployFile(filename string) error {
 	defer db.Close()
 
 	// ...run query from file
-	if _, err := db.Exec(string(query)); err != nil {
+	if _, err := db.ExecContext(ctx, string(query)); err != nil {
 		return err
 	}
 

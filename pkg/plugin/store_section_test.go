@@ -1,7 +1,9 @@
 package plugin
 
 import (
+	"context"
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 
@@ -110,4 +112,47 @@ func TestRedactDSN(t *testing.T) {
 			t.Errorf("redactDSN(%q) = %q, want %q", tt.dsn, got, tt.want)
 		}
 	}
+}
+
+// deployingMemo is a memo store that can deploy: it records the list files it's given.
+type deployingMemo struct {
+	memo     `yaml:",inline"`
+	deployed []string
+}
+
+func (d *deployingMemo) Deploy(_ context.Context, listFile string) error {
+	d.deployed = append(d.deployed, d.DSN+` `+listFile)
+	return nil
+}
+
+// Store.Deploy hands the list file to the built store, configured by the section, when the store
+// is a Deployer, and names the store when it isn't.
+func TestStoreSectionDeploy(t *testing.T) {
+
+	t.Run(`a store that deploys`, func(t *testing.T) {
+		var built *deployingMemo
+		p := StorePlugin(`deploying`, func() *deployingMemo { built = &deployingMemo{}; return built })
+		s := storeSection(t, `dsn: postgres://db`)
+		if err := s.Build(newRegistry(t, p)); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.Deploy(context.Background(), `schema.lst`); err != nil {
+			t.Fatal(err)
+		}
+		if want := []string{`postgres://db schema.lst`}; !slices.Equal(built.deployed, want) {
+			t.Errorf("deployed %v, want %v", built.deployed, want)
+		}
+	})
+
+	t.Run(`a store that doesn't`, func(t *testing.T) {
+		s := storeSection(t, `dsn: postgres://db`)
+		if err := s.Build(newRegistry(t, memoPlugin)); err != nil {
+			t.Fatal(err)
+		}
+		err := s.Deploy(context.Background(), `schema.lst`)
+		if want := `store plugin store.memo can't deploy a schema`; err == nil || err.Error() != want {
+			t.Errorf("got %v, want %q", err, want)
+		}
+	})
+
 }

@@ -8,6 +8,7 @@
 package testdb
 
 import (
+	"context"
 	"database/sql"
 	"fmt"
 	"os"
@@ -105,7 +106,7 @@ func withSearchPath(connectionString, schema string) string {
 // `create index concurrently` waits for every open transaction in the database, including another
 // binary's wait for that lock.
 func deploySchema(db *database.Database) error {
-	return db.Deploy(listFile())
+	return db.Deploy(context.Background(), listFile())
 }
 
 // listFile is the schema list file, found from this source file so it works from any package directory.
