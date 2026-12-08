@@ -68,45 +68,6 @@ func TestCommandHandlersMapStoreErrors(t *testing.T) {
 
 }
 
-// TestSubmitCommand stores the command, then returns it as the store reads it back. A command
-// without routing tags is the client's mistake and never reaches the store.
-func TestSubmitCommand(t *testing.T) {
-
-	stored := newCommand(`c1`, status.Active, `alice`, `shell`)
-	boom := errors.New(`boom`)
-
-	tests := []struct {
-		name      string
-		command   *command.Command
-		storeErr  error
-		wantErr   error
-		wantCalls []string
-	}{
-		{`stored and read back`, newCommand(`c1`, status.Active, `alice`, `shell`), nil, nil, []string{`Upsert`, `Get`}},
-		{`no tags`, &command.Command{Object: object.Object{ID: `c1`}, ClusterTags: tags(`x`)}, nil, ErrBadRequest, nil},
-		{`no cluster tags`, &command.Command{Object: object.Object{ID: `c1`, Tags: tags(`a`)}}, nil, ErrBadRequest, nil},
-		{`store fails`, newCommand(`c1`, status.Active, `alice`, `shell`), boom, boom, []string{`Upsert`}},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			h, commands, _ := newFakeCatalog()
-			commands.item, commands.err = stored, tt.storeErr
-
-			got, err := h.submitCommand(context.Background(), tt.command)
-			if !errors.Is(err, tt.wantErr) {
-				t.Fatalf("got error %v, want %v", err, tt.wantErr)
-			}
-			if !reflect.DeepEqual(commands.calls, tt.wantCalls) {
-				t.Errorf("store calls %v, want %v", commands.calls, tt.wantCalls)
-			}
-			if tt.wantErr == nil && (commands.stored != tt.command || got != stored) {
-				t.Errorf("stored %p and returned %v; want %p stored and the store's copy returned", commands.stored, got, tt.command)
-			}
-		})
-	}
-
-}
-
 // TestUpdateCommandStatus passes the id, new status and user to the store, then returns the
 // status as the store reads it back.
 func TestUpdateCommandStatus(t *testing.T) {

@@ -65,44 +65,6 @@ func TestClusterHandlersMapStoreErrors(t *testing.T) {
 
 }
 
-// TestSubmitCluster stores the cluster, then returns it as the store reads it back. A cluster
-// without routing tags is the client's mistake and never reaches the store.
-func TestSubmitCluster(t *testing.T) {
-
-	stored := newCluster(`c1`, status.Active, `alice`)
-	boom := errors.New(`boom`)
-
-	tests := []struct {
-		name      string
-		cluster   *cluster.Cluster
-		storeErr  error
-		wantErr   error
-		wantCalls []string
-	}{
-		{`stored and read back`, newCluster(`c1`, status.Active, `alice`), nil, nil, []string{`Upsert`, `Get`}},
-		{`no tags`, &cluster.Cluster{Object: object.Object{ID: `c1`}}, nil, ErrBadRequest, nil},
-		{`store fails`, newCluster(`c1`, status.Active, `alice`), boom, boom, []string{`Upsert`}},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			h, _, clusters := newFakeCatalog()
-			clusters.item, clusters.err = stored, tt.storeErr
-
-			got, err := h.submitCluster(context.Background(), tt.cluster)
-			if !errors.Is(err, tt.wantErr) {
-				t.Fatalf("got error %v, want %v", err, tt.wantErr)
-			}
-			if !reflect.DeepEqual(clusters.calls, tt.wantCalls) {
-				t.Errorf("store calls %v, want %v", clusters.calls, tt.wantCalls)
-			}
-			if tt.wantErr == nil && (clusters.stored != tt.cluster || got != stored) {
-				t.Errorf("stored %p and returned %v; want %p stored and the store's copy returned", clusters.stored, got, tt.cluster)
-			}
-		})
-	}
-
-}
-
 // TestUpdateClusterStatus passes the id, new status and user to the store, then returns the
 // status as the store reads it back.
 func TestUpdateClusterStatus(t *testing.T) {

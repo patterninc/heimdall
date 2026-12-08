@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/patterninc/heimdall/pkg/object"
 	"github.com/patterninc/heimdall/pkg/object/command"
 	"github.com/patterninc/heimdall/pkg/object/status"
 	"github.com/patterninc/heimdall/pkg/plugin"
@@ -19,20 +18,6 @@ func unknownCommand(err error) error {
 		return ErrUnknownCommandID
 	}
 	return err
-}
-
-func (h *Heimdall) submitCommand(ctx context.Context, c *command.Command) (any, error) {
-
-	if err := c.ValidateRouting(); err != nil {
-		return nil, fmt.Errorf("%w: %w", ErrBadRequest, err)
-	}
-
-	if err := h.Store.Commands.Upsert(ctx, c); err != nil {
-		return nil, err
-	}
-
-	return h.getCommand(ctx, &command.Command{Object: object.Object{ID: c.ID}})
-
 }
 
 func (h *Heimdall) getCommand(ctx context.Context, c *command.Command) (any, error) {

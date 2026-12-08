@@ -204,12 +204,10 @@ Command, cluster, and job `context` keys `password`, `private_key`, and `token` 
 | `GET /api/v1/job/<id>/stderr`     | Get stderr for a completed job |
 | `GET /api/v1/job/<id>/result`     | Get job's result               |
 | `GET /api/v1/jobs`                | Get list of jobs               |
-| `PUT /api/v1/command/<id>`        | Upsert command details         |
 | `GET /api/v1/command/<id>`        | Get command details            |
 | `GET /api/v1/command/<id>/status` | Check command status           |
 | `PUT /api/v1/command/<id>/status` | Set command status             |
 | `GET /api/v1/commands`            | List configured commands       |
-| `PUT /api/v1/cluster/<id>`        | Upsert cluster details         |
 | `GET /api/v1/cluster/<id>`        | Get cluster details            |
 | `GET /api/v1/cluster/<id>/status` | Check cluster status           |
 | `PUT /api/v1/cluster/<id>/status` | Set cluster status             |

@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/patterninc/heimdall/pkg/object"
 	"github.com/patterninc/heimdall/pkg/object/cluster"
 	"github.com/patterninc/heimdall/pkg/object/status"
 	"github.com/patterninc/heimdall/pkg/plugin"
@@ -19,20 +18,6 @@ func unknownCluster(err error) error {
 		return ErrUnknownClusterID
 	}
 	return err
-}
-
-func (h *Heimdall) submitCluster(ctx context.Context, c *cluster.Cluster) (any, error) {
-
-	if err := c.ValidateRouting(); err != nil {
-		return nil, fmt.Errorf("%w: %w", ErrBadRequest, err)
-	}
-
-	if err := h.Store.Clusters.Upsert(ctx, c); err != nil {
-		return nil, err
-	}
-
-	return h.getCluster(ctx, &cluster.Cluster{Object: object.Object{ID: c.ID}})
-
 }
 
 func (h *Heimdall) getCluster(ctx context.Context, c *cluster.Cluster) (any, error) {

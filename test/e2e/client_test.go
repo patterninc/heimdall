@@ -24,7 +24,8 @@ const (
 	// ids from configs/local.yaml, loaded into the database at startup
 	pingCommandID      = `ping-0.0.1`
 	localhostClusterID = `localhost-0.0.1`
-	drainClusterID     = `drain-0.0.1` // only ping-drain-0.0.1 runs on it; tests may set it INACTIVE
+	drainClusterID     = `drain-0.0.1`      // only ping-drain-0.0.1 runs on it; tests may set it INACTIVE
+	drainCommandID     = `ping-drain-0.0.1` // runs only on drain-0.0.1; tests may set it INACTIVE
 
 	jobTimeout      = 90 * time.Second
 	pollInterval    = 2 * time.Second
