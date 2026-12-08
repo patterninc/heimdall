@@ -1,7 +1,6 @@
 package cluster
 
 import (
-	"context"
 	"fmt"
 
 	"github.com/patterninc/heimdall/pkg/object"
@@ -13,18 +12,11 @@ var (
 	ErrClusterIDsAreNotUnique = fmt.Errorf(`cluster IDs are not unique`)
 )
 
-// AccessChecker is one of the cluster's rbacs, built: it decides whether a user's query may run on
-// the cluster. It's plugin.AccessChecker, declared here because package plugin imports this one.
-type AccessChecker interface {
-	HasAccess(ctx context.Context, user, query string) (bool, error)
-}
-
 type Cluster struct {
 	object.Object `yaml:",inline" json:",inline"`
 	Status        status.Status            `yaml:"status,omitempty" json:"status,omitempty"`
 	HealthCheck   bool                     `yaml:"health_check,omitempty" json:"health_check,omitempty"`
-	RBACNames     []string                 `yaml:"rbacs,omitempty" json:"rbacs,omitempty"`
-	RBACs         []AccessChecker          `yaml:"-" json:"-"` // set at build, from RBACNames
+	RBACs         []*RBAC                  `yaml:"rbac,omitempty" json:"rbac,omitempty"`
 	Attributes    map[string]job.Attribute `yaml:"attributes,omitempty" json:"attributes,omitempty"`
 }
 
@@ -75,6 +67,12 @@ func (c *Cluster) Init() error {
 
 	if c.Status == 0 {
 		c.Status = status.Active
+	}
+
+	for _, r := range c.RBACs {
+		if err := r.Init(); err != nil {
+			return err
+		}
 	}
 
 	return nil

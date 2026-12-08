@@ -65,7 +65,7 @@ type Heimdall struct {
 	Server               *server.Server       `yaml:"server,omitempty" json:"server,omitempty"`
 	Commands             command.Commands     `yaml:"commands,omitempty" json:"commands,omitempty"`
 	Clusters             cluster.Clusters     `yaml:"clusters,omitempty" json:"clusters,omitempty"`
-	RBACs                []*plugin.RBAC       `yaml:"rbacs,omitempty" json:"rbacs,omitempty"`
+	RBACs                []*plugin.RBAC       `yaml:"rbac,omitempty" json:"rbac,omitempty"`
 	JobsDirectory        string               `yaml:"jobs_directory,omitempty" json:"jobs_directory,omitempty"`
 	ArchiveDirectory     string               `yaml:"archive_directory,omitempty" json:"archive_directory,omitempty"`
 	ResultDirectory      string               `yaml:"result_directory,omitempty" json:"result_directory,omitempty"`
@@ -160,7 +160,7 @@ func (h *Heimdall) validateRBACs() error {
 	names := make(map[string]bool, len(h.RBACs))
 	for i, r := range h.RBACs {
 		if r.Name == `` {
-			return fmt.Errorf("rbacs[%d]: %w", i, plugin.ErrRBACNameRequired)
+			return fmt.Errorf("rbac[%d]: %w", i, plugin.ErrRBACNameRequired)
 		}
 		if names[r.Name] {
 			return fmt.Errorf("rbac %s: %w", r.Name, errRBACNamesNotUnique)
@@ -169,9 +169,9 @@ func (h *Heimdall) validateRBACs() error {
 	}
 
 	for _, c := range h.Clusters {
-		for _, name := range c.RBACNames {
-			if !names[name] {
-				return fmt.Errorf("cluster %s: unknown rbac %q", c.ID, name)
+		for _, r := range c.RBACs {
+			if !names[r.Name] {
+				return fmt.Errorf("cluster %s: unknown rbac %q", c.ID, r.Name)
 			}
 		}
 	}
@@ -264,11 +264,10 @@ func (h *Heimdall) build() error {
 		h.commandHandlers[c.ID] = handler
 	}
 
-	// set each cluster's rbacs (validate checked every name exists)
+	// hand each cluster the rbacs it names (validate checked every name exists)
 	for _, c := range h.Clusters {
-		c.RBACs = nil
-		for _, name := range c.RBACNames {
-			c.RBACs = append(c.RBACs, rbacsByName[name])
+		for _, r := range c.RBACs {
+			r.AccessChecker = rbacsByName[r.Name]
 		}
 	}
 

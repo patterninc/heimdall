@@ -29,10 +29,10 @@ func RBACPlugin[T AccessChecker](name string, newFunc func() T) Plugin {
 	return newPlugin(KindRBAC, name, newFunc)
 }
 
-// RBAC is one entry of the `rbacs:` config list. Clusters refer to it by name. Build turns it into
+// RBAC is one entry of the `rbac:` config list. Clusters refer to it by name. Build turns it into
 // the plugin it names, and from then on it is that plugin: r.HasAccess(ctx, user, query).
 //
-//	rbacs:
+//	rbac:
 //	  - name: lake
 //	    plugin: ranger          # or rbac.ranger
 //	    context:

@@ -35,13 +35,13 @@ func (a *allowList) HasAccess(_ context.Context, user, _ string) (bool, error) {
 
 var allowListPlugin = RBACPlugin(`allowlist`, func() *allowList { return &allowList{} })
 
-// An `rbacs:` entry decodes into RBAC, and after Build the entry is the plugin itself.
+// An `rbac:` entry decodes into RBAC, and after Build the entry is the plugin itself.
 func TestRBACBuildsFromYAML(t *testing.T) {
 
 	var cfg struct {
-		RBACs []*RBAC `yaml:"rbacs"`
+		RBACs []*RBAC `yaml:"rbac"`
 	}
-	src := "rbacs:\n  - name: lake\n    plugin: allowlist\n    context:\n      users: [alice]\n"
+	src := "rbac:\n  - name: lake\n    plugin: allowlist\n    context:\n      users: [alice]\n"
 	if err := yaml.Unmarshal([]byte(src), &cfg); err != nil {
 		t.Fatal(err)
 	}

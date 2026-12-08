@@ -150,11 +150,11 @@ func TestValidateDoesNotInitRBAC(t *testing.T) {
 	}
 }
 
-// rangerRBAC is an `rbacs:` section with one Ranger rbac, which never syncs during validate, and
+// rangerRBAC is an `rbac:` section with one Ranger rbac, which never syncs during validate, and
 // extra lines appended to its context.
 func rangerRBAC(name, extra string) string {
 	return `
-rbacs:
+rbac:
   - name: ` + name + `
     plugin: ranger
     context:
@@ -170,24 +170,31 @@ rbacs:
 // validate checks the rbacs and the clusters that use them, so a misnamed rbac or a misspelled
 // setting fails validation rather than the first server start.
 func TestValidateRBACs(t *testing.T) {
+	// cluster is a cluster section whose rbac: list is the given YAML
 	cluster := func(rbac string) string {
 		return `
 clusters:
   - name: trino-0.0.1
     version: 0.0.1
     tags: [type:trino]
-    rbacs: [` + rbac + `]
-`
+` + rbac
 	}
+	uses := func(name string) string { return cluster("    rbac:\n      - name: " + name + "\n") }
 	tests := []struct {
 		name    string
 		config  string
 		wantErr string
 	}{
-		{`cluster uses an rbac`, rangerRBAC(`lake`, ``) + cluster(`lake`), ``},
-		{`cluster uses an unknown rbac`, rangerRBAC(`lake`, ``) + cluster(`pond`), `cluster trino-0.0.1: unknown rbac "pond"`},
-		{`rbac without a name`, rangerRBAC(`""`, ``), `rbacs[0]: ` + plugin.ErrRBACNameRequired.Error()},
-		{`two rbacs with one name`, rangerRBAC(`lake`, ``) + strings.Replace(rangerRBAC(`lake`, ``), "rbacs:\n", ``, 1), `rbac lake: rbac names are not unique`},
+		{`cluster uses an rbac`, rangerRBAC(`lake`, ``) + uses(`lake`), ``},
+		{`cluster blocks on an rbac`, rangerRBAC(`lake`, ``) + cluster("    rbac:\n      - name: lake\n        on_deny: block\n"), ``},
+		{`cluster with an unknown on_deny`, rangerRBAC(`lake`, ``) + cluster("    rbac:\n      - name: lake\n        on_deny: maybe\n"), `cluster trino-0.0.1: rbac lake: on_deny "maybe"`},
+		{`cluster names an rbac without name:`, rangerRBAC(`lake`, ``) + cluster("    rbac: [lake]\n"), "cannot unmarshal !!str `lake`"},
+		{`cluster entry without a name`, rangerRBAC(`lake`, ``) + cluster("    rbac:\n      - on_deny: block\n"), `cluster trino-0.0.1: rbac name is required`},
+		{`cluster uses an unknown rbac`, rangerRBAC(`lake`, ``) + uses(`pond`), `cluster trino-0.0.1: unknown rbac "pond"`},
+		{`rbac without a name`, rangerRBAC(`""`, ``), `rbac[0]: ` + plugin.ErrRBACNameRequired.Error()},
+		{`two rbacs with one name`, rangerRBAC(`lake`, ``) + strings.Replace(rangerRBAC(`lake`, ``), "rbac:\n", ``, 1), `rbac lake: rbac names are not unique`},
+		{`the 1.x rbacs key`, strings.Replace(rangerRBAC(`lake`, ``), "rbac:\n", "rbacs:\n", 1), `field rbacs not found`},
+		{`the 1.x rbacs key on a cluster`, rangerRBAC(`lake`, ``) + cluster("    rbacs: [lake]\n"), `field rbacs not found`},
 		{`unknown plugin`, strings.Replace(rangerRBAC(`lake`, ``), `plugin: ranger`, `plugin: nope`, 1), `rbac lake: unknown rbac plugin "nope"; available: ranger`},
 		{`plugin of another kind`, strings.Replace(rangerRBAC(`lake`, ``), `plugin: ranger`, `plugin: identity.header`, 1), `plugin identity.header has kind identity, want rbac`},
 		{`unknown setting`, rangerRBAC(`lake`, "      nope: 1\n"), `field nope not found`},

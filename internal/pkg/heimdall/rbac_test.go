@@ -10,6 +10,7 @@ import (
 
 	"github.com/babourine/x/pkg/config"
 
+	"github.com/patterninc/heimdall/pkg/object/cluster"
 	"github.com/patterninc/heimdall/pkg/plugin"
 )
 
@@ -58,7 +59,7 @@ func buildConfig(t *testing.T, cfg string) (*Heimdall, error) {
 }
 
 const rbacClusterConfig = `
-rbacs:
+rbac:
   - name: lake
     plugin: prefix
     context:
@@ -67,13 +68,21 @@ clusters:
   - name: trino-0.0.1
     version: 0.0.1
     tags: [type:trino]
-    rbacs: [lake]
+    rbac:
+      - name: lake
+        on_deny: block
+  - name: warn-0.0.1
+    version: 0.0.1
+    tags: [type:warn]
+    rbac:
+      - name: lake
   - name: open-0.0.1
     version: 0.0.1
     tags: [type:open]
 `
 
-// build builds each rbac and hands every cluster the rbacs it lists, in order.
+// build builds each rbac and hands every cluster the rbacs it lists, in order, each with its
+// on_deny.
 func TestBuildWiresClusterRBACs(t *testing.T) {
 
 	h, err := buildConfig(t, strings.Replace(rbacClusterConfig, `%FAIL%`, `false`, 1))
@@ -86,8 +95,11 @@ func TestBuildWiresClusterRBACs(t *testing.T) {
 	}
 
 	rbacs := h.Clusters[`trino-0.0.1`].RBACs
-	if len(rbacs) != 1 {
-		t.Fatalf("trino-0.0.1 has %d rbacs, want 1", len(rbacs))
+	if len(rbacs) != 1 || rbacs[0].OnDeny != cluster.OnDenyBlock {
+		t.Fatalf("trino-0.0.1 rbacs = %+v, want lake, on_deny block", rbacs)
+	}
+	if warn := h.Clusters[`warn-0.0.1`].RBACs; len(warn) != 1 || warn[0].OnDeny != cluster.OnDenyWarn || warn[0].AccessChecker == nil {
+		t.Errorf("warn-0.0.1 rbacs = %+v, want lake built, on_deny warn", warn)
 	}
 	for query, want := range map[string]bool{`alice: select 1`: true, `select 1`: false} {
 		got, err := rbacs[0].HasAccess(t.Context(), `alice`, query)

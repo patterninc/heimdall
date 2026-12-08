@@ -37,7 +37,7 @@ clusters:
       printtest_api_secret: ` + printCustomSecret + `
     tags:
       - type:print
-rbacs:
+rbac:
   - name: lake
     plugin: ranger
     context:
@@ -86,7 +86,7 @@ func TestPrintRoundTrips(t *testing.T) {
 			Name    string         `yaml:"name"`
 			Plugin  string         `yaml:"plugin"`
 			Context map[string]any `yaml:"context"`
-		} `yaml:"rbacs"`
+		} `yaml:"rbac"`
 	}
 	out := runPrint(t)
 	if err := yaml.Unmarshal([]byte(out), &got); err != nil {
