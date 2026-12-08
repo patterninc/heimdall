@@ -20,7 +20,8 @@ import (
 
 var idCounter atomic.Int64
 
-// newDAL returns a Heimdall wired only to the test database: enough for the *_dal.go methods.
+// newDAL returns a Heimdall wired only to the test database: enough for the API handlers in
+// commands.go, clusters.go and jobs.go.
 // It skips the test when HEIMDALL_TEST_DATABASE is not set.
 func newDAL(t *testing.T) *Heimdall {
 	t.Helper()
