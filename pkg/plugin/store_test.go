@@ -90,8 +90,7 @@ func TestStorePluginBuilds(t *testing.T) {
 func TestStoreUsesThePluginsStores(t *testing.T) {
 
 	m := &memo{}
-	var s Store
-	s.use(m)
+	s := NewStore(m)
 
 	if s.Commands != CommandStore(&m.commands) || s.Clusters != ClusterStore(&m.clusters) || s.Jobs != JobStore(&m.jobs) {
 		t.Errorf("Store = %+v; want the plugin's own stores", s)

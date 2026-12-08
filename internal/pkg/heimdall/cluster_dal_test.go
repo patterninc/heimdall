@@ -3,36 +3,18 @@ package heimdall
 import (
 	"context"
 	"errors"
+	"fmt"
 	"reflect"
 	"testing"
 
-	"github.com/patterninc/heimdall/internal/pkg/database"
 	heimdallContext "github.com/patterninc/heimdall/pkg/context"
 	"github.com/patterninc/heimdall/pkg/object"
 	"github.com/patterninc/heimdall/pkg/object/cluster"
 	"github.com/patterninc/heimdall/pkg/object/status"
+	"github.com/patterninc/heimdall/pkg/plugin"
 )
 
 // These tests mirror command_dal_test.go; keep the two in step.
-
-// clusterView is what the DAL stores for a cluster, in a form reflect.DeepEqual can compare.
-type clusterView struct {
-	ID, Name, Version, User, Description string
-	Status                               status.Status
-	Tags                                 []string
-	Context                              map[string]any
-}
-
-func viewCluster(c *cluster.Cluster) clusterView {
-	v := clusterView{
-		ID: c.ID, Name: c.Name, Version: c.Version, User: c.User, Description: c.Description,
-		Status: c.Status, Tags: sorted(c.Tags),
-	}
-	if c.Context != nil {
-		v.Context = map[string]any(*c.Context)
-	}
-	return v
-}
 
 func newCluster(id string, s status.Status, user string) *cluster.Cluster {
 	return &cluster.Cluster{
@@ -54,145 +36,156 @@ func mustSubmitCluster(t *testing.T, h *Heimdall, c *cluster.Cluster) *cluster.C
 	return got.(*cluster.Cluster)
 }
 
-// TestClusterUpsert inserts a cluster, then upserts it with every field changed: the row is updated
-// in place, and tags are replaced, not appended. (The version used to be left out of the update.)
-func TestClusterUpsert(t *testing.T) {
-	h := newDAL(t)
-	id := uniqueID(`cl`)
-
-	first := newCluster(id, status.Active, `alice`)
-	got := mustSubmitCluster(t, h, first)
-	if !reflect.DeepEqual(viewCluster(got), viewCluster(first)) {
-		t.Fatalf("insert: got %+v, want %+v", viewCluster(got), viewCluster(first))
-	}
-
-	second := &cluster.Cluster{
-		Object: object.Object{
-			ID: id, Name: id + `-2`, Version: `2`, User: `bob`, Description: `second`,
-			Tags:    tags(`c`),
-			Context: &heimdallContext.Context{`k2`: `v2`},
-		},
-		Status: status.Inactive,
-	}
-	updated := mustSubmitCluster(t, h, second)
-	if !reflect.DeepEqual(viewCluster(updated), viewCluster(second)) {
-		t.Errorf("upsert: got %+v, want %+v", viewCluster(updated), viewCluster(second))
-	}
-	if updated.SystemID != got.SystemID || updated.CreatedAt != got.CreatedAt {
-		t.Errorf("upsert: system id %d, created_at %d; want them kept: %d, %d",
-			updated.SystemID, updated.CreatedAt, got.SystemID, got.CreatedAt)
-	}
-}
-
-// TestClusterContextKeepsSecrets checks that sensitive context values are stored and read back
-// as is: only API responses and `heimdall print` redact them, and plugins need the real values.
-func TestClusterContextKeepsSecrets(t *testing.T) {
-	h := newDAL(t)
-
-	c := newCluster(uniqueID(`cl`), status.Active, `alice`)
-	c.Context = &heimdallContext.Context{
-		`password`: `s3cret`,
-		`nested`:   map[string]any{`token`: `t0k`},
-	}
-	got := mustSubmitCluster(t, h, c)
-
-	if !reflect.DeepEqual(viewCluster(got).Context, viewCluster(c).Context) {
-		t.Errorf("context: got %v, want %v", viewCluster(got).Context, viewCluster(c).Context)
-	}
-}
-
-// TestClusterStatusUpdate changes a cluster's status and records who changed it.
-func TestClusterStatusUpdate(t *testing.T) {
-	h := newDAL(t)
-	id := uniqueID(`cl`)
-	mustSubmitCluster(t, h, newCluster(id, status.Active, `alice`))
+// TestClusterHandlersMapStoreErrors: the store's ErrNotFound is the API's unknown cluster_id, and
+// any other store error reaches the caller unchanged.
+func TestClusterHandlersMapStoreErrors(t *testing.T) {
 
 	ctx := context.Background()
-	res, err := h.updateClusterStatus(ctx, &cluster.Cluster{Object: object.Object{ID: id, User: `bob`}, Status: status.Inactive})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if s := res.(*cluster.Cluster).Status; s != status.Inactive {
-		t.Errorf("update returned status %v, want %v", s, status.Inactive)
-	}
+	c := &cluster.Cluster{Object: object.Object{ID: `c1`, User: `bob`}, Status: status.Inactive}
+	boom := errors.New(`boom`)
 
-	got, err := h.getCluster(ctx, &cluster.Cluster{Object: object.Object{ID: id}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if c := got.(*cluster.Cluster); c.Status != status.Inactive || c.User != `bob` {
-		t.Errorf("after update: status %v, user %s; want %v, bob", c.Status, c.User, status.Inactive)
-	}
-}
-
-func TestClusterUnknownID(t *testing.T) {
-	h := newDAL(t)
-	ctx := context.Background()
-	unknown := &cluster.Cluster{Object: object.Object{ID: uniqueID(`missing`), User: `bob`}, Status: status.Inactive}
-
-	tests := []struct {
+	handlers := []struct {
 		name string
-		call func() (any, error)
+		call func(h *Heimdall) (any, error)
 	}{
-		{`get`, func() (any, error) { return h.getCluster(ctx, unknown) }},
-		{`get status`, func() (any, error) { return h.getClusterStatus(ctx, unknown) }},
-		{`update status`, func() (any, error) { return h.updateClusterStatus(ctx, unknown) }},
+		{`get`, func(h *Heimdall) (any, error) { return h.getCluster(ctx, c) }},
+		{`get status`, func(h *Heimdall) (any, error) { return h.getClusterStatus(ctx, c) }},
+		{`update status`, func(h *Heimdall) (any, error) { return h.updateClusterStatus(ctx, c) }},
 	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			if _, err := tt.call(); !errors.Is(err, ErrUnknownClusterID) {
-				t.Errorf("got error %v, want %v", err, ErrUnknownClusterID)
-			}
-		})
+	storeErrors := []struct {
+		name string
+		err  error
+		want error
+	}{
+		{`not found`, fmt.Errorf("%w: cluster c1", plugin.ErrNotFound), ErrUnknownClusterID},
+		{`other`, boom, boom},
 	}
+	for _, hd := range handlers {
+		for _, se := range storeErrors {
+			t.Run(hd.name+`/`+se.name, func(t *testing.T) {
+				h, _, clusters := newFakeCatalog()
+				clusters.err = se.err
+				if _, err := hd.call(h); !errors.Is(err, se.want) {
+					t.Errorf("got error %v, want %v", err, se.want)
+				}
+			})
+		}
+	}
+
 }
 
-// TestClusterListFilters lists three clusters under a prefix no other test uses. Results are newest
-// first and carry their tags. Clusters have no plugin filter (commands do).
-func TestClusterListFilters(t *testing.T) {
-	h := newDAL(t)
-	prefix := uniqueID(`ls`)
+// TestSubmitCluster stores the cluster, then returns it as the store reads it back. A cluster
+// without routing tags is the client's mistake and never reaches the store.
+func TestSubmitCluster(t *testing.T) {
 
-	created := map[string]*cluster.Cluster{}
-	for _, c := range []*cluster.Cluster{
-		newCluster(prefix+`-a`, status.Active, `alice`),
-		newCluster(prefix+`-b`, status.Inactive, `bob`),
-		newCluster(prefix+`-c`, status.Deleted, `alice`),
-	} {
-		created[c.ID] = mustSubmitCluster(t, h, c)
-	}
+	stored := newCluster(`c1`, status.Active, `alice`)
+	boom := errors.New(`boom`)
 
 	tests := []struct {
-		name   string
-		filter database.Filter
-		want   []string // ids, newest first
+		name      string
+		cluster   *cluster.Cluster
+		storeErr  error
+		wantErr   error
+		wantCalls []string
 	}{
-		{`name only`, database.Filter{}, []string{`c`, `b`, `a`}},
-		{`status list`, database.Filter{`status`: `ACTIVE,INACTIVE`}, []string{`b`, `a`}},
-		{`username`, database.Filter{`username`: `bob`}, []string{`b`}},
+		{`stored and read back`, newCluster(`c1`, status.Active, `alice`), nil, nil, []string{`Upsert`, `Get`}},
+		{`no tags`, &cluster.Cluster{Object: object.Object{ID: `c1`}}, nil, ErrBadRequest, nil},
+		{`store fails`, newCluster(`c1`, status.Active, `alice`), boom, boom, []string{`Upsert`}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			tt.filter[`name`] = prefix + `-%`
-			res, err := h.getClusters(context.Background(), &tt.filter)
-			if err != nil {
-				t.Fatal(err)
-			}
+			h, _, clusters := newFakeCatalog()
+			clusters.item, clusters.err = stored, tt.storeErr
 
-			var ids []string
-			for _, c := range res.(*resultset).Data.([]*cluster.Cluster) {
-				ids = append(ids, c.ID[len(prefix)+1:])
-				if want := created[c.ID]; want == nil {
-					t.Errorf("listed %s, which this test did not create", c.ID)
-				} else if !reflect.DeepEqual(viewCluster(c), viewCluster(want)) {
-					t.Errorf("listed %+v, want %+v", viewCluster(c), viewCluster(want))
-				}
+			got, err := h.submitCluster(context.Background(), tt.cluster)
+			if !errors.Is(err, tt.wantErr) {
+				t.Fatalf("got error %v, want %v", err, tt.wantErr)
 			}
-			if !reflect.DeepEqual(ids, tt.want) {
-				t.Errorf("got %v, want %v", ids, tt.want)
+			if !reflect.DeepEqual(clusters.calls, tt.wantCalls) {
+				t.Errorf("store calls %v, want %v", clusters.calls, tt.wantCalls)
+			}
+			if tt.wantErr == nil && (clusters.stored != tt.cluster || got != stored) {
+				t.Errorf("stored %p and returned %v; want %p stored and the store's copy returned", clusters.stored, got, tt.cluster)
 			}
 		})
 	}
+
+}
+
+// TestUpdateClusterStatus passes the id, new status and user to the store, then returns the
+// status as the store reads it back.
+func TestUpdateClusterStatus(t *testing.T) {
+
+	h, _, clusters := newFakeCatalog()
+	clusters.item = &cluster.Cluster{Status: status.Inactive}
+
+	got, err := h.updateClusterStatus(context.Background(),
+		&cluster.Cluster{Object: object.Object{ID: `c1`, User: `bob`}, Status: status.Inactive})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if s := clusters.status; s.id != `c1` || s.to != status.Inactive || s.user != `bob` {
+		t.Errorf("set status %+v, want c1, %v, bob", s, status.Inactive)
+	}
+	if want := []string{`SetStatus`, `GetStatus`}; !reflect.DeepEqual(clusters.calls, want) {
+		t.Errorf("store calls %v, want %v", clusters.calls, want)
+	}
+	if got != clusters.item {
+		t.Errorf("returned %v, want the store's status", got)
+	}
+
+}
+
+// TestGetClusters turns the query string into the store's query and wraps the result. A bad
+// status name is the client's mistake and never reaches the store.
+func TestGetClusters(t *testing.T) {
+
+	listed := []*cluster.Cluster{newCluster(`c1`, status.Active, `alice`)}
+	boom := errors.New(`boom`)
+
+	tests := []struct {
+		name      string
+		filter    catalogFilter
+		storeErr  error
+		wantQuery plugin.CatalogQuery
+		wantErr   error
+		wantCalls []string
+	}{
+		{
+			name:      `every filter`,
+			filter:    catalogFilter{ID: `c%`, Name: `n%`, Version: `1`, Username: `bob`, Plugin: `shell`, Status: `active, INACTIVE`},
+			wantQuery: plugin.CatalogQuery{ID: `c%`, Name: `n%`, Version: `1`, User: `bob`, Plugin: `shell`, Statuses: []status.Status{status.Active, status.Inactive}},
+			wantCalls: []string{`List`},
+		},
+		{name: `no filter`, wantCalls: []string{`List`}},
+		{name: `bad status`, filter: catalogFilter{Status: `ACTIVE,GONE`}, wantErr: ErrBadRequest},
+		{name: `store fails`, storeErr: boom, wantErr: boom, wantCalls: []string{`List`}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			h, _, clusters := newFakeCatalog()
+			clusters.items, clusters.err = listed, tt.storeErr
+
+			got, err := h.getClusters(context.Background(), &tt.filter)
+			if !errors.Is(err, tt.wantErr) {
+				t.Fatalf("got error %v, want %v", err, tt.wantErr)
+			}
+			if !reflect.DeepEqual(clusters.calls, tt.wantCalls) {
+				t.Errorf("store calls %v, want %v", clusters.calls, tt.wantCalls)
+			}
+			if tt.wantErr != nil {
+				return
+			}
+			if !reflect.DeepEqual(clusters.query, tt.wantQuery) {
+				t.Errorf("query %+v, want %+v", clusters.query, tt.wantQuery)
+			}
+			if rs, ok := got.(*resultset); !ok || !reflect.DeepEqual(rs.Data, listed) {
+				t.Errorf("returned %#v, want a resultset of the store's clusters", got)
+			}
+		})
+	}
+
 }
 
 func TestClusterStatuses(t *testing.T) {

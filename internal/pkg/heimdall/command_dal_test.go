@@ -3,40 +3,19 @@ package heimdall
 import (
 	"context"
 	"errors"
+	"fmt"
 	"reflect"
 	"testing"
 
-	"github.com/patterninc/heimdall/internal/pkg/database"
 	heimdallContext "github.com/patterninc/heimdall/pkg/context"
 	"github.com/patterninc/heimdall/pkg/object"
 	"github.com/patterninc/heimdall/pkg/object/command"
 	"github.com/patterninc/heimdall/pkg/object/status"
+	"github.com/patterninc/heimdall/pkg/plugin"
 )
 
-// The command and cluster DAL tests mirror each other (same tests, same cases): the two DALs
-// must behave the same, apart from the fields only commands have (plugin, is_sync, cluster tags).
-
-// commandView is what the DAL stores for a command, in a form reflect.DeepEqual can compare.
-type commandView struct {
-	ID, Name, Version, User, Description string
-	Status                               status.Status
-	Plugin                               string
-	IsSync                               bool
-	Tags, ClusterTags                    []string
-	Context                              map[string]any
-}
-
-func viewCommand(c *command.Command) commandView {
-	v := commandView{
-		ID: c.ID, Name: c.Name, Version: c.Version, User: c.User, Description: c.Description,
-		Status: c.Status, Plugin: c.Plugin, IsSync: c.IsSync,
-		Tags: sorted(c.Tags), ClusterTags: sorted(c.ClusterTags),
-	}
-	if c.Context != nil {
-		v.Context = map[string]any(*c.Context)
-	}
-	return v
-}
+// The command and cluster handler tests mirror each other (same tests, same cases): the two must
+// behave the same. They run against a fake store; the store's behaviour is tested in its package.
 
 func newCommand(id string, s status.Status, user, plugin string) *command.Command {
 	return &command.Command{
@@ -60,149 +39,157 @@ func mustSubmitCommand(t *testing.T, h *Heimdall, c *command.Command) *command.C
 	return got.(*command.Command)
 }
 
-// TestCommandUpsert inserts a command, then upserts it with every field changed: the row is
-// updated in place, and tags and cluster tags are replaced, not appended.
-func TestCommandUpsert(t *testing.T) {
-	h := newDAL(t)
-	id := uniqueID(`cmd`)
-
-	first := newCommand(id, status.Active, `alice`, `shell`)
-	got := mustSubmitCommand(t, h, first)
-	if !reflect.DeepEqual(viewCommand(got), viewCommand(first)) {
-		t.Fatalf("insert: got %+v, want %+v", viewCommand(got), viewCommand(first))
-	}
-
-	second := &command.Command{
-		Object: object.Object{
-			ID: id, Name: id + `-2`, Version: `2`, User: `bob`, Description: `second`,
-			Tags:    tags(`c`),
-			Context: &heimdallContext.Context{`k2`: `v2`},
-		},
-		Status:      status.Inactive,
-		Plugin:      `ping`,
-		IsSync:      true,
-		ClusterTags: tags(`y`), // tags are mandatory: see TestMissingRoutingTagsReturn400
-	}
-	updated := mustSubmitCommand(t, h, second)
-	if !reflect.DeepEqual(viewCommand(updated), viewCommand(second)) {
-		t.Errorf("upsert: got %+v, want %+v", viewCommand(updated), viewCommand(second))
-	}
-	if updated.SystemID != got.SystemID || updated.CreatedAt != got.CreatedAt {
-		t.Errorf("upsert: system id %d, created_at %d; want them kept: %d, %d",
-			updated.SystemID, updated.CreatedAt, got.SystemID, got.CreatedAt)
-	}
-}
-
-// TestCommandContextKeepsSecrets checks that sensitive context values are stored and read back
-// as is: only API responses and `heimdall print` redact them, and plugins need the real values.
-func TestCommandContextKeepsSecrets(t *testing.T) {
-	h := newDAL(t)
-
-	c := newCommand(uniqueID(`cmd`), status.Active, `alice`, `shell`)
-	c.Context = &heimdallContext.Context{
-		`password`: `s3cret`,
-		`nested`:   map[string]any{`token`: `t0k`},
-	}
-	got := mustSubmitCommand(t, h, c)
-
-	if !reflect.DeepEqual(viewCommand(got).Context, viewCommand(c).Context) {
-		t.Errorf("context: got %v, want %v", viewCommand(got).Context, viewCommand(c).Context)
-	}
-}
-
-// TestCommandStatusUpdate changes a command's status and records who changed it.
-func TestCommandStatusUpdate(t *testing.T) {
-	h := newDAL(t)
-	id := uniqueID(`cmd`)
-	mustSubmitCommand(t, h, newCommand(id, status.Active, `alice`, `shell`))
+// TestCommandHandlersMapStoreErrors: the store's ErrNotFound is the API's unknown command_id, and
+// any other store error reaches the caller unchanged.
+func TestCommandHandlersMapStoreErrors(t *testing.T) {
 
 	ctx := context.Background()
-	res, err := h.updateCommandStatus(ctx, &command.Command{Object: object.Object{ID: id, User: `bob`}, Status: status.Inactive})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if s := res.(*command.Command).Status; s != status.Inactive {
-		t.Errorf("update returned status %v, want %v", s, status.Inactive)
-	}
+	c := &command.Command{Object: object.Object{ID: `c1`, User: `bob`}, Status: status.Inactive}
+	boom := errors.New(`boom`)
 
-	got, err := h.getCommand(ctx, &command.Command{Object: object.Object{ID: id}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if c := got.(*command.Command); c.Status != status.Inactive || c.User != `bob` {
-		t.Errorf("after update: status %v, user %s; want %v, bob", c.Status, c.User, status.Inactive)
-	}
-}
-
-func TestCommandUnknownID(t *testing.T) {
-	h := newDAL(t)
-	ctx := context.Background()
-	unknown := &command.Command{Object: object.Object{ID: uniqueID(`missing`), User: `bob`}, Status: status.Inactive}
-
-	tests := []struct {
+	handlers := []struct {
 		name string
-		call func() (any, error)
+		call func(h *Heimdall) (any, error)
 	}{
-		{`get`, func() (any, error) { return h.getCommand(ctx, unknown) }},
-		{`get status`, func() (any, error) { return h.getCommandStatus(ctx, unknown) }},
-		{`update status`, func() (any, error) { return h.updateCommandStatus(ctx, unknown) }},
+		{`get`, func(h *Heimdall) (any, error) { return h.getCommand(ctx, c) }},
+		{`get status`, func(h *Heimdall) (any, error) { return h.getCommandStatus(ctx, c) }},
+		{`update status`, func(h *Heimdall) (any, error) { return h.updateCommandStatus(ctx, c) }},
 	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			if _, err := tt.call(); !errors.Is(err, ErrUnknownCommandID) {
-				t.Errorf("got error %v, want %v", err, ErrUnknownCommandID)
-			}
-		})
+	storeErrors := []struct {
+		name string
+		err  error
+		want error
+	}{
+		{`not found`, fmt.Errorf("%w: command c1", plugin.ErrNotFound), ErrUnknownCommandID},
+		{`other`, boom, boom},
 	}
+	for _, hd := range handlers {
+		for _, se := range storeErrors {
+			t.Run(hd.name+`/`+se.name, func(t *testing.T) {
+				h, commands, _ := newFakeCatalog()
+				commands.err = se.err
+				if _, err := hd.call(h); !errors.Is(err, se.want) {
+					t.Errorf("got error %v, want %v", err, se.want)
+				}
+			})
+		}
+	}
+
 }
 
-// TestCommandListFilters lists three commands under a prefix no other test uses. Results are newest
-// first and carry their tags.
-func TestCommandListFilters(t *testing.T) {
-	h := newDAL(t)
-	prefix := uniqueID(`ls`)
+// TestSubmitCommand stores the command, then returns it as the store reads it back. A command
+// without routing tags is the client's mistake and never reaches the store.
+func TestSubmitCommand(t *testing.T) {
 
-	created := map[string]*command.Command{}
-	for _, c := range []*command.Command{
-		newCommand(prefix+`-a`, status.Active, `alice`, `shell`),
-		newCommand(prefix+`-b`, status.Inactive, `bob`, `ping`),
-		newCommand(prefix+`-c`, status.Deleted, `alice`, `shell`),
-	} {
-		created[c.ID] = mustSubmitCommand(t, h, c)
-	}
+	stored := newCommand(`c1`, status.Active, `alice`, `shell`)
+	boom := errors.New(`boom`)
 
 	tests := []struct {
-		name   string
-		filter database.Filter
-		want   []string // ids, newest first
+		name      string
+		command   *command.Command
+		storeErr  error
+		wantErr   error
+		wantCalls []string
 	}{
-		{`name only`, database.Filter{}, []string{`c`, `b`, `a`}},
-		{`status list`, database.Filter{`status`: `ACTIVE,INACTIVE`}, []string{`b`, `a`}},
-		{`username`, database.Filter{`username`: `bob`}, []string{`b`}},
-		{`plugin`, database.Filter{`plugin`: `shell`}, []string{`c`, `a`}},
+		{`stored and read back`, newCommand(`c1`, status.Active, `alice`, `shell`), nil, nil, []string{`Upsert`, `Get`}},
+		{`no tags`, &command.Command{Object: object.Object{ID: `c1`}, ClusterTags: tags(`x`)}, nil, ErrBadRequest, nil},
+		{`no cluster tags`, &command.Command{Object: object.Object{ID: `c1`, Tags: tags(`a`)}}, nil, ErrBadRequest, nil},
+		{`store fails`, newCommand(`c1`, status.Active, `alice`, `shell`), boom, boom, []string{`Upsert`}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			tt.filter[`name`] = prefix + `-%`
-			res, err := h.getCommands(context.Background(), &tt.filter)
-			if err != nil {
-				t.Fatal(err)
-			}
+			h, commands, _ := newFakeCatalog()
+			commands.item, commands.err = stored, tt.storeErr
 
-			var ids []string
-			for _, c := range res.(*resultset).Data.([]*command.Command) {
-				ids = append(ids, c.ID[len(prefix)+1:])
-				if want := created[c.ID]; want == nil {
-					t.Errorf("listed %s, which this test did not create", c.ID)
-				} else if !reflect.DeepEqual(viewCommand(c), viewCommand(want)) {
-					t.Errorf("listed %+v, want %+v", viewCommand(c), viewCommand(want))
-				}
+			got, err := h.submitCommand(context.Background(), tt.command)
+			if !errors.Is(err, tt.wantErr) {
+				t.Fatalf("got error %v, want %v", err, tt.wantErr)
 			}
-			if !reflect.DeepEqual(ids, tt.want) {
-				t.Errorf("got %v, want %v", ids, tt.want)
+			if !reflect.DeepEqual(commands.calls, tt.wantCalls) {
+				t.Errorf("store calls %v, want %v", commands.calls, tt.wantCalls)
+			}
+			if tt.wantErr == nil && (commands.stored != tt.command || got != stored) {
+				t.Errorf("stored %p and returned %v; want %p stored and the store's copy returned", commands.stored, got, tt.command)
 			}
 		})
 	}
+
+}
+
+// TestUpdateCommandStatus passes the id, new status and user to the store, then returns the
+// status as the store reads it back.
+func TestUpdateCommandStatus(t *testing.T) {
+
+	h, commands, _ := newFakeCatalog()
+	commands.item = &command.Command{Status: status.Inactive}
+
+	got, err := h.updateCommandStatus(context.Background(),
+		&command.Command{Object: object.Object{ID: `c1`, User: `bob`}, Status: status.Inactive})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if s := commands.status; s.id != `c1` || s.to != status.Inactive || s.user != `bob` {
+		t.Errorf("set status %+v, want c1, %v, bob", s, status.Inactive)
+	}
+	if want := []string{`SetStatus`, `GetStatus`}; !reflect.DeepEqual(commands.calls, want) {
+		t.Errorf("store calls %v, want %v", commands.calls, want)
+	}
+	if got != commands.item {
+		t.Errorf("returned %v, want the store's status", got)
+	}
+
+}
+
+// TestGetCommands turns the query string into the store's query and wraps the result. A bad
+// status name is the client's mistake and never reaches the store.
+func TestGetCommands(t *testing.T) {
+
+	listed := []*command.Command{newCommand(`c1`, status.Active, `alice`, `shell`)}
+	boom := errors.New(`boom`)
+
+	tests := []struct {
+		name      string
+		filter    catalogFilter
+		storeErr  error
+		wantQuery plugin.CatalogQuery
+		wantErr   error
+		wantCalls []string
+	}{
+		{
+			name:      `every filter`,
+			filter:    catalogFilter{ID: `c%`, Name: `n%`, Version: `1`, Username: `bob`, Plugin: `shell`, Status: `active, INACTIVE`},
+			wantQuery: plugin.CatalogQuery{ID: `c%`, Name: `n%`, Version: `1`, User: `bob`, Plugin: `shell`, Statuses: []status.Status{status.Active, status.Inactive}},
+			wantCalls: []string{`List`},
+		},
+		{name: `no filter`, wantCalls: []string{`List`}},
+		{name: `bad status`, filter: catalogFilter{Status: `ACTIVE,GONE`}, wantErr: ErrBadRequest},
+		{name: `store fails`, storeErr: boom, wantErr: boom, wantCalls: []string{`List`}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			h, commands, _ := newFakeCatalog()
+			commands.items, commands.err = listed, tt.storeErr
+
+			got, err := h.getCommands(context.Background(), &tt.filter)
+			if !errors.Is(err, tt.wantErr) {
+				t.Fatalf("got error %v, want %v", err, tt.wantErr)
+			}
+			if !reflect.DeepEqual(commands.calls, tt.wantCalls) {
+				t.Errorf("store calls %v, want %v", commands.calls, tt.wantCalls)
+			}
+			if tt.wantErr != nil {
+				return
+			}
+			if !reflect.DeepEqual(commands.query, tt.wantQuery) {
+				t.Errorf("query %+v, want %+v", commands.query, tt.wantQuery)
+			}
+			if rs, ok := got.(*resultset); !ok || !reflect.DeepEqual(rs.Data, listed) {
+				t.Errorf("returned %#v, want a resultset of the store's commands", got)
+			}
+		})
+	}
+
 }
 
 func TestCommandStatuses(t *testing.T) {

@@ -41,17 +41,17 @@ type Store struct {
 	Jobs     JobStore
 }
 
-// use makes s the store that st hands out.
-func (s *Store) use(st Storer) {
-	s.Commands, s.Clusters, s.Jobs = st.Commands(), st.Clusters(), st.Jobs()
+// NewStore returns the stores st hands out.
+func NewStore(st Storer) *Store {
+	return &Store{Commands: st.Commands(), Clusters: st.Clusters(), Jobs: st.Jobs()}
 }
 
-// CatalogStore keeps one kind of catalog object: commands or clusters. The config owns their
-// definitions; the store keeps a copy for the API to list, and owns their status. Commands and
+// CatalogStore keeps one kind of catalog object: commands or clusters. Heimdall records each one
+// from its config at startup, and the API reads them and changes their status. Commands and
 // clusters are kept the same way, so they share this interface.
 type CatalogStore[T any] interface {
-	// Upsert records an object from the config. It replaces the stored definition and tags (and a
-	// command's cluster tags), and keeps the stored status.
+	// Upsert records an object, replacing any stored one with the same ID: its definition, status
+	// and tags (and a command's cluster tags).
 	Upsert(ctx context.Context, v T) error
 	// Get returns an object by ID, with its context and tags, or ErrNotFound.
 	Get(ctx context.Context, id string) (T, error)

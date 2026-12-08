@@ -1,0 +1,231 @@
+package postgres
+
+import (
+	"context"
+	_ "embed"
+	"encoding/json"
+	"time"
+
+	"github.com/hladush/go-telemetry/pkg/telemetry"
+
+	"github.com/patterninc/heimdall/internal/pkg/database"
+	"github.com/patterninc/heimdall/pkg/object"
+	"github.com/patterninc/heimdall/pkg/object/cluster"
+	"github.com/patterninc/heimdall/pkg/object/status"
+	"github.com/patterninc/heimdall/pkg/plugin"
+)
+
+//go:embed queries/cluster/upsert.sql
+var queryClusterUpsert string
+
+//go:embed queries/cluster/select.sql
+var queryClusterSelect string
+
+//go:embed queries/cluster/status_select.sql
+var queryClusterStatusSelect string
+
+//go:embed queries/cluster/status_update.sql
+var queryClusterStatusUpdate string
+
+//go:embed queries/cluster/tags_delete.sql
+var queryClusterTagsDelete string
+
+//go:embed queries/cluster/tags_insert.sql
+var queryClusterTagsInsert string
+
+//go:embed queries/cluster/list.sql
+var queryClustersList string
+
+//go:embed queries/cluster/tags_select.sql
+var queryClusterTagsSelect string
+
+var (
+	upsertClusterMethod       = telemetry.NewMethod("db_connection", "upsert_cluster")
+	getClusterMethod          = telemetry.NewMethod("db_connection", "get_cluster")
+	getClusterStatusMethod    = telemetry.NewMethod("db_connection", "get_cluster_status")
+	updateClusterStatusMethod = telemetry.NewMethod("db_connection", "update_cluster_status")
+	getClustersMethod         = telemetry.NewMethod("db_connection", "get_clusters")
+)
+
+// clusterStore keeps clusters: plugin.ClusterStore.
+type clusterStore struct {
+	db *database.Database
+}
+
+func (s *clusterStore) Upsert(ctx context.Context, c *cluster.Cluster) error {
+
+	defer upsertClusterMethod.RecordLatency(time.Now())
+	upsertClusterMethod.CountRequest()
+
+	sess, err := s.db.NewSessionContext(ctx, true)
+	if err != nil {
+		upsertClusterMethod.LogAndCountError(err, "new_session")
+		return err
+	}
+	defer sess.Close()
+
+	clusterID, err := sess.InsertRow(queryClusterUpsert, c.Status, c.ID, c.Name, c.Version, c.Description, c.Context.String(), c.User)
+	if err != nil {
+		return err
+	}
+
+	if err := replaceSet(sess, queryClusterTagsDelete, queryClusterTagsInsert, clusterID, c.Tags.SliceAny()); err != nil {
+		return err
+	}
+
+	if err := sess.Commit(); err != nil {
+		upsertClusterMethod.LogAndCountError(err, "commit")
+		return err
+	}
+
+	upsertClusterMethod.CountSuccess()
+	return nil
+
+}
+
+func (s *clusterStore) Get(ctx context.Context, id string) (*cluster.Cluster, error) {
+
+	defer getClusterMethod.RecordLatency(time.Now())
+	getClusterMethod.CountRequest()
+
+	sess, err := s.db.NewSessionContext(ctx, false)
+	if err != nil {
+		getClusterMethod.LogAndCountError(err, "new_session")
+		return nil, err
+	}
+	defer sess.Close()
+
+	row, err := sess.QueryRow(queryClusterSelect, id)
+	if err != nil {
+		return nil, err
+	}
+
+	r := &cluster.Cluster{Object: object.Object{ID: id}}
+	var clusterContext string
+	if err := row.Scan(&r.SystemID, &r.Status, &r.Name, &r.Version, &r.Description, &clusterContext,
+		&r.User, &r.CreatedAt, &r.UpdatedAt); err != nil {
+		return nil, notFound(err, `cluster`, id)
+	}
+
+	if err := clusterParseContextAndTags(r, clusterContext, sess); err != nil {
+		getClusterMethod.LogAndCountError(err, "cluster_parse_context_and_tags")
+		return nil, err
+	}
+
+	getClusterMethod.CountSuccess()
+	return r, nil
+
+}
+
+func (s *clusterStore) GetStatus(ctx context.Context, id string) (*cluster.Cluster, error) {
+
+	defer getClusterStatusMethod.RecordLatency(time.Now())
+	getClusterStatusMethod.CountRequest()
+
+	sess, err := s.db.NewSessionContext(ctx, false)
+	if err != nil {
+		getClusterStatusMethod.LogAndCountError(err, "new_session")
+		return nil, err
+	}
+	defer sess.Close()
+
+	row, err := sess.QueryRow(queryClusterStatusSelect, id)
+	if err != nil {
+		return nil, err
+	}
+
+	r := &cluster.Cluster{}
+	if err := row.Scan(&r.Status, &r.UpdatedAt); err != nil {
+		return nil, notFound(err, `cluster`, id)
+	}
+
+	getClusterStatusMethod.CountSuccess()
+	return r, nil
+
+}
+
+func (s *clusterStore) SetStatus(ctx context.Context, id string, st status.Status, user string) error {
+
+	defer updateClusterStatusMethod.RecordLatency(time.Now())
+	updateClusterStatusMethod.CountRequest()
+
+	sess, err := s.db.NewSessionContext(ctx, false)
+	if err != nil {
+		updateClusterStatusMethod.LogAndCountError(err, "new_session")
+		return err
+	}
+	defer sess.Close()
+
+	rowsAffected, err := sess.Exec(queryClusterStatusUpdate, id, st, user)
+	if err != nil {
+		return err
+	}
+	if rowsAffected == 0 {
+		return missing(`cluster`, id)
+	}
+
+	updateClusterStatusMethod.CountSuccess()
+	return nil
+
+}
+
+func (s *clusterStore) List(ctx context.Context, q plugin.CatalogQuery) ([]*cluster.Cluster, error) {
+
+	defer getClustersMethod.RecordLatency(time.Now())
+	getClustersMethod.CountRequest()
+
+	sess, err := s.db.NewSessionContext(ctx, false)
+	if err != nil {
+		getClustersMethod.LogAndCountError(err, "new_session")
+		return nil, err
+	}
+	defer sess.Close()
+
+	rows, err := sess.Query(queryClustersList, q.ID, q.Name, q.Version, q.User, intArray(q.Statuses))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	result := make([]*cluster.Cluster, 0, 100)
+	for rows.Next() {
+
+		clusterContext := ``
+		r := &cluster.Cluster{}
+
+		if err := rows.Scan(&r.SystemID, &r.Status, &r.ID, &r.Name, &r.Version, &r.Description,
+			&clusterContext, &r.User, &r.CreatedAt, &r.UpdatedAt); err != nil {
+			return nil, err
+		}
+
+		if err := clusterParseContextAndTags(r, clusterContext, sess); err != nil {
+			return nil, err
+		}
+
+		result = append(result, r)
+
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+
+	getClustersMethod.CountSuccess()
+	return result, nil
+
+}
+
+func clusterParseContextAndTags(c *cluster.Cluster, clusterContext string, sess *database.Session) (err error) {
+
+	if clusterContext != `` {
+		if err = json.Unmarshal([]byte(clusterContext), &c.Context); err != nil {
+			return err
+		}
+	}
+
+	if c.Tags, err = sess.SelectSet(queryClusterTagsSelect, c.SystemID); err != nil {
+		return err
+	}
+
+	return nil
+
+}

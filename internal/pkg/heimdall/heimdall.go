@@ -25,6 +25,7 @@ import (
 	"github.com/patterninc/heimdall/internal/pkg/pool"
 	"github.com/patterninc/heimdall/internal/pkg/rbac"
 	"github.com/patterninc/heimdall/internal/pkg/server"
+	"github.com/patterninc/heimdall/internal/pkg/store/postgres"
 	heimdallContext "github.com/patterninc/heimdall/pkg/context"
 	"github.com/patterninc/heimdall/pkg/object/cluster"
 	"github.com/patterninc/heimdall/pkg/object/command"
@@ -76,6 +77,7 @@ type Heimdall struct {
 	ShutdownTimeout      int                  `yaml:"shutdown_timeout,omitempty" json:"shutdown_timeout,omitempty"`
 	Build                *build.Build         `yaml:"-" json:"-"`
 	agentName            string
+	store                *plugin.Store
 	compiledIn           []plugin.Plugin
 	commandHandlers      map[string]plugin.Handler
 }
@@ -192,6 +194,8 @@ func (h *Heimdall) build() error {
 		return err
 	}
 
+	h.store = plugin.NewStore(postgres.New(h.Database))
+
 	if h.Identity != nil {
 		if err := h.Identity.Build(plugins); err != nil {
 			return fmt.Errorf("identity: %w", err)
@@ -306,16 +310,14 @@ func (h *Heimdall) Run(args []string) error {
 // Start serves the API until ctx is done, then drains in-flight work for up to ShutdownTimeout seconds.
 func (h *Heimdall) start(ctx context.Context) error {
 
-	// register commands to db
+	// record the config's commands and clusters in the store
 	for _, c := range h.Commands {
-		if err := h.commandUpsert(c); err != nil {
+		if err := h.store.Commands.Upsert(ctx, c); err != nil {
 			return err
 		}
 	}
-
-	// register clusters to db
 	for _, c := range h.Clusters {
-		if err := h.clusterUpsert(c); err != nil {
+		if err := h.store.Clusters.Upsert(ctx, c); err != nil {
 			return err
 		}
 	}

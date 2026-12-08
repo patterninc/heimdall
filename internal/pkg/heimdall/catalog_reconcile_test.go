@@ -23,12 +23,12 @@ import (
 func syncCatalog(t *testing.T, h *Heimdall) {
 	t.Helper()
 	for _, c := range h.Commands {
-		if err := h.commandUpsert(c); err != nil {
+		if err := h.store.Commands.Upsert(context.Background(), c); err != nil {
 			t.Fatal(err)
 		}
 	}
 	for _, c := range h.Clusters {
-		if err := h.clusterUpsert(c); err != nil {
+		if err := h.store.Clusters.Upsert(context.Background(), c); err != nil {
 			t.Fatal(err)
 		}
 	}

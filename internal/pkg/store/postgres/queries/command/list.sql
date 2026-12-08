@@ -13,9 +13,13 @@ select
     c.updated_at
 from
     commands c
-    join command_statuses cs on cs.command_status_id = c.command_status_id{{ if .Clause }}
 where
-    {{ .Clause }}{{end}}
+    ($1 = '' or c.command_id like $1) and
+    ($2 = '' or c.command_name like $2) and
+    ($3 = '' or c.command_version like $3) and
+    ($4 = '' or c.username like $4) and
+    ($5 = '' or c.command_plugin like $5) and
+    (cardinality($6::int[]) = 0 or c.command_status_id = any($6))
 order by
     c.system_command_id desc
 limit
