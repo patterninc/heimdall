@@ -35,8 +35,8 @@ type AccessChecker interface {
 //	    on_deny: block       # optional: warn (the default) or block
 //	  - name: audit
 type RBAC struct {
-	Name          string `yaml:"name" json:"name"`
-	OnDeny        OnDeny `yaml:"on_deny,omitempty" json:"on_deny,omitempty"`
+	Name          string              `yaml:"name" json:"name"`
+	OnDeny        OnDeny              `yaml:"on_deny,omitempty" json:"on_deny,omitempty"`
 	AccessChecker `yaml:"-" json:"-"` // set at build, from Name
 }
 
