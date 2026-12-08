@@ -49,7 +49,7 @@ func (st *suite) testJobClaim(t *testing.T) {
 	canceling := f.insert(t, f.newJob(uniqueID(`canceling`), jobStatus.Canceling, `alice`))
 	held := f.insert(t, f.newJob(uniqueID(`held`), jobStatus.Accepted, `alice`))
 	f.fx.SetLease(t, held.SystemID, Lease{State: Claimed, Agent: `someone-else`})
-	syncJob := f.newJob(uniqueID(`sync`), jobStatus.Running, `alice`)
+	syncJob := f.newJob(uniqueID(`sync`), jobStatus.Succeeded, `alice`)
 	syncJob.IsSync = true
 	syncJob = f.insert(t, syncJob)
 
@@ -65,7 +65,7 @@ func (st *suite) testJobClaim(t *testing.T) {
 		{`a job released while running`, released, true, jobStatus.Running},
 		{`a canceling job`, canceling, false, jobStatus.Canceling},
 		{`a job another agent holds`, held, false, jobStatus.Accepted},
-		{`a sync job`, syncJob, false, jobStatus.Running},
+		{`a sync job`, syncJob, false, jobStatus.Succeeded},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

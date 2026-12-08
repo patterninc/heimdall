@@ -28,6 +28,9 @@ var (
 	ErrDeleted = errors.New(`deleted`)
 	// ErrInvalidCursor: a JobsQuery cursor the store didn't issue, or can't read.
 	ErrInvalidCursor = errors.New(`invalid pagination cursor`)
+	// ErrJobNotRunnable: SetRunning found the job canceled or already ended, so the agent mustn't
+	// run it.
+	ErrJobNotRunnable = errors.New(`job is canceled or has ended`)
 )
 
 // Storer is everything heimdall keeps: what a store plugin implements. It hands out one store per
@@ -182,6 +185,7 @@ type (
 type JobStore interface {
 	// Insert records a job that runs the command and cluster with these IDs, with its tags and
 	// criteria, and sets j.SystemID. An async job (!j.IsSync) is also queued for an agent to claim.
+	// A sync job is never queued, so Insert refuses one that hasn't ended and stores nothing.
 	Insert(ctx context.Context, j *job.Job, commandID, clusterID string) error
 	// Get returns a job by ID, with its context, tags, criteria and attributes, or ErrNotFound.
 	Get(ctx context.Context, id string) (*job.Job, error)
@@ -198,11 +202,14 @@ type JobStore interface {
 	// the janitor released for another agent to resume. Jobs come with their context, tags and
 	// criteria.
 	Claim(ctx context.Context, agent string, limit int) ([]*job.Job, error)
-	// SetRunning moves a claimed job to RUNNING and records j.JobAttributes.
+	// SetRunning moves a claimed job to RUNNING and records j.JobAttributes. It returns
+	// ErrJobNotRunnable, and changes nothing, for a job that is no longer ACCEPTED or RUNNING:
+	// canceled, or ended by the janitor since it was claimed.
 	SetRunning(ctx context.Context, j *job.Job) error
 	// Finish records j.Status, j.Error and j.JobAttributes. A final status removes the job from
-	// the queue; CANCELING keeps it there, released, for the janitor to clean up and end. Any other
-	// status is an error and changes nothing: a job that isn't final never leaves the queue.
+	// the queue; CANCELING keeps it there, released, for the janitor to clean up and end, and
+	// leaves a job that is already final alone. Any other status is an error and changes nothing:
+	// a job that isn't final never leaves the queue.
 	Finish(ctx context.Context, j *job.Job) error
 	// Keepalive refreshes the agent's claim on a job it runs. It never touches a claim the agent
 	// doesn't hold, including the janitor's claim under the same agent name.
@@ -217,7 +224,7 @@ type JobStore interface {
 	HeartbeatCleanup(ctx context.Context, agent string, systemJobIDs []int64) error
 	// FinalizeCleanup ends the jobs whose cleanup claim the agent still holds: a CANCELING job
 	// becomes CANCELED, any other unfinished job FAILED, and the job leaves the queue. A job the
-	// agent no longer holds is left alone.
+	// agent no longer holds is left alone, and a job leaves the queue only once it's final.
 	FinalizeCleanup(ctx context.Context, agent string, systemJobIDs []int64) error
 	// DeleteFinished deletes finished jobs last updated before the cutoff, with their tags.
 	DeleteFinished(ctx context.Context, before time.Time) error

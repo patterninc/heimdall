@@ -3,6 +3,7 @@ package heimdall
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -18,6 +19,7 @@ import (
 	"github.com/patterninc/heimdall/pkg/object/job"
 	jobStatus "github.com/patterninc/heimdall/pkg/object/job/status"
 	"github.com/patterninc/heimdall/pkg/object/status"
+	"github.com/patterninc/heimdall/pkg/plugin"
 )
 
 // TestGetAsyncJobs claims jobs under this agent's name, as many as the pool asks for.
@@ -77,6 +79,28 @@ func TestRunAsyncJobEndsOnEveryPath(t *testing.T) {
 				t.Errorf("finished %+v, want FAILED with error %q", f, tt.wantErr)
 			}
 		})
+	}
+
+}
+
+// TestRunAsyncJobNotRunnable: a job canceled or ended after it was claimed isn't run. The agent
+// finishes it as CANCELING: the store keeps a canceled job queued for the janitor to clean up, and
+// leaves one the janitor already ended alone.
+func TestRunAsyncJobNotRunnable(t *testing.T) {
+
+	h, jobs := newFakeJobs()
+	jobs.runErr = fmt.Errorf("set running: %w", plugin.ErrJobNotRunnable)
+	h.Commands = command.Commands{`c1`: newCommand(`c1`, status.Active, `alice`, `shell`)}
+	j := &job.Job{Object: object.Object{ID: `j1`}, CommandID: `c1`, ClusterID: `cl1`, Status: jobStatus.Accepted}
+
+	if err := h.runAsyncJob(context.Background(), j); err != nil {
+		t.Errorf("error %v, want none: nothing went wrong", err)
+	}
+	if want := []string{`SetRunning`, `Finish`}; !reflect.DeepEqual(jobs.calls, want) {
+		t.Errorf("store calls %v, want %v", jobs.calls, want)
+	}
+	if f := jobs.finished; f == nil || f.Status != jobStatus.Canceling {
+		t.Errorf("finished %+v, want CANCELING", f)
 	}
 
 }

@@ -47,7 +47,8 @@ func viewJob(j *job.Job) jobView {
 // jobFixture is a store with a command and a cluster for jobs to point at, and the fixtures for
 // what the store has no method for.
 type jobFixture struct {
-	jobs    plugin.JobStore
+	jobs    plugin.JobStore // the store under test, checking the queue invariant after every call
+	checked *queueChecked
 	fx      Fixtures
 	command string // id, which is also its name
 	cluster string
@@ -56,7 +57,8 @@ type jobFixture struct {
 func (st *suite) newJobFixture(t *testing.T) *jobFixture {
 	t.Helper()
 	s, fx := st.open(t)
-	f := &jobFixture{jobs: s.Jobs(), fx: fx, command: uniqueID(`cmd`), cluster: uniqueID(`cl`)}
+	checked := newQueueChecked(t, s.Jobs(), fx)
+	f := &jobFixture{jobs: checked, checked: checked, fx: fx, command: uniqueID(`cmd`), cluster: uniqueID(`cl`)}
 	mustReconcileCommands(t, s.Commands(), newCommand(f.command, status.Active, `alice`, `shell`))
 	mustReconcileClusters(t, s.Clusters(), newCluster(f.cluster, status.Active, `alice`))
 	return f
@@ -114,7 +116,9 @@ func (st *suite) testJobInsert(t *testing.T) {
 	for _, isSync := range []bool{false, true} {
 		name := map[bool]string{false: `async`, true: `sync`}[isSync]
 		t.Run(name, func(t *testing.T) {
-			j := f.newJob(uniqueID(`job`), jobStatus.New, `alice`, `a`, `b`)
+			// heimdall stores a sync job only once it has ended
+			s := map[bool]jobStatus.Status{false: jobStatus.New, true: jobStatus.Succeeded}[isSync]
+			j := f.newJob(uniqueID(`job`), s, `alice`, `a`, `b`)
 			j.IsSync, j.StoreResultSync = isSync, true
 			j.Context = &heimdallContext.Context{`password`: `s3cret`, `nested`: map[string]any{`token`: `t0k`}}
 

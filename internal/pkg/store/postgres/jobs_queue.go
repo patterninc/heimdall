@@ -12,6 +12,7 @@ import (
 
 	"github.com/patterninc/heimdall/pkg/object/job"
 	jobStatus "github.com/patterninc/heimdall/pkg/object/job/status"
+	"github.com/patterninc/heimdall/pkg/plugin"
 )
 
 //go:embed queries/job/active_select.sql
@@ -22,6 +23,12 @@ var queryJobStatusBatchUpdate string
 
 //go:embed queries/job/status_update.sql
 var queryJobStatusUpdate string
+
+//go:embed queries/job/running_update.sql
+var queryJobRunningUpdate string
+
+//go:embed queries/job/canceling_update.sql
+var queryJobCancelingUpdate string
 
 //go:embed queries/job/active_delete.sql
 var queryActiveJobDelete string
@@ -109,8 +116,15 @@ func (s *jobStore) SetRunning(ctx context.Context, j *job.Job) error {
 	}
 	defer sess.Close()
 
-	_, err = sess.Exec(queryJobStatusUpdate, jobStatus.Running, ``, attributesJSON(j), j.SystemID)
-	return err
+	// only an ACCEPTED or RUNNING job runs: one canceled or ended since it was claimed doesn't
+	updated, err := sess.Exec(queryJobRunningUpdate, attributesJSON(j), j.SystemID)
+	if err != nil {
+		return err
+	}
+	if updated == 0 {
+		return fmt.Errorf("set job %d running: %w", j.SystemID, plugin.ErrJobNotRunnable)
+	}
+	return nil
 
 }
 
@@ -119,15 +133,7 @@ func (s *jobStore) Finish(ctx context.Context, j *job.Job) error {
 	defer updateAsyncJobStatusMethod.RecordLatency(time.Now())
 	updateAsyncJobStatusMethod.CountRequest()
 
-	// a job leaves the queue only when it's final; a canceling one stays, released, for the
-	// janitor to run its plugin's Cleanup and end it CANCELED
-	var queueQuery string
-	switch {
-	case j.Status.IsFinal():
-		queueQuery = queryActiveJobDelete
-	case j.Status == jobStatus.Canceling:
-		queueQuery = queryActiveJobsRelease
-	default:
+	if !j.Status.IsFinal() && j.Status != jobStatus.Canceling {
 		err := fmt.Errorf("finish job %d: status %d is neither final nor CANCELING", j.SystemID, j.Status)
 		updateAsyncJobStatusMethod.LogAndCountError(err, "status_check")
 		return err
@@ -140,13 +146,8 @@ func (s *jobStore) Finish(ctx context.Context, j *job.Job) error {
 	}
 	defer sess.Close()
 
-	if _, err := sess.Exec(queryJobStatusUpdate, j.Status, j.Error, attributesJSON(j), j.SystemID); err != nil {
-		updateAsyncJobStatusMethod.LogAndCountError(err, "status_update")
-		return err
-	}
-
-	if _, err := sess.Exec(queueQuery, j.SystemID); err != nil {
-		updateAsyncJobStatusMethod.LogAndCountError(err, "queue_update")
+	if err := finish(sess, j); err != nil {
+		updateAsyncJobStatusMethod.LogAndCountError(err, "finish")
 		return err
 	}
 
@@ -156,6 +157,35 @@ func (s *jobStore) Finish(ctx context.Context, j *job.Job) error {
 	}
 
 	updateAsyncJobStatusMethod.CountSuccess()
+	return nil
+
+}
+
+// finish records a job's outcome. A final status takes the job off the queue in the same step. A
+// canceling job stays on it, released, for the janitor to run its plugin's Cleanup and end it
+// CANCELED; one the janitor has already ended keeps the status it was given.
+func finish(sess *Session, j *job.Job) error {
+
+	if j.Status.IsFinal() {
+		if _, err := sess.Exec(queryJobStatusUpdate, j.Status, j.Error, attributesJSON(j), j.SystemID); err != nil {
+			return fmt.Errorf("status_update: %w", err)
+		}
+		if _, err := sess.Exec(queryActiveJobDelete, j.SystemID); err != nil {
+			return fmt.Errorf("active_delete: %w", err)
+		}
+		return nil
+	}
+
+	updated, err := sess.Exec(queryJobCancelingUpdate, j.Error, attributesJSON(j), j.SystemID)
+	if err != nil {
+		return fmt.Errorf("canceling_update: %w", err)
+	}
+	if updated == 0 {
+		return nil // already final
+	}
+	if _, err := sess.Exec(queryActiveJobsRelease, j.SystemID); err != nil {
+		return fmt.Errorf("active_release: %w", err)
+	}
 	return nil
 
 }
