@@ -64,6 +64,19 @@ func (f *jobFixture) insert(t *testing.T, id string) *job.Job {
 	return j
 }
 
+// hold makes agent the holder of a queued job's run claim, as Claim would.
+func (f *jobFixture) hold(t *testing.T, systemID int64, agent string) {
+	t.Helper()
+	sess, err := f.db.NewSession(false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sess.Close()
+	if _, err := sess.Exec(`update active_jobs set agent_name = $2, last_heartbeat = extract(epoch from now())::int, routine_type_id = 1 where system_job_id = $1`, systemID, agent); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // count returns a job's rows in table.
 func (f *jobFixture) count(t *testing.T, table string, systemID int64) int {
 	t.Helper()
@@ -87,8 +100,9 @@ func (f *jobFixture) count(t *testing.T, table string, systemID int64) int {
 func TestJobFinishCutsLongErrors(t *testing.T) {
 	f := newJobFixture(t)
 	j := f.insert(t, uniqueID(`job`))
+	f.hold(t, j.SystemID, `agent-a`)
 	j.Status, j.Error = jobStatus.Failed, strings.Repeat(`e`, 2000)
-	if err := f.jobs.Finish(context.Background(), j); err != nil {
+	if err := f.jobs.Finish(context.Background(), `agent-a`, j); err != nil {
 		t.Fatal(err)
 	}
 	got, err := f.jobs.Get(context.Background(), j.ID)

@@ -48,8 +48,9 @@ type fakeJobs struct {
 		agent string
 		limit int
 	}
-	finished   *job.Job // a copy of the job as Finish received it
-	keepalives chan int64
+	finished    *job.Job // a copy of the job as Finish received it
+	finishAgent string   // the agent Finish was called for
+	keepalives  chan int64
 }
 
 func (f *fakeJobs) Insert(_ context.Context, j *job.Job, commandID, clusterID string) error {
@@ -90,8 +91,8 @@ func (f *fakeJobs) SetRunning(context.Context, *job.Job) error {
 	return f.runErr
 }
 
-func (f *fakeJobs) Finish(_ context.Context, j *job.Job) error {
-	f.calls = append(f.calls, `Finish`)
+func (f *fakeJobs) Finish(_ context.Context, agent string, j *job.Job) error {
+	f.calls, f.finishAgent = append(f.calls, `Finish`), agent
 	finished := *j
 	f.finished = &finished
 	return f.finishErr

@@ -2,12 +2,14 @@ package storetest
 
 import (
 	"context"
+	"errors"
 	"reflect"
 	"testing"
 	"time"
 
 	"github.com/patterninc/heimdall/pkg/object/job"
 	jobStatus "github.com/patterninc/heimdall/pkg/object/job/status"
+	"github.com/patterninc/heimdall/pkg/plugin"
 )
 
 // claimAll claims every queued job no agent holds, for agent, and returns the ones in ids. The
@@ -145,9 +147,8 @@ func (st *suite) testJobSetRunning(t *testing.T) {
 	}
 }
 
-// testJobFinish records an async job's outcome: status, error and attributes, and takes it off the
-// queue. A later Finish without attributes keeps
-// the ones already stored.
+// testJobFinish records an async job's outcome for the agent that holds it: status, error and
+// attributes, and takes it off the queue. Finish without attributes keeps the ones stored.
 func (st *suite) testJobFinish(t *testing.T) {
 	f := st.newJobFixture(t)
 	ctx := context.Background()
@@ -156,10 +157,11 @@ func (st *suite) testJobFinish(t *testing.T) {
 	if !f.isQueued(t, j.SystemID) {
 		t.Fatal("async job not queued")
 	}
+	f.setLease(t, j.SystemID, Claimed, `agent-a`, 5, 0)
 
 	attributes := map[string]job.Attribute{`log`: {Kind: job.AttributeKindLink, Value: `https://example.com/log`}}
 	j.Status, j.Error, j.JobAttributes = jobStatus.Failed, `plugin failed`, attributes
-	if err := f.jobs.Finish(ctx, j); err != nil {
+	if err := f.jobs.Finish(ctx, `agent-a`, j); err != nil {
 		t.Fatal(err)
 	}
 
@@ -172,11 +174,17 @@ func (st *suite) testJobFinish(t *testing.T) {
 		t.Error("job still queued after Finish")
 	}
 
-	j.JobAttributes = nil
-	if err := f.jobs.Finish(ctx, j); err != nil {
+	kept := f.insert(t, f.newJob(uniqueID(`job`), jobStatus.Accepted, `alice`))
+	f.setLease(t, kept.SystemID, Claimed, `agent-a`, 5, 0)
+	kept.JobAttributes = attributes
+	if err := f.jobs.SetRunning(ctx, kept); err != nil {
 		t.Fatal(err)
 	}
-	if got := f.get(t, j.ID); !reflect.DeepEqual(got.JobAttributes, attributes) {
+	kept.Status, kept.JobAttributes = jobStatus.Succeeded, nil
+	if err := f.jobs.Finish(ctx, `agent-a`, kept); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.get(t, kept.ID); !reflect.DeepEqual(got.JobAttributes, attributes) {
 		t.Errorf("attributes after Finish without any: %v, want %v kept", got.JobAttributes, attributes)
 	}
 }
@@ -193,7 +201,7 @@ func (st *suite) testJobFinishCanceling(t *testing.T) {
 	f.setLease(t, j.SystemID, Claimed, `agent-a`, 5, 0)
 
 	j.Status = jobStatus.Canceling
-	if err := f.jobs.Finish(ctx, j); err != nil {
+	if err := f.jobs.Finish(ctx, `agent-a`, j); err != nil {
 		t.Fatal(err)
 	}
 	if got := f.get(t, j.ID); got.Status != jobStatus.Canceling {
@@ -207,7 +215,7 @@ func (st *suite) testJobFinishCanceling(t *testing.T) {
 		other := f.insert(t, f.newJob(uniqueID(`job`), jobStatus.Running, `alice`))
 		f.setLease(t, other.SystemID, Claimed, `agent-a`, 5, 0)
 		other.Status = s
-		if err := f.jobs.Finish(ctx, other); err == nil {
+		if err := f.jobs.Finish(ctx, `agent-a`, other); err == nil {
 			t.Errorf("Finish as %v succeeded, want an error: the status isn't final", s)
 		}
 		if l := f.fx.Lease(t, other.SystemID); l.State != Claimed {
@@ -252,4 +260,45 @@ func (st *suite) testJobKeepalive(t *testing.T) {
 func (f *jobFixture) heartbeatAge(t *testing.T, systemID int64) time.Duration {
 	t.Helper()
 	return f.fx.Lease(t, systemID).HeartbeatAge
+}
+
+// testJobFinishWithoutClaim: an agent can come back after losing its claim on a job: its heartbeat
+// went stale and a janitor took the job for cleanup, or the janitor released it and another agent
+// claimed it. Whatever the agent reports then, Finish returns ErrLeaseLost and leaves the job's
+// status and the current holder's claim alone; otherwise a janitor loses its claim mid-cleanup and
+// another one runs Cleanup again.
+func (st *suite) testJobFinishWithoutClaim(t *testing.T) {
+	f := st.newJobFixture(t)
+	ctx := context.Background()
+
+	holders := []struct {
+		name  string
+		lease Lease
+	}{
+		{`janitor cleaning`, Lease{State: Cleaning, Agent: thisJanitor, Attempts: 1, HeartbeatAge: 5 * time.Second}},
+		{`another agent`, Lease{State: Claimed, Agent: `agent-b`, HeartbeatAge: 5 * time.Second}},
+		{`released`, Lease{State: Released, HeartbeatAge: time.Minute}},
+	}
+	for _, h := range holders {
+		for _, from := range []jobStatus.Status{jobStatus.Running, jobStatus.Canceling} {
+			for _, to := range []jobStatus.Status{jobStatus.Canceling, jobStatus.Succeeded, jobStatus.Failed} {
+				t.Run(h.name+`/`+statusName(from)+` to `+statusName(to), func(t *testing.T) {
+					j := f.insert(t, f.newJob(uniqueID(`late`), from, `alice`))
+					f.fx.SetLease(t, j.SystemID, h.lease)
+
+					j.Status = to
+					if err := f.jobs.Finish(ctx, `agent-a`, j); !errors.Is(err, plugin.ErrLeaseLost) {
+						t.Errorf("late Finish: %v, want ErrLeaseLost", err)
+					}
+
+					if got := f.get(t, j.ID).Status; got != from {
+						t.Errorf("status %s after a late Finish, want %s kept", statusName(got), statusName(from))
+					}
+					if l := f.fx.Lease(t, j.SystemID); l.State != h.lease.State || l.Agent != h.lease.Agent {
+						t.Errorf("lease %+v after a late Finish, want %s by %q kept", l, h.lease.State, h.lease.Agent)
+					}
+				})
+			}
+		}
+	}
 }

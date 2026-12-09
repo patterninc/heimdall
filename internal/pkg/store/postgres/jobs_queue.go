@@ -33,6 +33,9 @@ var queryJobCancelingUpdate string
 //go:embed queries/job/active_delete.sql
 var queryActiveJobDelete string
 
+//go:embed queries/job/active_release.sql
+var queryActiveJobRelease string
+
 //go:embed queries/job/active_keepalive.sql
 var queryActiveJobKeepalive string
 
@@ -128,7 +131,7 @@ func (s *jobStore) SetRunning(ctx context.Context, j *job.Job) error {
 
 }
 
-func (s *jobStore) Finish(ctx context.Context, j *job.Job) error {
+func (s *jobStore) Finish(ctx context.Context, agent string, j *job.Job) error {
 
 	defer updateAsyncJobStatusMethod.RecordLatency(time.Now())
 	updateAsyncJobStatusMethod.CountRequest()
@@ -146,7 +149,7 @@ func (s *jobStore) Finish(ctx context.Context, j *job.Job) error {
 	}
 	defer sess.Close()
 
-	if err := finish(sess, j); err != nil {
+	if err := finish(sess, agent, j); err != nil {
 		updateAsyncJobStatusMethod.LogAndCountError(err, "finish")
 		return err
 	}
@@ -161,30 +164,36 @@ func (s *jobStore) Finish(ctx context.Context, j *job.Job) error {
 
 }
 
-// finish records a job's outcome. A final status takes the job off the queue in the same step. A
-// canceling job stays on it, released, for the janitor to run its plugin's Cleanup and end it
-// CANCELED; one the janitor has already ended keeps the status it was given.
-func finish(sess *Session, j *job.Job) error {
+// finish records a job's outcome for the agent that runs it. It acts only while the agent still
+// holds its run claim, and checks that claim in the same statement that gives it up: a final status
+// takes the job off the queue, and CANCELING releases it for the janitor to run its plugin's
+// Cleanup and end it CANCELED. A claim the agent has lost (to the janitor, or to another agent the
+// janitor released the job to) belongs to its new holder, so nothing changes: ErrLeaseLost.
+func finish(sess *Session, agent string, j *job.Job) error {
 
 	if j.Status.IsFinal() {
+		deleted, err := sess.Exec(queryActiveJobDelete, j.SystemID, agent)
+		if err != nil {
+			return fmt.Errorf("active_delete: %w", err)
+		}
+		if deleted == 0 {
+			return fmt.Errorf("finish job %d: %w", j.SystemID, plugin.ErrLeaseLost)
+		}
 		if _, err := sess.Exec(queryJobStatusUpdate, j.Status, j.Error, attributesJSON(j), j.SystemID); err != nil {
 			return fmt.Errorf("status_update: %w", err)
-		}
-		if _, err := sess.Exec(queryActiveJobDelete, j.SystemID); err != nil {
-			return fmt.Errorf("active_delete: %w", err)
 		}
 		return nil
 	}
 
-	updated, err := sess.Exec(queryJobCancelingUpdate, j.Error, attributesJSON(j), j.SystemID)
+	released, err := sess.Exec(queryActiveJobRelease, j.SystemID, agent)
 	if err != nil {
-		return fmt.Errorf("canceling_update: %w", err)
-	}
-	if updated == 0 {
-		return nil // already final
-	}
-	if _, err := sess.Exec(queryActiveJobsRelease, j.SystemID); err != nil {
 		return fmt.Errorf("active_release: %w", err)
+	}
+	if released == 0 {
+		return fmt.Errorf("finish job %d: %w", j.SystemID, plugin.ErrLeaseLost)
+	}
+	if _, err := sess.Exec(queryJobCancelingUpdate, j.Error, attributesJSON(j), j.SystemID); err != nil {
+		return fmt.Errorf("canceling_update: %w", err)
 	}
 	return nil
 

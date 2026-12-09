@@ -62,6 +62,7 @@ func TestRunAsyncJobEndsOnEveryPath(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			h, jobs := newFakeJobs()
+			h.agentName = `agent-1`
 			jobs.runErr = tt.runErr
 			h.Commands = command.Commands{`c1`: newCommand(`c1`, status.Active, `alice`, `shell`)}
 			j := &job.Job{Object: object.Object{ID: `j1`}, CommandID: tt.commandID, ClusterID: `cl1`}
@@ -77,6 +78,9 @@ func TestRunAsyncJobEndsOnEveryPath(t *testing.T) {
 			// RUNNING, nothing would ever pick it up again
 			if f := jobs.finished; f == nil || f.Status != jobStatus.Failed || f.Error != tt.wantErr {
 				t.Errorf("finished %+v, want FAILED with error %q", f, tt.wantErr)
+			}
+			if jobs.finishAgent != `agent-1` {
+				t.Errorf("finished for agent %q, want agent-1: the store checks the agent still holds the job", jobs.finishAgent)
 			}
 		})
 	}
