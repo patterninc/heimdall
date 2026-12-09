@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"time"
 
 	"github.com/hladush/go-telemetry/pkg/telemetry"
@@ -72,10 +73,15 @@ func failJob(j *job.Job, err error) error {
 }
 
 // updateAsyncJobStatus records the job's outcome and takes it off the queue. It returns the job's
-// own error: a failure to record it is only logged.
+// own error: a failure to record it is only logged. When this agent has lost the job (the janitor
+// took it, or released it to another agent), its new holder decides the outcome.
 func (h *Heimdall) updateAsyncJobStatus(j *job.Job, jobError error) error {
 
-	if err := h.Store.Jobs.Finish(context.Background(), j); err != nil {
+	err := h.Store.Jobs.Finish(context.Background(), h.agentName, j)
+	switch {
+	case errors.Is(err, plugin.ErrLeaseLost):
+		slog.Warn(`job outcome not recorded: this agent no longer holds the job`, `job_id`, j.ID)
+	case err != nil:
 		// TODO: implement proper logging
 		fmt.Println(`job status update error:`, err)
 	}
