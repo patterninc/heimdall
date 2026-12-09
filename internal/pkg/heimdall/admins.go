@@ -9,7 +9,12 @@ import (
 	"github.com/patterninc/heimdall/pkg/plugin"
 )
 
-var errAdminNameBlank = errors.New(`a name is blank`)
+var (
+	errAdminNameBlank = errors.New(`a name is blank`)
+
+	// ErrAdminOnly answers a caller who isn't an admin with 403.
+	ErrAdminOnly = errors.New(`only an admin can do this`)
+)
 
 // Admins is the `admins:` config section: the callers who may act on anyone's jobs and set the
 // status of commands and clusters. A caller is an admin if their user name is in Users or any of

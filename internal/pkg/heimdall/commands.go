@@ -40,6 +40,9 @@ func (h *Heimdall) getCommandStatus(ctx context.Context, c *command.Command) (an
 }
 
 func (h *Heimdall) updateCommandStatus(ctx context.Context, c *command.Command) (any, error) {
+	if !h.Admins.has(getCaller(ctx)) {
+		return nil, ErrAdminOnly
+	}
 	if err := settableStatus(c.Status); err != nil {
 		return nil, err
 	}

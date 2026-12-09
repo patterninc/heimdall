@@ -160,6 +160,7 @@ func TestStatusForError(t *testing.T) {
 		{ErrNoCaller, http.StatusUnauthorized},
 		{ErrCallerNotAllowed, http.StatusForbidden},
 		{ErrNotJobOwner, http.StatusForbidden},
+		{ErrAdminOnly, http.StatusForbidden},
 		{ErrUnknownEndpoint, http.StatusNotFound},
 		{ErrUnknownJobID, http.StatusNotFound},
 		{ErrUnknownCommandID, http.StatusNotFound},

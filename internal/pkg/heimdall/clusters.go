@@ -40,6 +40,9 @@ func (h *Heimdall) getClusterStatus(ctx context.Context, c *cluster.Cluster) (an
 }
 
 func (h *Heimdall) updateClusterStatus(ctx context.Context, c *cluster.Cluster) (any, error) {
+	if !h.Admins.has(getCaller(ctx)) {
+		return nil, ErrAdminOnly
+	}
 	if err := settableStatus(c.Status); err != nil {
 		return nil, err
 	}

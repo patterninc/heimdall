@@ -57,7 +57,7 @@ func writeAPIError(w http.ResponseWriter, err error, obj any) {
 func statusForError(err error) int {
 	var tooLarge *http.MaxBytesError
 	switch {
-	case errors.Is(err, ErrCallerNotAllowed), errors.Is(err, ErrNotJobOwner):
+	case errors.Is(err, ErrCallerNotAllowed), errors.Is(err, ErrNotJobOwner), errors.Is(err, ErrAdminOnly):
 		return http.StatusForbidden
 	case errors.Is(err, ErrNoCaller):
 		return http.StatusUnauthorized

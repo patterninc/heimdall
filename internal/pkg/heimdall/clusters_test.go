@@ -4,8 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"reflect"
 	"testing"
+
+	"github.com/babourine/x/pkg/set"
 
 	heimdallContext "github.com/patterninc/heimdall/pkg/context"
 	"github.com/patterninc/heimdall/pkg/object"
@@ -31,7 +34,7 @@ func newCluster(id string, s status.Status, user string) *cluster.Cluster {
 // any other store error reaches the caller unchanged.
 func TestClusterHandlersMapStoreErrors(t *testing.T) {
 
-	ctx := context.Background()
+	ctx := asCaller(`bob`)
 	c := &cluster.Cluster{Object: object.Object{ID: `c1`, User: `bob`}, Status: status.Inactive}
 	boom := errors.New(`boom`)
 
@@ -73,7 +76,7 @@ func TestUpdateClusterStatus(t *testing.T) {
 	h, _, clusters := newFakeCatalog()
 	clusters.item = &cluster.Cluster{Status: status.Inactive}
 
-	got, err := h.updateClusterStatus(context.Background(),
+	got, err := h.updateClusterStatus(asCaller(`bob`),
 		&cluster.Cluster{Object: object.Object{ID: `c1`, User: `bob`}, Status: status.Inactive})
 	if err != nil {
 		t.Fatal(err)
@@ -96,7 +99,7 @@ func TestUpdateClusterStatus(t *testing.T) {
 func TestUpdateClusterStatusRefuses(t *testing.T) {
 	for _, s := range []status.Status{status.Deleted, 0} {
 		h, _, clusters := newFakeCatalog()
-		_, err := h.updateClusterStatus(context.Background(), &cluster.Cluster{Object: object.Object{ID: `x1`, User: `bob`}, Status: s})
+		_, err := h.updateClusterStatus(asCaller(`bob`), &cluster.Cluster{Object: object.Object{ID: `x1`, User: `bob`}, Status: s})
 		if !errors.Is(err, ErrBadRequest) {
 			t.Errorf("status %d: got error %v, want %v", s, err, ErrBadRequest)
 		}
@@ -173,5 +176,39 @@ func TestClusterStatuses(t *testing.T) {
 	want := []string{`ACTIVE`, `DELETED`, `INACTIVE`}
 	if !reflect.DeepEqual(res, want) {
 		t.Errorf("got %v, want %v", res, want)
+	}
+}
+
+// Only an admin sets a cluster's status; anyone else gets 403 and the store isn't asked. Without
+// an admins section every identified caller is an admin; an empty one names nobody.
+func TestClusterStatusNeedsAdmin(t *testing.T) {
+	admins := &Admins{Users: *set.New([]string{`root`}), Groups: *set.New([]string{`ops`})}
+	tests := []struct {
+		name       string
+		admins     *Admins
+		ctx        context.Context
+		wantStatus int // 0: no error
+	}{
+		{`admin by user`, admins, asCaller(`root`), 0},
+		{`admin by group`, admins, asCaller(`dave`, `data`, `ops`), 0},
+		{`another user`, admins, asCaller(`mallory`), http.StatusForbidden},
+		{`another user in another group`, admins, asCaller(`mallory`, `data`), http.StatusForbidden},
+		{`empty admins section`, &Admins{}, asCaller(`root`), http.StatusForbidden},
+		{`no admins section`, nil, asCaller(`mallory`), 0},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			h, _, clusters := newFakeCatalog()
+			h.Admins = tt.admins
+			clusters.item = &cluster.Cluster{Status: status.Inactive}
+
+			_, err := h.updateClusterStatus(tt.ctx, &cluster.Cluster{Object: object.Object{ID: `x1`}, Status: status.Inactive})
+			if got := statusOf(err); got != tt.wantStatus {
+				t.Fatalf("got error %v (status %d), want status %d", err, got, tt.wantStatus)
+			}
+			if tt.wantStatus != 0 && len(clusters.calls) > 0 {
+				t.Errorf("store calls %v, want none", clusters.calls)
+			}
+		})
 	}
 }

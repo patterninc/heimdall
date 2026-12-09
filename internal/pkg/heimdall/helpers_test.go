@@ -97,3 +97,12 @@ func newFakeCatalog() (*Heimdall, *fakeCatalog[*command.Command], *fakeCatalog[*
 	commands, clusters := &fakeCatalog[*command.Command]{}, &fakeCatalog[*cluster.Cluster]{}
 	return &Heimdall{Store: &plugin.Store{Commands: commands, Clusters: clusters}}, commands, clusters
 }
+
+// asCaller is a context carrying the caller the auth middleware would have put there.
+func asCaller(user string, groups ...string) context.Context {
+	caller := plugin.Caller{User: user}
+	if len(groups) > 0 {
+		caller.Groups = *set.New(groups)
+	}
+	return context.WithValue(context.Background(), callerKey, caller)
+}

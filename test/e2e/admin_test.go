@@ -8,9 +8,9 @@ import (
 
 // TestCatalogStatus changes the status of a command and a cluster defined in config, reads it back,
 // and sets it back. Status is runtime state the database owns; definitions come only from config.
-// The drain fixtures run nothing other tests need.
+// The drain fixtures run nothing other tests need. Only an admin sets a status.
 func TestCatalogStatus(t *testing.T) {
-	c := newClient(t)
+	c := newClient(t).as(adminUser)
 
 	for _, path := range []string{`/command/` + drainCommandID, `/cluster/` + drainClusterID} {
 		t.Run(pathName(path), func(t *testing.T) {
@@ -54,13 +54,35 @@ func TestSetStatusWithoutCaller(t *testing.T) {
 	}
 }
 
+// TestSetStatusOnlyByAdmin: a caller who isn't an admin gets 403 and the status stays as it was;
+// an admin named by group may set it.
+func TestSetStatusOnlyByAdmin(t *testing.T) {
+	c := newClient(t)
+	admin := c.as(`oncall@heimdall`).inGroups(adminGroup)
+
+	for _, path := range []string{`/command/` + drainCommandID, `/cluster/` + drainClusterID} {
+		t.Run(pathName(path), func(t *testing.T) {
+			t.Cleanup(func() {
+				admin.mustDo(t, http.MethodPut, path+`/status`, map[string]any{`status`: `active`}, http.StatusOK)
+			})
+
+			c.as(`someone-else@heimdall`).inGroups(`data`).mustDo(t, http.MethodPut, path+`/status`, map[string]any{`status`: `inactive`}, http.StatusForbidden)
+			if got := decode[objectResponse](t, c.mustDo(t, http.MethodGet, path+`/status`, nil, http.StatusOK)); got.Status != `ACTIVE` {
+				t.Errorf("after a refused PUT, GET %s/status = %s, want ACTIVE", path, got.Status)
+			}
+
+			admin.mustDo(t, http.MethodPut, path+`/status`, map[string]any{`status`: `inactive`}, http.StatusOK)
+		})
+	}
+}
+
 // TestDrainedClusterGetsNoJobs: a cluster drained through the API gets no new jobs once the change
 // reaches routing (a status cache refresh), and gets them again once it's reactivated.
 func TestDrainedClusterGetsNoJobs(t *testing.T) {
 	c := newClient(t)
 
 	setStatus := func(s string) {
-		c.mustDo(t, http.MethodPut, `/cluster/`+drainClusterID+`/status`, map[string]any{`status`: s}, http.StatusOK)
+		c.as(adminUser).mustDo(t, http.MethodPut, `/cluster/`+drainClusterID+`/status`, map[string]any{`status`: s}, http.StatusOK)
 	}
 	t.Cleanup(func() { setStatus(`active`) })
 
