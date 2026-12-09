@@ -2,7 +2,10 @@ package header
 
 import (
 	"errors"
+	"net/http"
 	"net/http/httptest"
+	"slices"
+	"strings"
 	"testing"
 
 	heimdallContext "github.com/patterninc/heimdall/pkg/context"
@@ -23,31 +26,56 @@ func newIdentity(t *testing.T, context map[string]any) (*plugin.Identity, error)
 	return id, id.Build(r)
 }
 
-func TestGetUserReadsConfiguredHeader(t *testing.T) {
-	id, err := newIdentity(t, map[string]any{`header`: `X-Heimdall-User`})
+func TestIdentifyReadsConfiguredHeaders(t *testing.T) {
+	withGroups, err := newIdentity(t, map[string]any{`user_header`: `X-Heimdall-User`, `groups_header`: `X-Heimdall-Groups`})
+	if err != nil {
+		t.Fatal(err)
+	}
+	userOnly, err := newIdentity(t, map[string]any{`user_header`: `X-Heimdall-User`})
 	if err != nil {
 		t.Fatal(err)
 	}
 
 	tests := []struct {
-		name   string
-		header map[string]string
-		want   string
+		name       string
+		id         *plugin.Identity
+		header     http.Header
+		wantUser   string
+		wantGroups []string // nil: no groups reported
 	}{
-		{`header set`, map[string]string{`X-Heimdall-User`: `alice`}, `alice`},
-		{`header name is case-insensitive`, map[string]string{`x-heimdall-user`: `bob`}, `bob`},
-		{`no header is anonymous`, nil, ``},
-		{`another header is ignored`, map[string]string{`X-User`: `mallory`}, ``},
+		{`user header set`, userOnly, http.Header{`X-Heimdall-User`: {`alice`}}, `alice`, nil},
+		{`header name is case-insensitive`, userOnly, http.Header{`x-heimdall-user`: {`bob`}}, `bob`, nil},
+		{`no header is anonymous`, userOnly, nil, ``, nil},
+		{`another header is ignored`, userOnly, http.Header{`X-User`: {`mallory`}}, ``, nil},
+		{`groups header not configured`, userOnly, http.Header{`X-Heimdall-User`: {`alice`}, `X-Heimdall-Groups`: {`ops`}}, `alice`, nil},
+		{`no groups header`, withGroups, http.Header{`X-Heimdall-User`: {`alice`}}, `alice`, []string{}},
+		{`comma-separated groups`, withGroups, http.Header{`X-Heimdall-User`: {`alice`}, `X-Heimdall-Groups`: {`ops,data`}}, `alice`, []string{`data`, `ops`}},
+		{`spaces and blanks dropped`, withGroups, http.Header{`X-Heimdall-User`: {`alice`}, `X-Heimdall-Groups`: {` ops , ,data,`}}, `alice`, []string{`data`, `ops`}},
+		{`repeated headers merged`, withGroups, http.Header{`X-Heimdall-User`: {`alice`}, `X-Heimdall-Groups`: {`ops`, `data,ops`}}, `alice`, []string{`data`, `ops`}},
+		{`groups without a user are anonymous`, withGroups, http.Header{`X-Heimdall-Groups`: {`ops`}}, ``, nil},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			r := httptest.NewRequest(`GET`, `/api/v1/jobs`, nil)
-			for k, v := range tt.header {
-				r.Header.Set(k, v)
+			for k, values := range tt.header {
+				for _, v := range values {
+					r.Header.Add(k, v)
+				}
 			}
-			got, err := id.GetUser(r)
-			if err != nil || got != tt.want {
-				t.Errorf("GetUser = %q, %v; want %q, nil", got, err, tt.want)
+			got, err := tt.id.Identify(r)
+			if err != nil || got.User != tt.wantUser {
+				t.Fatalf("Identify = %+v, %v; want user %q, nil", got, err, tt.wantUser)
+			}
+			if tt.wantGroups == nil {
+				if got.Groups != nil {
+					t.Errorf("groups = %v, want none reported", got.Groups.Slice())
+				}
+				return
+			}
+			gotGroups := got.Groups.Slice()
+			slices.Sort(gotGroups)
+			if !slices.Equal(gotGroups, tt.wantGroups) {
+				t.Errorf("groups = %v, want %v", gotGroups, tt.wantGroups)
 			}
 		})
 	}
@@ -55,13 +83,22 @@ func TestGetUserReadsConfiguredHeader(t *testing.T) {
 
 func TestInitRequiresHeaderName(t *testing.T) {
 	for name, context := range map[string]map[string]any{
-		`no context`:   nil,
-		`empty header`: {`header`: ``},
+		`no context`:         nil,
+		`empty header`:       {`user_header`: ``},
+		`only groups header`: {`groups_header`: `X-Heimdall-Groups`},
 	} {
 		t.Run(name, func(t *testing.T) {
 			if _, err := newIdentity(t, context); !errors.Is(err, ErrNoHeader) {
 				t.Errorf("got %v, want %v", err, ErrNoHeader)
 			}
 		})
+	}
+}
+
+// The setting was called header before 2.0.0; a config that still uses it fails to load.
+func TestOldHeaderSettingRejected(t *testing.T) {
+	_, err := newIdentity(t, map[string]any{`header`: `X-Heimdall-User`})
+	if err == nil || !strings.Contains(err.Error(), `field header not found`) {
+		t.Errorf("got %v, want an unknown-field error", err)
 	}
 }

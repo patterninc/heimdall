@@ -141,7 +141,7 @@ store:
 identity:
   plugin: no-such-identity
   context:
-    header: X-Heimdall-User
+    user_header: X-Heimdall-User
     password: ` + printContextPassword + `
 `
 	if err := os.WriteFile(conf, []byte(config), 0o600); err != nil {

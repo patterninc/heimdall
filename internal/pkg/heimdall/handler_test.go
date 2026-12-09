@@ -11,6 +11,7 @@ import (
 	"github.com/gorilla/mux"
 
 	"github.com/patterninc/heimdall/pkg/object/job"
+	"github.com/patterninc/heimdall/pkg/plugin"
 )
 
 // queryPayload stands in for the request types payloadHandler decodes into.
@@ -30,7 +31,7 @@ func newQueryRequest(method, target string, vars map[string]string, user string)
 	}
 	r = mux.SetURLVars(r, vars)
 	if user != `` {
-		r = r.WithContext(context.WithValue(r.Context(), userNameKey, user))
+		r = r.WithContext(context.WithValue(r.Context(), callerKey, plugin.Caller{User: user}))
 	}
 	return r
 }

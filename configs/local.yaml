@@ -19,13 +19,15 @@ janitor:
 health_check:
   timeout_seconds: 300
 
-# who the caller is. `header` trusts the X-Heimdall-User header as sent: fine for this local stack,
-# but in production heimdall must be reachable ONLY through a secure reverse proxy that
-# authenticates every caller and sets this header itself. See plugins/identity/header/README.md.
+# who the caller is. `header` trusts the X-Heimdall-User and X-Heimdall-Groups headers as sent:
+# fine for this local stack, but in production heimdall must be reachable ONLY through a secure
+# reverse proxy that authenticates every caller and sets these headers itself.
+# See plugins/identity/header/README.md.
 identity:
   plugin: header
   context:
-    header: X-Heimdall-User
+    user_header: X-Heimdall-User
+    groups_header: X-Heimdall-Groups
 
 # supported commands
 commands:
