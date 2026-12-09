@@ -4,8 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"reflect"
+	"slices"
 	"testing"
+
+	"github.com/babourine/x/pkg/set"
 
 	heimdallContext "github.com/patterninc/heimdall/pkg/context"
 	"github.com/patterninc/heimdall/pkg/object"
@@ -142,47 +146,68 @@ func TestJobHandlersMapStoreErrors(t *testing.T) {
 
 }
 
-// TestCancelJob: a job the store cancels is CANCELING. When there was nothing to cancel, an
-// unknown job is a 404 and a finished one a 409.
+// TestCancelJob: a job's owner or an admin can cancel it, and it becomes CANCELING; anyone else
+// gets a 403 and the job is left alone. An unknown job is a 404, and one with nothing left to
+// cancel a 409.
 func TestCancelJob(t *testing.T) {
 
 	boom := errors.New(`boom`)
+	admins := &Admins{Users: *set.New([]string{`root`}), Groups: *set.New([]string{`ops`})}
 
 	tests := []struct {
-		name      string
-		canceled  bool
-		err       error // from Cancel
-		statusErr error // from GetStatus
-		wantErr   error
-		wantCalls []string
+		name       string
+		noAdmins   bool // no admins section: every identified caller is an admin
+		caller     plugin.Caller
+		canceled   bool  // what Cancel returns
+		err        error // from Cancel
+		statusErr  error // from GetStatus
+		wantStatus int   // HTTP status of the error; 0: no error
+		wantCalls  []string
 	}{
-		{name: `canceled`, canceled: true, wantCalls: []string{`Cancel`}},
-		{name: `finished`, wantErr: ErrJobCancelFailed, wantCalls: []string{`Cancel`, `GetStatus`}},
-		{name: `unknown`, statusErr: errJobNotFound, wantErr: ErrUnknownJobID, wantCalls: []string{`Cancel`, `GetStatus`}},
-		{name: `store fails`, err: boom, wantErr: boom, wantCalls: []string{`Cancel`}},
+		{name: `owner`, caller: plugin.Caller{User: `carol`}, canceled: true, wantCalls: []string{`GetStatus`, `Cancel`}},
+		{name: `admin by user`, caller: plugin.Caller{User: `root`}, canceled: true, wantCalls: []string{`GetStatus`, `Cancel`}},
+		{name: `admin by group`, caller: plugin.Caller{User: `dave`, Groups: *set.New([]string{`ops`})}, canceled: true, wantCalls: []string{`GetStatus`, `Cancel`}},
+		{name: `another user`, caller: plugin.Caller{User: `mallory`}, canceled: true, wantStatus: http.StatusForbidden, wantCalls: []string{`GetStatus`}},
+		{name: `another user in another group`, caller: plugin.Caller{User: `mallory`, Groups: *set.New([]string{`data`})}, canceled: true, wantStatus: http.StatusForbidden, wantCalls: []string{`GetStatus`}},
+		{name: `finished`, caller: plugin.Caller{User: `carol`}, wantStatus: http.StatusConflict, wantCalls: []string{`GetStatus`, `Cancel`}},
+		{name: `unknown`, caller: plugin.Caller{User: `carol`}, statusErr: errJobNotFound, wantStatus: http.StatusNotFound, wantCalls: []string{`GetStatus`}},
+		{name: `store fails`, caller: plugin.Caller{User: `carol`}, err: boom, wantStatus: http.StatusInternalServerError, wantCalls: []string{`GetStatus`, `Cancel`}},
+		{name: `no admins section: another user`, noAdmins: true, caller: plugin.Caller{User: `mallory`}, canceled: true, wantCalls: []string{`GetStatus`, `Cancel`}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			h, jobs := newFakeJobs()
+			if !tt.noAdmins {
+				h.Admins = admins
+			}
 			jobs.canceled, jobs.err, jobs.statusErr = tt.canceled, tt.err, tt.statusErr
-			jobs.item = &job.Job{Status: jobStatus.Succeeded}
+			jobs.item = &job.Job{User: `carol`, Status: jobStatus.Running}
 
-			got, err := h.cancelJob(context.Background(), &jobRequest{ID: `j1`, User: `carol`})
-			if !errors.Is(err, tt.wantErr) {
-				t.Fatalf("got error %v, want %v", err, tt.wantErr)
+			ctx := context.WithValue(context.Background(), callerKey, tt.caller)
+			got, err := h.cancelJob(ctx, &jobRequest{ID: `j1`, User: tt.caller.User})
+			if gotStatus := statusOf(err); gotStatus != tt.wantStatus {
+				t.Fatalf("got error %v (status %d), want status %d", err, gotStatus, tt.wantStatus)
 			}
 			if !reflect.DeepEqual(jobs.calls, tt.wantCalls) {
 				t.Errorf("store calls %v, want %v", jobs.calls, tt.wantCalls)
 			}
-			if jobs.cancel.id != `j1` || jobs.cancel.user != `carol` {
-				t.Errorf("canceled %+v, want j1 by carol", jobs.cancel)
+			if slices.Contains(jobs.calls, `Cancel`) && (jobs.cancel.id != `j1` || jobs.cancel.user != tt.caller.User) {
+				t.Errorf("canceled %+v, want j1 by %s", jobs.cancel, tt.caller.User)
 			}
-			if tt.wantErr == nil && got.(*job.Job).Status != jobStatus.Canceling {
+			if tt.wantStatus == 0 && got.(*job.Job).Status != jobStatus.Canceling {
 				t.Errorf("returned %+v, want status CANCELING", got)
 			}
 		})
 	}
 
+}
+
+// statusOf is the HTTP status the API answers err with; 0 for no error.
+func statusOf(err error) int {
+	if err == nil {
+		return 0
+	}
+	return statusForError(err)
 }
 
 // TestGetJobs turns the query string into the store's query and the page into a resultset. A

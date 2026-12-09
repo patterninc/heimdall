@@ -56,8 +56,10 @@ func TestAdminsHas(t *testing.T) {
 		{`no groups`, admins, plugin.Caller{User: `bob`}, false},
 		{`user names are case-sensitive`, admins, plugin.Caller{User: `Alice`}, false},
 		{`anonymous with a listed group`, admins, plugin.Caller{Groups: groups(`ops`)}, false},
-		{`no admins section`, nil, plugin.Caller{User: `alice`}, false},
-		{`empty section`, &Admins{}, plugin.Caller{User: `alice`, Groups: groups(`ops`)}, false},
+		{`no section: any identified caller`, nil, plugin.Caller{User: `mallory`}, true},
+		{`no section: anonymous`, nil, plugin.Caller{}, false},
+		{`no section: anonymous with groups`, nil, plugin.Caller{Groups: groups(`ops`)}, false},
+		{`empty section: nobody`, &Admins{}, plugin.Caller{User: `alice`, Groups: groups(`ops`)}, false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -65,5 +67,17 @@ func TestAdminsHas(t *testing.T) {
 				t.Errorf("has(%+v) = %v, want %v", tt.caller, got, tt.want)
 			}
 		})
+	}
+}
+
+// The startup log says when every identified caller is an admin, so it's never a surprise.
+func TestAdminsDescribe(t *testing.T) {
+	var none *Admins
+	if got := none.describe(); !strings.Contains(got, `every identified caller is an admin`) {
+		t.Errorf("no section: %q", got)
+	}
+	some := &Admins{Users: *set.New([]string{`alice`}), Groups: *set.New([]string{`ops`, `sre`})}
+	if got, want := some.describe(), `admins: 1 users, 2 groups`; got != want {
+		t.Errorf("got %q, want %q", got, want)
 	}
 }

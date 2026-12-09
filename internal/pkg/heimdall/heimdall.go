@@ -5,6 +5,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/http/httputil"
 	"net/http/pprof"
@@ -358,6 +359,8 @@ func (h *Heimdall) Run(args []string) error {
 
 // Start serves the API until ctx is done, then drains in-flight work for up to ShutdownTimeout seconds.
 func (h *Heimdall) start(ctx context.Context) error {
+
+	slog.Info(h.Admins.describe())
 
 	if err := h.reconcileCatalog(ctx); err != nil {
 		return err

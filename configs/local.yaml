@@ -29,6 +29,11 @@ identity:
     user_header: X-Heimdall-User
     groups_header: X-Heimdall-Groups
 
+# who may cancel anyone's job and set command and cluster status: by user name or by group
+admins:
+  users: [admin@heimdall]
+  groups: [heimdall-admins]
+
 # supported commands
 commands:
   - name: ping-0.0.1

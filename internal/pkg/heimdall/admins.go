@@ -14,6 +14,9 @@ var errAdminNameBlank = errors.New(`a name is blank`)
 // Admins is the `admins:` config section: the callers who may act on anyone's jobs and set the
 // status of commands and clusters. A caller is an admin if their user name is in Users or any of
 // their groups is in Groups. Both lists are optional.
+//
+// Without the section, every identified caller is an admin: a small team behind an
+// authenticating proxy needs no second list. With it, even empty, only the callers it lists are.
 type Admins struct {
 	Users  set.Set[string] `yaml:"users,omitempty" json:"users,omitempty"`
 	Groups set.Set[string] `yaml:"groups,omitempty" json:"groups,omitempty"`
@@ -34,10 +37,14 @@ func (a *Admins) check() error {
 	return nil
 }
 
-// has reports whether the caller is an admin. An anonymous caller never is.
+// has reports whether the caller is an admin. An anonymous caller never is; without an admins
+// section, every other caller is.
 func (a *Admins) has(c plugin.Caller) bool {
-	if a == nil || c.User == `` {
+	if c.User == `` {
 		return false
+	}
+	if a == nil {
+		return true
 	}
 	if a.Users.Has(c.User) {
 		return true
@@ -48,4 +55,12 @@ func (a *Admins) has(c plugin.Caller) bool {
 		}
 	}
 	return false
+}
+
+// describe says who the admins are, for the startup log.
+func (a *Admins) describe() string {
+	if a == nil {
+		return `no admins section: every identified caller is an admin`
+	}
+	return fmt.Sprintf("admins: %d users, %d groups", a.Users.Len(), a.Groups.Len())
 }

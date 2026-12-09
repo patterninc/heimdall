@@ -159,6 +159,7 @@ func TestStatusForError(t *testing.T) {
 		{ErrHealthCheckDisabled, http.StatusBadRequest},
 		{ErrNoCaller, http.StatusUnauthorized},
 		{ErrCallerNotAllowed, http.StatusForbidden},
+		{ErrNotJobOwner, http.StatusForbidden},
 		{ErrUnknownEndpoint, http.StatusNotFound},
 		{ErrUnknownJobID, http.StatusNotFound},
 		{ErrUnknownCommandID, http.StatusNotFound},
