@@ -163,7 +163,7 @@ Commands and clusters are defined only in the config file (see [local.yaml](http
 
 A command or cluster is `active` or `inactive`. Only active ones get jobs and health probes.
 
-* **The config sets the starting status.** `status:` (default `active`) applies when an entry first appears in the config. After that, the status belongs to the database: change it with `PUT /api/v1/command/<id>/status` or `PUT /api/v1/cluster/<id>/status`, and it survives restarts and deploys. Editing `status:` in the config doesn't change an entry that already exists.
+* **The config sets the starting status.** `status:` (default `active`) applies when an entry first appears in the config. After that, the status belongs to the database: an admin changes it with `PUT /api/v1/command/<id>/status` or `PUT /api/v1/cluster/<id>/status` (see [Who may do what](#who-may-do-what)), and it survives restarts and deploys. Editing `status:` in the config doesn't change an entry that already exists.
 * **Changes take effect within 5 seconds** on every heimdall instance: each one refreshes its copy of the statuses that often.
 * **Setting `inactive` drains.** New jobs stop going to the command or cluster; jobs already accepted run to the end.
 * **Removing an entry from the config marks it `deleted`** at the next start. It's still listed, gets no jobs, and its status can't be changed (409). Put it back in the config and it returns with its configured status. A deleted entry that no job refers to is removed for good an hour after it was deleted.
@@ -191,7 +191,30 @@ Heimdall removes the need for:
 
 It centralizes execution logic, logging, and auditing—all accessible via API or UI.
 
-Commands may also restrict invocation via `allowed_callers` — a list of anchored regex patterns matched against `X-Heimdall-User`. Omitted/empty means open; non-matching callers are rejected at submit.
+Commands may also restrict invocation via `allowed_callers` — a list of anchored regex patterns matched against the caller's user name. Omitted/empty means open; non-matching callers are rejected at submit.
+
+### Who may do what
+
+The identity plugin (`identity:`) says who each caller is: a user name and, optionally, their groups. A caller it can't identify is anonymous: it can read, but every write gets 401.
+
+| Action | Who may do it |
+| ------ | ------------- |
+| Submit a job | any identified caller (and `allowed_callers`, if the command sets it) |
+| Read a job's result | the job's owner |
+| Cancel a job | the job's owner, or an admin |
+| Set a command's or cluster's status | an admin |
+
+Anyone else gets 403. Admins are named in the config, by user name, by group, or both:
+
+```yaml
+admins:
+  users: [oncall@example.com]
+  groups: [heimdall-admins]
+```
+
+* **Without an `admins:` section, every identified caller is an admin.** That suits a small team behind an authenticating proxy that only lets its own people in.
+* **With the section, only the callers it lists are admins**, even if both lists are empty (`admins: {}` means nobody).
+* Startup logs which of the two applies.
 
 Command, cluster, and job `context` keys `password`, `private_key`, and `token` are redacted in API responses. Extra names can be added via `sensitive_context_keys`.
 
@@ -204,18 +227,18 @@ Command, cluster, and job `context` keys `password`, `private_key`, and `token` 
 | `POST /api/v1/job`                | Submit a job                   |
 | `GET /api/v1/job/<id>`            | Get job details                |
 | `GET /api/v1/job/<id>/status`     | Check job status               |
-| `POST /api/v1/job/<id>/cancel`    | Cancel an async job            |
+| `POST /api/v1/job/<id>/cancel`    | Cancel an async job (owner or admins) |
 | `GET /api/v1/job/<id>/stdout`     | Get stdout for a completed job |
 | `GET /api/v1/job/<id>/stderr`     | Get stderr for a completed job |
 | `GET /api/v1/job/<id>/result`     | Get job's result               |
 | `GET /api/v1/jobs`                | Get list of jobs               |
 | `GET /api/v1/command/<id>`        | Get command details            |
 | `GET /api/v1/command/<id>/status` | Check command status           |
-| `PUT /api/v1/command/<id>/status` | Set command status             |
+| `PUT /api/v1/command/<id>/status` | Set command status (admins)    |
 | `GET /api/v1/commands`            | List configured commands       |
 | `GET /api/v1/cluster/<id>`        | Get cluster details            |
 | `GET /api/v1/cluster/<id>/status` | Check cluster status           |
-| `PUT /api/v1/cluster/<id>/status` | Set cluster status             |
+| `PUT /api/v1/cluster/<id>/status` | Set cluster status (admins)    |
 | `GET /api/v1/clusters`            | List configured clusters       |
 | `GET /api/v1/clusters/health`     | Health check all opted-in clusters |
 | `GET /api/v1/cluster/<id>/health` | Health check a single cluster  |

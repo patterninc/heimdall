@@ -23,10 +23,10 @@ identity:
 
 - A request with the header is made by the user it names.
 - A request without it is anonymous: it can read, but writes (submitting or cancelling a job,
-  registering a command or cluster) are rejected with 401.
+  setting a command's or cluster's status) are rejected with 401.
 - Groups are comma-separated (`ops, data-eng`); spaces around names and empty items are ignored,
   and a repeated groups header adds to the list. Without `groups_header`, callers have no groups.
-  Groups are what `admins: groups:` matches.
+  Groups are what `admins: groups:` matches (see "Who may do what" in the main README).
 - A request with groups but no user is anonymous.
 - An empty `user_header` setting is a startup error, since it would make every caller anonymous.
 - Without an `identity:` section, every caller is anonymous.
