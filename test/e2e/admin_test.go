@@ -30,7 +30,8 @@ func TestCatalogStatus(t *testing.T) {
 	}
 }
 
-// TestCatalogDefinitionsAreConfigOnly: the API can't define a command or a cluster.
+// TestCatalogDefinitionsAreConfigOnly: the API can't define a command or a cluster. The paths still
+// have GET routes, so a PUT gets 405.
 func TestCatalogDefinitionsAreConfigOnly(t *testing.T) {
 	c := newClient(t)
 
@@ -38,7 +39,7 @@ func TestCatalogDefinitionsAreConfigOnly(t *testing.T) {
 		`tags`: []string{`type:e2e-none`}, `cluster_tags`: []string{`type:e2e-none`}}
 	for _, path := range []string{`/command/` + drainCommandID, `/cluster/` + drainClusterID} {
 		t.Run(pathName(path), func(t *testing.T) {
-			c.mustDo(t, http.MethodPut, path, body, http.StatusNotFound)
+			c.mustDo(t, http.MethodPut, path, body, http.StatusMethodNotAllowed)
 		})
 	}
 }

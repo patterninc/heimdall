@@ -6,10 +6,6 @@ import (
 	"flag"
 	"fmt"
 	"log/slog"
-	"net/http"
-	"net/http/httputil"
-	"net/http/pprof"
-	"net/url"
 	"os"
 	"os/signal"
 	"strconv"
@@ -19,7 +15,6 @@ import (
 
 	"github.com/babourine/x/pkg/build"
 	"github.com/babourine/x/pkg/config"
-	"github.com/gorilla/mux"
 	"gopkg.in/yaml.v3"
 
 	"github.com/patterninc/heimdall/internal/pkg/janitor"
@@ -41,10 +36,6 @@ const (
 	defaultJobsDirectory     = `/tmp/heimdall`
 	defaultArchiveDirectory  = defaultJobsDirectory + `/archive`
 	defaultResultDirectory   = defaultJobsDirectory + `/result`
-	defaultAPIPrefix         = `/api/v1`
-	methodPOST               = `POST`
-	methodPUT                = `PUT`
-	methodGET                = `GET`
 	webUIProxyScheme         = `http`
 	webUIProxyHost           = `127.0.0.1:3000`
 	webUIUsernameHeader      = `X-Heimdall-User`
@@ -402,83 +393,6 @@ func (h *Heimdall) start(ctx context.Context) error {
 	fmt.Println(`shutdown: async jobs drained`)
 
 	return nil
-
-}
-
-// router builds the HTTP handler: auth middleware, API routes, metrics, pprof (ENABLE_DEBUG=true),
-// the API catch-all, and the web UI proxy for everything else. Route order matters: mux matches
-// in registration order.
-func (h *Heimdall) router() *mux.Router {
-
-	// set routes
-	router := mux.NewRouter()
-
-	// let's set auth middleware so we could use it to call a plugin
-	router.Use(h.auth)
-
-	// set API routes
-	apiRouter := router.PathPrefix(defaultAPIPrefix).Subrouter()
-	apiRouter.Use(h.limitRequestBody)
-
-	// job(s) endpoints...
-	apiRouter.Methods(methodGET).Path(`/job/statuses`).HandlerFunc(payloadHandler(h.getJobStatuses))
-	apiRouter.Methods(methodGET).Path(`/job/{id}/status`).HandlerFunc(payloadHandler(h.getJobStatus))
-	apiRouter.Methods(methodPOST).Path(`/job/{id}/cancel`).HandlerFunc(payloadHandler(h.cancelJob))
-	apiRouter.Methods(methodGET).Path(`/job/{id}/{file}`).HandlerFunc(h.getJobFile)
-	apiRouter.Methods(methodGET).Path(`/job/{id}`).HandlerFunc(payloadHandler(h.getJob))
-	apiRouter.Methods(methodGET).Path(`/jobs`).HandlerFunc(payloadHandler(h.getJobs))
-	apiRouter.Methods(methodPOST).Path(`/job`).HandlerFunc(payloadHandler(h.submitJob))
-	apiRouter.Methods(methodGET).Path(`/command/statuses`).HandlerFunc(payloadHandler(h.getCommandStatuses))
-	apiRouter.Methods(methodGET).Path(`/command/{id}/status`).HandlerFunc(payloadHandler(h.getCommandStatus))
-	apiRouter.Methods(methodPUT).Path(`/command/{id}/status`).HandlerFunc(payloadHandler(h.updateCommandStatus))
-	apiRouter.Methods(methodGET).Path(`/command/{id}`).HandlerFunc(payloadHandler(h.getCommand))
-	apiRouter.Methods(methodGET).Path(`/commands`).HandlerFunc(payloadHandler(h.getCommands))
-	apiRouter.Methods(methodGET).Path(`/cluster/statuses`).HandlerFunc(payloadHandler(h.getClusterStatuses))
-	apiRouter.Methods(methodGET).Path(`/clusters/health`).HandlerFunc(h.getClustersHealth)
-	apiRouter.Methods(methodGET).Path(`/cluster/{id}/health`).HandlerFunc(payloadHandler(h.getClusterHealth))
-	apiRouter.Methods(methodGET).Path(`/cluster/{id}/status`).HandlerFunc(payloadHandler(h.getClusterStatus))
-	apiRouter.Methods(methodPUT).Path(`/cluster/{id}/status`).HandlerFunc(payloadHandler(h.updateClusterStatus))
-	apiRouter.Methods(methodGET).Path(`/cluster/{id}`).HandlerFunc(payloadHandler(h.getCluster))
-	apiRouter.Methods(methodGET).Path(`/clusters`).HandlerFunc(payloadHandler(h.getClusters))
-
-	// metrics endpoint - proxy to metrics service
-	router.Path(`/metrics`).HandlerFunc(metricsRouteHandler)
-
-	if os.Getenv("ENABLE_DEBUG") == "true" {
-		router.PathPrefix(`/debug/pprof/`).HandlerFunc(pprof.Index)
-	}
-	// unmatched API requests, wrong methods included, get a JSON 404 here and never fall through to
-	// the web UI. (No 405: in gorilla/mux 1.8.1 subrouters, later routes clear a method mismatch.)
-	// mux skips router.Use middleware for a NotFoundHandler, so it runs auth itself: rejected
-	// credentials get 401 here as on every other route.
-	apiRouter.NotFoundHandler = h.auth(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		writeAPIError(w, fmt.Errorf("%w: %s %s", ErrUnknownEndpoint, r.Method, r.URL.Path), nil)
-	}))
-
-	// pass everything else to nextjs Web UI
-	router.PathPrefix(`/`).Handler(http.StripPrefix(`/`, http.HandlerFunc(
-		func(w http.ResponseWriter, r *http.Request) {
-
-			proxy := httputil.NewSingleHostReverseProxy(&url.URL{
-				Scheme: webUIProxyScheme,
-				Host:   webUIProxyHost,
-			})
-
-			// pass the username to web UI
-			username := defaultUsername
-			if u := getUsername(r); u != `` {
-				username = u
-			}
-
-			r.Header.Set(webUIUsernameHeader, username)
-			r.Header.Set(webUIVersionHeader, h.Build.Version)
-
-			proxy.ServeHTTP(w, r)
-
-		}),
-	))
-
-	return router
 
 }
 

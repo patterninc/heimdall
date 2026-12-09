@@ -6,9 +6,8 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"testing"
-
-	"github.com/gorilla/mux"
 
 	"github.com/patterninc/heimdall/pkg/object/job"
 	"github.com/patterninc/heimdall/pkg/plugin"
@@ -22,14 +21,16 @@ type queryPayload struct {
 	Keep string `json:"keep"`
 }
 
-// newQueryRequest builds a request as the router hands it to applyQuery: path vars set by mux,
-// and the caller (if any) put on the context by the auth middleware.
+// newQueryRequest builds a request as the router hands it to applyQuery: path values and the
+// pattern that names them set by ServeMux, and the caller (if any) put on the context by the auth
+// middleware.
 func newQueryRequest(method, target string, vars map[string]string, user string) *http.Request {
 	r := httptest.NewRequest(method, target, nil)
-	if vars == nil {
-		vars = map[string]string{}
+	r.Pattern = method + ` /`
+	for name, value := range vars {
+		r.Pattern += `/{` + name + `}`
+		r.SetPathValue(name, value)
 	}
-	r = mux.SetURLVars(r, vars)
 	if user != `` {
 		r = r.WithContext(context.WithValue(r.Context(), callerKey, plugin.Caller{User: user}))
 	}
@@ -179,6 +180,36 @@ func TestStatusForError(t *testing.T) {
 			}
 			if got := statusForError(fmt.Errorf("context: %w", tt.err)); got != tt.want {
 				t.Errorf("wrapped: statusForError = %d, want %d", got, tt.want)
+			}
+		})
+	}
+}
+
+// pathValues reads every wildcard the matched pattern names, so applyQuery needs no list of names.
+func TestPathValues(t *testing.T) {
+	api := http.NewServeMux()
+	var got map[string]string
+	record := func(w http.ResponseWriter, r *http.Request) { got = pathValues(r) }
+	api.HandleFunc(`GET /job/{id}/{file}`, record)
+	api.HandleFunc(`GET /jobs`, record)
+	api.HandleFunc(`GET /files/{path...}`, record)
+	api.HandleFunc(`GET /exact/{$}`, record)
+
+	for _, tt := range []struct {
+		path string
+		want map[string]string
+	}{
+		{`/job/j1/stdout`, map[string]string{`id`: `j1`, `file`: `stdout`}},
+		{`/job/a%2Fb/stdout`, map[string]string{`id`: `a/b`, `file`: `stdout`}},
+		{`/jobs`, map[string]string{}},
+		{`/files/a/b`, map[string]string{`path`: `a/b`}},
+		{`/exact/`, map[string]string{}},
+	} {
+		t.Run(tt.path, func(t *testing.T) {
+			got = nil
+			api.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, tt.path, nil))
+			if !reflect.DeepEqual(got, tt.want) {
+				t.Errorf("pathValues = %v, want %v", got, tt.want)
 			}
 		})
 	}

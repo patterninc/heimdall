@@ -18,7 +18,6 @@ import (
 	"time"
 
 	"github.com/babourine/x/pkg/set"
-	"github.com/gorilla/mux"
 	"github.com/hladush/go-telemetry/pkg/telemetry"
 
 	"github.com/patterninc/heimdall/internal/pkg/aws"
@@ -351,10 +350,8 @@ func (h *Heimdall) cancelJob(ctx context.Context, req *jobRequest) (any, error) 
 
 func (h *Heimdall) getJobFile(w http.ResponseWriter, r *http.Request) {
 
-	// get vars
-	vars := mux.Vars(r)
-	jobID := vars[`id`]
-	filename := vars[`file`]
+	jobID := r.PathValue(`id`)
+	filename := r.PathValue(`file`)
 
 	// do we have requested file in the allow list?
 	allowFiles := set.New([]string{`stdout`, `stderr`, resultFile})

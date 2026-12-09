@@ -216,6 +216,8 @@ admins:
 * **With the section, only the callers it lists are admins**, even if both lists are empty (`admins: {}` means nobody).
 * Startup logs which of the two applies.
 
+API paths must use the default percent-encoding. A path encoded where it needn't be (`/api/v1/%63ommand/...`) gets 400, so it can't slip past a proxy rule written for the plain path.
+
 Command, cluster, and job `context` keys `password`, `private_key`, and `token` are redacted in API responses. Extra names can be added via `sensitive_context_keys`.
 
 ---
@@ -242,6 +244,8 @@ Command, cluster, and job `context` keys `password`, `private_key`, and `token` 
 | `GET /api/v1/clusters`            | List configured clusters       |
 | `GET /api/v1/clusters/health`     | Health check all opted-in clusters |
 | `GET /api/v1/cluster/<id>/health` | Health check a single cluster  |
+
+Errors come back as JSON (`{"error": "..."}`). An unknown path returns 404; a known path called with the wrong method returns 405, with an `Allow` header listing the methods it takes.
 
 
 ---

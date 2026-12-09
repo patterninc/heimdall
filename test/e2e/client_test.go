@@ -133,6 +133,13 @@ func (c *client) inGroups(groups ...string) *client {
 // do sends a request to an API path (without the /api/v1 prefix) and returns the status and body.
 func (c *client) do(t *testing.T, method, path string, body any) (int, []byte) {
 	t.Helper()
+	status, _, data := c.doWithHeader(t, method, path, body, ``)
+	return status, data
+}
+
+// doWithHeader is do that also returns one response header's value (header may be empty).
+func (c *client) doWithHeader(t *testing.T, method, path string, body any, header string) (int, string, []byte) {
+	t.Helper()
 
 	var reader io.Reader
 	if body != nil {
@@ -167,7 +174,11 @@ func (c *client) do(t *testing.T, method, path string, body any) (int, []byte) {
 	if err != nil {
 		t.Fatalf("read %s %s response: %v", method, path, err)
 	}
-	return resp.StatusCode, data
+	var value string
+	if header != `` {
+		value = resp.Header.Get(header)
+	}
+	return resp.StatusCode, value, data
 }
 
 // mustDo is do that fails the test unless the response status is want.
