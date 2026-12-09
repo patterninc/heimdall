@@ -13,16 +13,28 @@ COPY go.mod go.sum ./
 RUN go mod download
 
 COPY build.sh ./
+COPY Makefile ./
 COPY cmd ./cmd
 COPY internal ./internal
 COPY pkg ./pkg
 COPY plugins ./plugins
 
-# Declared right before its only consumer so it invalidates as little as possible.
+# Declared right before their only consumer so they invalidate as little as possible.
+# .git is not in the build context, so make can't run `git describe`; pass the values on the
+# make command line (env vars would lose to the Makefile's own VERSION/COMMIT assignments).
+# The :- fallbacks cover a build arg passed as an empty string.
 ARG BUILD_VERSION=dev
-RUN BUILD_VERSION="${BUILD_VERSION}" ./build.sh --go
+ARG BUILD_COMMIT=none
+RUN make go-exe go-plugins VERSION="${BUILD_VERSION:-dev}" COMMIT="${BUILD_COMMIT:-none}"
 
 FROM node:26-bookworm-slim AS web-builder
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      build-essential \
+      binutils \
+      binutils-gold \
+      pkg-config \
+ && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
 
@@ -30,8 +42,9 @@ COPY web/package.json web/pnpm-lock.yaml web/pnpm-workspace.yaml ./web/
 RUN npm install --global "$(node -p "require('./web/package.json').packageManager")" && (cd web && pnpm fetch)
 
 COPY build.sh ./
+COPY Makefile ./
 COPY web/ ./web/
-RUN ./build.sh --ui
+RUN make web
 
 FROM node:26-bookworm-slim AS runtime
 
