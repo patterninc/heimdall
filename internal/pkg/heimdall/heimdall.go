@@ -73,6 +73,7 @@ type Heimdall struct {
 	Store                *plugin.Store        `yaml:"store,omitempty" json:"store,omitempty"`
 	Pool                 *pool.Pool[*job.Job] `yaml:"pool,omitempty" json:"pool,omitempty"`
 	Identity             *plugin.Identity     `yaml:"identity,omitempty" json:"identity,omitempty"`
+	Admins               *Admins              `yaml:"admins,omitempty" json:"admins,omitempty"`
 	Janitor              *janitor.Janitor     `yaml:"janitor,omitempty" json:"janitor,omitempty"`
 	HealthCheck          *healthCheckConfig   `yaml:"health_check,omitempty" json:"health_check,omitempty"`
 	SensitiveContextKeys []string             `yaml:"sensitive_context_keys,omitempty" json:"sensitive_context_keys,omitempty"`
@@ -136,6 +137,10 @@ func (h *Heimdall) validate() error {
 
 	if h.Store == nil {
 		return errStoreRequired
+	}
+
+	if err := h.Admins.check(); err != nil {
+		return fmt.Errorf("admins: %w", err)
 	}
 
 	// routing tags, defaults and caller patterns
