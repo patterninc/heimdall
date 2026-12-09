@@ -3,7 +3,9 @@
 The `ranger` rbac plugin checks the SQL queries that commands such as `trino` run against
 [Apache Ranger](https://ranger.apache.org/) policies: before a query runs, heimdall parses it,
 finds the catalogs, schemas and tables it touches and the action on each (`select`, `insert`, …),
-and runs it only if the job's user may do all of them.
+and checks that the job's user may do all of them. What a denial does is the cluster's choice
+(`on_deny`, below): with the default, `warn`, the query still runs and the job's stderr says what
+was denied; only `block` refuses it. Adding Ranger alone doesn't enforce anything.
 
 It checks queries, not calls to heimdall's API.
 
