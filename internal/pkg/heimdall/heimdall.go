@@ -81,6 +81,7 @@ type Heimdall struct {
 	agentName            string
 	compiledIn           []plugin.Plugin
 	commandHandlers      map[string]plugin.Handler
+	statuses             *statusCache // the database's statuses, for routing and health checks
 }
 
 // New returns heimdall with its defaults and the given compiled-in plugins, which must include
@@ -354,6 +355,11 @@ func (h *Heimdall) Run(args []string) error {
 func (h *Heimdall) start(ctx context.Context) error {
 
 	if err := h.reconcileCatalog(ctx); err != nil {
+		return err
+	}
+
+	// routing and health checks follow the statuses the database owns, refreshed until shutdown
+	if err := h.loadStatuses(ctx); err != nil {
 		return err
 	}
 

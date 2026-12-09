@@ -26,7 +26,6 @@ import (
 	"github.com/patterninc/heimdall/pkg/object/command"
 	"github.com/patterninc/heimdall/pkg/object/job"
 	jobStatus "github.com/patterninc/heimdall/pkg/object/job/status"
-	"github.com/patterninc/heimdall/pkg/object/status"
 	"github.com/patterninc/heimdall/pkg/plugin"
 )
 
@@ -444,7 +443,7 @@ func (h *Heimdall) resolveJob(commandCriteria, clusterCriteria *set.Set[string])
 	// we start with findding commands list (multiple commands may satisfy the criteria)
 	for _, command := range h.Commands {
 		// we only use active commands...
-		if command.Status != status.Active {
+		if !h.commandActive(command) {
 			continue
 		}
 		// ...where tags match...
@@ -452,7 +451,7 @@ func (h *Heimdall) resolveJob(commandCriteria, clusterCriteria *set.Set[string])
 			// ...we found command-candidate, let's find all corresponding clusters
 			for _, cluster := range h.Clusters {
 				// ...cluster must be active...
-				if cluster.Status != status.Active {
+				if !h.clusterActive(cluster) {
 					continue
 				}
 				// ...and matchcluster tags from the selected command...

@@ -3,6 +3,7 @@ package e2e
 import (
 	"net/http"
 	"testing"
+	"time"
 )
 
 // TestCatalogStatus changes the status of a command and a cluster defined in config, reads it back,
@@ -51,4 +52,43 @@ func TestSetStatusWithoutCaller(t *testing.T) {
 			c.mustDo(t, http.MethodPut, path+`/status`, map[string]any{`status`: `inactive`}, http.StatusUnauthorized)
 		})
 	}
+}
+
+// TestDrainedClusterGetsNoJobs: a cluster drained through the API gets no new jobs once the change
+// reaches routing (a status cache refresh), and gets them again once it's reactivated.
+func TestDrainedClusterGetsNoJobs(t *testing.T) {
+	c := newClient(t)
+
+	setStatus := func(s string) {
+		c.mustDo(t, http.MethodPut, `/cluster/`+drainClusterID+`/status`, map[string]any{`status`: s}, http.StatusOK)
+	}
+	t.Cleanup(func() { setStatus(`active`) })
+
+	job := map[string]any{
+		`name`:             uniqueName(t),
+		`version`:          `0.0.1`,
+		`command_criteria`: []string{`type:ping-drain`},
+		`cluster_criteria`: []string{`type:drain`},
+	}
+	// submitUntil submits the job until it gets want, allowing the status cache one refresh
+	submitUntil := func(want int) {
+		t.Helper()
+		deadline := time.Now().Add(statusCacheWait)
+		for {
+			status, data := c.do(t, http.MethodPost, `/job`, job)
+			if status == want {
+				return
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("submit: status %d, want %d; body: %s", status, want, data)
+			}
+			time.Sleep(pollInterval)
+		}
+	}
+
+	setStatus(`inactive`)
+	submitUntil(http.StatusBadRequest)
+
+	setStatus(`active`)
+	submitUntil(http.StatusOK)
 }
