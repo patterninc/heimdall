@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/hladush/go-telemetry/pkg/telemetry"
 	"github.com/lib/pq"
 
 	"github.com/patterninc/heimdall/pkg/object"
@@ -49,11 +48,11 @@ var queryJobClusterTagsSelect string
 var queryJobCommandTagsSelect string
 
 var (
-	insertJobMethod    = telemetry.NewMethod("db_connection", "insert_job")
-	getJobMethod       = telemetry.NewMethod("db_connection", "get_job")
-	getJobsMethod      = telemetry.NewMethod("db_connection", "get_jobs")
-	getJobStatusMethod = telemetry.NewMethod("db_connection", "get_job_status")
-	cancelJobMethod    = telemetry.NewMethod("db_connection", "cancel_job")
+	telemetryJobStoreInsert    = telemetryPackage.Method(`jobStoreInsert`)
+	telemetryJobStoreGet       = telemetryPackage.Method(`jobStoreGet`)
+	telemetryJobStoreGetStatus = telemetryPackage.Method(`jobStoreGetStatus`)
+	telemetryJobStoreCancel    = telemetryPackage.Method(`jobStoreCancel`)
+	telemetryJobStoreList      = telemetryPackage.Method(`jobStoreList`)
 )
 
 // jobStore keeps jobs: plugin.JobStore.
@@ -65,19 +64,18 @@ var _ plugin.JobStore = (*jobStore)(nil)
 
 func (s *jobStore) Insert(ctx context.Context, j *job.Job, commandID, clusterID string) error {
 
-	defer insertJobMethod.RecordLatency(time.Now())
-	insertJobMethod.CountRequest()
+	defer telemetryJobStoreInsert.Latency(time.Now())
 
 	// a sync job is never queued, so it's kept only once it has ended
 	if j.IsSync && !j.Status.IsFinal() {
 		err := fmt.Errorf("insert job %s: a sync job is stored only once it has ended, not while %d", j.ID, j.Status)
-		insertJobMethod.LogAndCountError(err, "status_check")
+		telemetryJobStoreInsert.Error("status_check")
 		return err
 	}
 
 	sess, err := s.db.NewSessionContext(ctx, true)
 	if err != nil {
-		insertJobMethod.LogAndCountError(err, "new_session")
+		telemetryJobStoreInsert.Error("new_session")
 		return err
 	}
 	defer sess.Close()
@@ -85,51 +83,57 @@ func (s *jobStore) Insert(ctx context.Context, j *job.Job, commandID, clusterID 
 	systemID, err := sess.InsertRow(queryJobInsert, clusterID, commandID, j.Status, j.ID, j.Name, j.Version, j.Description,
 		j.Context.String(), j.Error, j.User, j.IsSync, j.StoreResultSync, j.CanceledBy)
 	if err != nil {
+		telemetryJobStoreInsert.Error("insert")
 		return err
 	}
 
 	// an async job waits in the queue for an agent to claim it
 	if !j.IsSync {
 		if _, err := sess.Exec(queryActiveJobInsert, systemID); err != nil {
+			telemetryJobStoreInsert.Error("insert_active_job")
 			return err
 		}
 	}
 
 	if err := insertSet(sess, queryJobTagsInsert, systemID, j.Tags.SliceAny()); err != nil {
+		telemetryJobStoreInsert.Error("insert_tags")
 		return err
 	}
 	if err := insertSet(sess, queryJobClusterTagsInsert, systemID, j.ClusterCriteria.SliceAny()); err != nil {
+		telemetryJobStoreInsert.Error("insert_cluster_tags")
 		return err
 	}
 	if err := insertSet(sess, queryJobCommandTagsInsert, systemID, j.CommandCriteria.SliceAny()); err != nil {
+		telemetryJobStoreInsert.Error("insert_command_tags")
 		return err
 	}
 
 	if err := sess.Commit(); err != nil {
-		insertJobMethod.LogAndCountError(err, "commit")
+		telemetryJobStoreInsert.Error("commit")
 		return err
 	}
 
 	j.SystemID = systemID
-	insertJobMethod.CountSuccess()
+	telemetryJobStoreInsert.Success()
+
 	return nil
 
 }
 
 func (s *jobStore) Get(ctx context.Context, id string) (*job.Job, error) {
 
-	defer getJobMethod.RecordLatency(time.Now())
-	getJobMethod.CountRequest()
+	defer telemetryJobStoreGet.Latency(time.Now())
 
 	sess, err := s.db.NewSessionContext(ctx, false)
 	if err != nil {
-		getJobMethod.LogAndCountError(err, "new_session")
+		telemetryJobStoreGet.Error("new_session")
 		return nil, err
 	}
 	defer sess.Close()
 
 	row, err := sess.QueryRow(queryJobSelect, id)
 	if err != nil {
+		telemetryJobStoreGet.Error("query")
 		return nil, err
 	}
 
@@ -142,70 +146,72 @@ func (s *jobStore) Get(ctx context.Context, id string) (*job.Job, error) {
 	}
 
 	if err := readJobDetails(sess, r, jobContext, jobAttributes); err != nil {
-		getJobMethod.LogAndCountError(err, "read_job_details")
+		telemetryJobStoreGet.Error("read_job_details")
 		return nil, err
 	}
 
-	getJobMethod.CountSuccess()
+	telemetryJobStoreGet.Success()
+
 	return r, nil
 
 }
 
 func (s *jobStore) GetStatus(ctx context.Context, id string) (*job.Job, error) {
 
-	defer getJobStatusMethod.RecordLatency(time.Now())
-	getJobStatusMethod.CountRequest()
+	defer telemetryJobStoreGetStatus.Latency(time.Now())
 
 	sess, err := s.db.NewSessionContext(ctx, false)
 	if err != nil {
-		getJobStatusMethod.LogAndCountError(err, "new_session")
+		telemetryJobStoreGetStatus.Error("new_session")
 		return nil, err
 	}
 	defer sess.Close()
 
 	row, err := sess.QueryRow(queryJobStatusSelect, id)
 	if err != nil {
+		telemetryJobStoreGetStatus.Error("query")
 		return nil, err
 	}
 
 	r := &job.Job{}
 	if err := row.Scan(&r.Status, &r.Error, &r.UpdatedAt, &r.User); err != nil {
 		err = notFound(err, `job`, id)
-		getJobStatusMethod.LogAndCountError(err, "query")
+		telemetryJobStoreGetStatus.Error("query")
 		return nil, err
 	}
 
-	getJobStatusMethod.CountSuccess()
+	telemetryJobStoreGetStatus.Success()
+
 	return r, nil
 
 }
 
 func (s *jobStore) Cancel(ctx context.Context, id, user string) (bool, error) {
 
-	defer cancelJobMethod.RecordLatency(time.Now())
-	cancelJobMethod.CountRequest()
+	defer telemetryJobStoreCancel.Latency(time.Now())
 
 	sess, err := s.db.NewSessionContext(ctx, false)
 	if err != nil {
-		cancelJobMethod.LogAndCountError(err, "new_session")
+		telemetryJobStoreCancel.Error("new_session")
 		return false, err
 	}
 	defer sess.Close()
 
 	rowsAffected, err := sess.Exec(queryJobCancelUpdate, id, user)
 	if err != nil {
+		telemetryJobStoreCancel.Error("update")
 		return false, err
 	}
 
-	cancelJobMethod.CountSuccess()
+	telemetryJobStoreCancel.Success()
+
 	return rowsAffected > 0, nil
 
 }
 
 func (s *jobStore) List(ctx context.Context, q plugin.JobsQuery) (*plugin.JobsPage, error) {
 
-	defer getJobsMethod.RecordLatency(time.Now())
-	getJobsMethod.CountRequest()
+	defer telemetryJobStoreList.Latency(time.Now())
 
 	order := jobsOrders[q.OrderBy]
 	if order == nil {
@@ -217,7 +223,7 @@ func (s *jobStore) List(ctx context.Context, q plugin.JobsQuery) (*plugin.JobsPa
 	if q.Cursor != `` {
 		c, err := decodeJobsCursor(q.Cursor, order)
 		if err != nil {
-			getJobsMethod.LogAndCountError(err, "cursor_decode")
+			telemetryJobStoreList.Error("cursor_decode")
 			return nil, err
 		}
 		afterID, afterValue = c.ID, c.value
@@ -230,7 +236,7 @@ func (s *jobStore) List(ctx context.Context, q plugin.JobsQuery) (*plugin.JobsPa
 
 	sess, err := s.db.NewSessionContext(ctx, false)
 	if err != nil {
-		getJobsMethod.LogAndCountError(err, "new_session")
+		telemetryJobStoreList.Error("new_session")
 		return nil, err
 	}
 	defer sess.Close()
@@ -239,7 +245,7 @@ func (s *jobStore) List(ctx context.Context, q plugin.JobsQuery) (*plugin.JobsPa
 	rows, err := sess.Query(order.query(q.Ascending), q.ID, q.Name, q.Version, q.User, q.Command, q.Cluster,
 		intArray(q.Statuses), pq.Array(q.Tags), afterID, afterValue, limit+1)
 	if err != nil {
-		getJobsMethod.LogAndCountError(err, "query")
+		telemetryJobStoreList.Error("query")
 		return nil, err
 	}
 	defer rows.Close()
@@ -252,12 +258,12 @@ func (s *jobStore) List(ctx context.Context, q plugin.JobsQuery) (*plugin.JobsPa
 		if err := rows.Scan(&r.SystemID, &r.ID, &r.Status, &r.Name, &r.Version, &r.Description, &jobContext, &r.Error,
 			&r.User, &r.IsSync, &r.CreatedAt, &r.UpdatedAt, &r.CommandID, &r.CommandName, &r.ClusterID, &r.ClusterName,
 			&r.StoreResultSync, &r.CanceledBy, &jobAttributes); err != nil {
-			getJobsMethod.LogAndCountError(err, "scan")
+			telemetryJobStoreList.Error("scan")
 			return nil, err
 		}
 
 		if err := readJobDetails(sess, r, jobContext, jobAttributes); err != nil {
-			getJobsMethod.LogAndCountError(err, "read_job_details")
+			telemetryJobStoreList.Error("read_job_details")
 			return nil, err
 		}
 
@@ -265,6 +271,7 @@ func (s *jobStore) List(ctx context.Context, q plugin.JobsQuery) (*plugin.JobsPa
 
 	}
 	if err := rows.Err(); err != nil {
+		telemetryJobStoreList.Error("rows")
 		return nil, err
 	}
 
@@ -274,7 +281,8 @@ func (s *jobStore) List(ctx context.Context, q plugin.JobsQuery) (*plugin.JobsPa
 		page.Jobs, page.Next = jobs[:limit], encodeJobsCursor(order.value(last), last.SystemID)
 	}
 
-	getJobsMethod.CountSuccess()
+	telemetryJobStoreList.Success()
+
 	return page, nil
 
 }

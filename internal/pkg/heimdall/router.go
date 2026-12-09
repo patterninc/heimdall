@@ -14,13 +14,12 @@ const (
 	apiPrefix = `/api/v1`
 )
 
-// router builds the HTTP handler: the auth middleware around the API, metrics, pprof
-// (ENABLE_DEBUG=true) and the web UI proxy for everything else.
+// router builds the HTTP handler: the auth middleware around the API, pprof (ENABLE_DEBUG=true)
+// and the web UI proxy for everything else. Metrics have their own port: see Metrics.
 func (h *Heimdall) router() http.Handler {
 
 	router := http.NewServeMux()
 	router.Handle(apiPrefix+`/`, h.limitRequestBody(h.apiHandler()))
-	router.HandleFunc(`/metrics`, metricsRouteHandler)
 	if os.Getenv("ENABLE_DEBUG") == "true" {
 		router.HandleFunc(`/debug/pprof/`, pprof.Index)
 	}

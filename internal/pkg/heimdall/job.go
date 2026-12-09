@@ -18,7 +18,7 @@ import (
 	"time"
 
 	"github.com/babourine/x/pkg/set"
-	"github.com/hladush/go-telemetry/pkg/telemetry"
+	"github.com/babourine/x/pkg/telemetry"
 
 	"github.com/patterninc/heimdall/internal/pkg/aws"
 	"github.com/patterninc/heimdall/pkg/object/cluster"
@@ -46,9 +46,40 @@ var (
 	ErrNotJobOwner                = fmt.Errorf(`only the job's owner or an admin can cancel it`)
 	ErrResultNotReady             = fmt.Errorf(`result is not available until the job has succeeded`)
 	ErrJobNotResumable            = fmt.Errorf(`awol: job is stale, marking failed`)
-	runJobMethod                  = telemetry.NewMethod("runJob", "heimdall")
-	renderAttributesMethod        = telemetry.NewMethod("renderAttributes", "heimdall")
-	getJobFileMethod              = telemetry.NewMethod("getJobFile", "heimdall")
+)
+
+// job durations, in the telemetry package's unit (microseconds)
+const (
+	telemetrySecond = 1e6
+	telemetryMinute = 60 * telemetrySecond
+	telemetryHour   = 60 * telemetryMinute
+)
+
+// jobDurationBuckets spans a sync job that ends in milliseconds to an async one that runs for hours.
+var jobDurationBuckets = []float64{
+	// under a second
+	0.1 * telemetrySecond, 0.25 * telemetrySecond, 0.5 * telemetrySecond,
+	// every second up to 10s
+	1 * telemetrySecond, 2 * telemetrySecond, 3 * telemetrySecond, 4 * telemetrySecond, 5 * telemetrySecond,
+	6 * telemetrySecond, 7 * telemetrySecond, 8 * telemetrySecond, 9 * telemetrySecond, 10 * telemetrySecond,
+	// every 10s up to a minute
+	20 * telemetrySecond, 30 * telemetrySecond, 40 * telemetrySecond, 50 * telemetrySecond,
+	// every minute up to 10m
+	1 * telemetryMinute, 2 * telemetryMinute, 3 * telemetryMinute, 4 * telemetryMinute, 5 * telemetryMinute,
+	6 * telemetryMinute, 7 * telemetryMinute, 8 * telemetryMinute, 9 * telemetryMinute, 10 * telemetryMinute,
+	// every 10m up to an hour
+	20 * telemetryMinute, 30 * telemetryMinute, 40 * telemetryMinute, 50 * telemetryMinute,
+	// hours
+	1 * telemetryHour, 2 * telemetryHour, 3 * telemetryHour,
+}
+
+var (
+	telemetryHeimdallRunJob = telemetryPackage.Method(`heimdallRunJob`,
+		telemetry.WithName(`job`),
+		telemetry.WithLabels([]string{`command`, `cluster`}),
+		telemetry.WithBuckets(jobDurationBuckets))
+	telemetryRenderJobAttributes = telemetryPackage.Method(`renderJobAttributes`)
+	telemetryHeimdallGetJobFile  = telemetryPackage.Method(`heimdallGetJobFile`)
 )
 
 type commandOnCluster struct {
@@ -109,8 +140,8 @@ func (h *Heimdall) submitJob(ctx context.Context, j *job.Job) (any, error) {
 // runJob runs the job's plugin, or reattaches to its remote work when resume is set.
 func (h *Heimdall) runJob(ctx context.Context, j *job.Job, command *command.Command, cluster *cluster.Cluster, resume bool) error {
 
-	defer runJobMethod.RecordLatency(time.Now(), command.Name, cluster.Name)
-	runJobMethod.CountRequest(command.Name, cluster.Name)
+	r := telemetryHeimdallRunJob.With(command.Name, cluster.Name)
+	defer r.Latency(time.Now())
 
 	// let's set environment
 	runtime := &plugin.Runtime{
@@ -125,6 +156,7 @@ func (h *Heimdall) runJob(ctx context.Context, j *job.Job, command *command.Comm
 	defer runtime.Close()
 
 	if err := runtime.Set(); err != nil {
+		r.Error("runtime")
 		return failJob(j, err)
 	}
 
@@ -209,7 +241,9 @@ func (h *Heimdall) runJob(ctx context.Context, j *job.Job, command *command.Comm
 		} else {
 			j.Status = jobStatus.Canceling // janitor will update to canceled when resources are cleaned up
 		}
-		runJobMethod.LogAndCountError(pluginCtx.Err(), command.Name, cluster.Name)
+		// canceled by the caller or through the API: the job ended as asked, nothing failed
+		r.Success("canceled")
+
 		return nil
 	}
 
@@ -219,7 +253,7 @@ func (h *Heimdall) runJob(ctx context.Context, j *job.Job, command *command.Comm
 	if jobErr != nil {
 		j.Status = jobStatus.Failed
 		j.Error = jobErr.Error()
-		runJobMethod.LogAndCountError(jobErr, command.Name, cluster.Name)
+		r.Error("plugin")
 		return jobErr
 	}
 
@@ -231,14 +265,19 @@ func (h *Heimdall) runJob(ctx context.Context, j *job.Job, command *command.Comm
 
 	j.Status = jobStatus.Succeeded
 
-	runJobMethod.CountSuccess(command.Name, cluster.Name)
+	r.Success()
+
 	return nil
 
 }
 
 func renderJobAttributes(j *job.Job, command *command.Command, cluster *cluster.Cluster) {
 
+	defer telemetryRenderJobAttributes.Latency(time.Now())
+
 	if len(cluster.Attributes) == 0 {
+		telemetryRenderJobAttributes.Success()
+
 		return
 	}
 
@@ -253,18 +292,21 @@ func renderJobAttributes(j *job.Job, command *command.Command, cluster *cluster.
 		data.Cluster = map[string]any(*cluster.Context)
 	}
 
+	failed := false
 	for label, attr := range cluster.Attributes {
 
 		parsed, err := template.New(`attribute`).Parse(attr.Value)
 		if err != nil {
-			renderAttributesMethod.LogAndCountError(fmt.Errorf("attribute %q: invalid template: %w", label, err))
+			telemetryRenderJobAttributes.Error("parse")
+			failed = true
 			continue
 		}
 
 		var value strings.Builder
 		if err := parsed.Option(`missingkey=error`).Execute(&value, data); err != nil {
 			if structuralErr := parsed.Option(`missingkey=zero`).Execute(io.Discard, data); structuralErr != nil {
-				renderAttributesMethod.LogAndCountError(fmt.Errorf("attribute %q: %w", label, structuralErr))
+				telemetryRenderJobAttributes.Error("render")
+				failed = true
 			}
 			continue
 		}
@@ -273,6 +315,10 @@ func renderJobAttributes(j *job.Job, command *command.Command, cluster *cluster.
 			j.JobAttributes = make(map[string]job.Attribute)
 		}
 		j.JobAttributes[label] = job.Attribute{Kind: attr.Kind, Value: value.String()}
+	}
+
+	if !failed {
+		telemetryRenderJobAttributes.Success()
 	}
 
 }
@@ -350,6 +396,8 @@ func (h *Heimdall) cancelJob(ctx context.Context, req *jobRequest) (any, error) 
 
 func (h *Heimdall) getJobFile(w http.ResponseWriter, r *http.Request) {
 
+	defer telemetryHeimdallGetJobFile.Latency(time.Now())
+
 	jobID := r.PathValue(`id`)
 	filename := r.PathValue(`file`)
 
@@ -402,6 +450,7 @@ func (h *Heimdall) getJobFile(w http.ResponseWriter, r *http.Request) {
 	if strings.HasPrefix(filenamePath, s3Prefix) {
 		body, contentLength, err := aws.ReadFromS3(r.Context(), filenamePath)
 		if err != nil {
+			telemetryHeimdallGetJobFile.Error("read_s3")
 			writeAPIError(w, err, nil)
 			return
 		}
@@ -418,8 +467,12 @@ func (h *Heimdall) getJobFile(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 		// status is already written, so a copy error can't change the response -- just record it.
 		if _, err := io.Copy(w, body); err != nil {
-			getJobFileMethod.LogAndCountError(err, "stream_s3_body")
+			telemetryHeimdallGetJobFile.Error("stream_s3_body")
+
+			return
 		}
+		telemetryHeimdallGetJobFile.Success()
+
 		return
 	}
 
@@ -428,6 +481,8 @@ func (h *Heimdall) getJobFile(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
 			err = fmt.Errorf("%w: %s", ErrFileNotFound, filename)
+		} else {
+			telemetryHeimdallGetJobFile.Error("read_file")
 		}
 		writeAPIError(w, err, nil)
 		return
@@ -437,6 +492,8 @@ func (h *Heimdall) getJobFile(w http.ResponseWriter, r *http.Request) {
 	w.Header().Add(contentTypeKey, contentType)
 	w.WriteHeader(http.StatusOK)
 	w.Write(data)
+
+	telemetryHeimdallGetJobFile.Success()
 
 }
 

@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/babourine/x/pkg/set"
-	"github.com/hladush/go-telemetry/pkg/telemetry"
 	_ "github.com/lib/pq"
 )
 
@@ -18,7 +17,7 @@ const (
 )
 
 var (
-	newSessionMethod = telemetry.NewMethod("db_connection", "new_session")
+	telemetryDatabaseNewSessionContext = telemetryPackage.Method(`databaseNewSessionContext`)
 )
 
 type Database struct {
@@ -89,41 +88,28 @@ func (d *Database) NewSession(withTransaction bool) (*Session, error) {
 // NewSessionContext opens a session whose queries stop when ctx is done.
 func (d *Database) NewSessionContext(ctx context.Context, withTransaction bool) (*Session, error) {
 
-	// Track session creation metrics
-	transactionLabel := "false"
-	if withTransaction {
-		transactionLabel = "true"
-	}
-
-	defer newSessionMethod.RecordLatency(time.Now(), "with_transaction", transactionLabel)
-	newSessionMethod.CountRequest("with_transaction", transactionLabel)
+	defer telemetryDatabaseNewSessionContext.Latency(time.Now())
 
 	var err error
 
 	s := &Session{ctx: ctx}
 
-	// Track database connection creation
-	connectionStart := time.Now()
-	newSessionMethod.CountRequest("with_transaction", transactionLabel)
-
 	// open connection
 	if s.db, err = d.conn(); err != nil {
-		newSessionMethod.LogAndCountError(err, "with_transaction", transactionLabel)
+		telemetryDatabaseNewSessionContext.Error("connect")
 		return nil, err
 	}
-
-	newSessionMethod.RecordLatency(connectionStart, "with_transaction", transactionLabel)
-	newSessionMethod.CountSuccess("with_transaction", transactionLabel)
 
 	// start transaction
 	if withTransaction {
 		if s.trx, err = s.db.BeginTx(ctx, nil); err != nil {
-			newSessionMethod.LogAndCountError(err, "with_transaction", transactionLabel)
+			telemetryDatabaseNewSessionContext.Error("begin")
 			return nil, err
 		}
 	}
 
-	newSessionMethod.CountSuccess("with_transaction", transactionLabel)
+	telemetryDatabaseNewSessionContext.Success()
+
 	return s, nil
 
 }

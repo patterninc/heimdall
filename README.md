@@ -168,6 +168,22 @@ A command or cluster is `active` or `inactive`. Only active ones get jobs and he
 * **Setting `inactive` drains.** New jobs stop going to the command or cluster; jobs already accepted run to the end.
 * **Removing an entry from the config marks it `deleted`** at the next start. It's still listed, gets no jobs, and its status can't be changed (409). Put it back in the config and it returns with its configured status. A deleted entry that no job refers to is removed for good an hour after it was deleted.
 
+### Metrics
+
+heimdall serves Prometheus metrics at `/metrics` on a port of its own, apart from the API, so a scrape never goes through the API's auth and the port can be firewalled to your Prometheus hosts:
+
+```yaml
+metrics:
+  address: :9091   # the default; host:port, e.g. 127.0.0.1:9091 to listen on loopback only
+```
+
+Every metric is named `heimdall_...`. Latencies are histograms in microseconds; each also has success and error counters, the outcome in a `tag` or `error` label. Among them:
+
+* `heimdall_job_*`: every job run, by `command` and `cluster`, from 100ms to 3h buckets. Canceled jobs count as a success tagged `canceled`, not an error.
+* `heimdall_job_cleanup_*`: the janitor's cleanup of each finished job, by `command` and `cluster`.
+* `heimdall_method_*`: everything else, by `package` and `method`: API requests (errors by HTTP status), caller identification, store queries, rbac checks and Ranger syncs.
+* `heimdall_ranger_users`, `heimdall_ranger_policies` and `heimdall_ranger_last_sync_timestamp_seconds`, by Ranger `service`: alert when the last sync is older than a few sync intervals.
+
 ---
 
 ## 🔁 Command & Cluster Matching Logic

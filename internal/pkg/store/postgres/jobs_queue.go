@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/hladush/go-telemetry/pkg/telemetry"
 	"github.com/lib/pq"
 
 	"github.com/patterninc/heimdall/pkg/object/job"
@@ -40,24 +39,24 @@ var queryActiveJobRelease string
 var queryActiveJobKeepalive string
 
 var (
-	getAsyncJobsMethod         = telemetry.NewMethod("db_connection", "get_async_jobs")
-	updateAsyncJobStatusMethod = telemetry.NewMethod("db_connection", "update_async_job_status")
+	telemetryJobStoreClaim  = telemetryPackage.Method(`jobStoreClaim`)
+	telemetryJobStoreFinish = telemetryPackage.Method(`jobStoreFinish`)
 )
 
 func (s *jobStore) Claim(ctx context.Context, agent string, limit int) ([]*job.Job, error) {
 
-	defer getAsyncJobsMethod.RecordLatency(time.Now())
-	getAsyncJobsMethod.CountRequest()
+	defer telemetryJobStoreClaim.Latency(time.Now())
 
 	sess, err := s.db.NewSessionContext(ctx, true)
 	if err != nil {
-		getAsyncJobsMethod.LogAndCountError(err, "new_session")
+		telemetryJobStoreClaim.Error("new_session")
 		return nil, err
 	}
 	defer sess.Close()
 
 	rows, err := sess.Query(queryActiveJobSelect, limit, agent)
 	if err != nil {
+		telemetryJobStoreClaim.Error("query")
 		return nil, err
 	}
 	defer rows.Close()
@@ -73,11 +72,13 @@ func (s *jobStore) Claim(ctx context.Context, agent string, limit int) ([]*job.J
 		j := c.j
 		if err := rows.Scan(&j.SystemID, &j.CommandID, &j.ClusterID, &j.Status, &j.ID, &j.Name,
 			&j.Version, &j.Description, &c.context, &j.User, &j.IsSync, &j.CreatedAt, &j.UpdatedAt, &j.StoreResultSync); err != nil {
+			telemetryJobStoreClaim.Error("scan")
 			return nil, err
 		}
 		batch = append(batch, c)
 	}
 	if err := rows.Err(); err != nil {
+		telemetryJobStoreClaim.Error("rows")
 		return nil, err
 	}
 	rows.Close()
@@ -86,6 +87,7 @@ func (s *jobStore) Claim(ctx context.Context, agent string, limit int) ([]*job.J
 	var accepted []int64
 	for _, c := range batch {
 		if err := readJobDetails(sess, c.j, c.context, ``); err != nil {
+			telemetryJobStoreClaim.Error("read_job_details")
 			return nil, err
 		}
 		result = append(result, c.j)
@@ -97,16 +99,18 @@ func (s *jobStore) Claim(ctx context.Context, agent string, limit int) ([]*job.J
 
 	if len(accepted) > 0 {
 		if _, err := sess.Exec(queryJobStatusBatchUpdate, jobStatus.Accepted, pq.Array(accepted)); err != nil {
+			telemetryJobStoreClaim.Error("update")
 			return nil, err
 		}
 	}
 
 	if err := sess.Commit(); err != nil {
-		getAsyncJobsMethod.LogAndCountError(err, "commit")
+		telemetryJobStoreClaim.Error("commit")
 		return nil, err
 	}
 
-	getAsyncJobsMethod.CountSuccess()
+	telemetryJobStoreClaim.Success()
+
 	return result, nil
 
 }
@@ -133,33 +137,33 @@ func (s *jobStore) SetRunning(ctx context.Context, j *job.Job) error {
 
 func (s *jobStore) Finish(ctx context.Context, agent string, j *job.Job) error {
 
-	defer updateAsyncJobStatusMethod.RecordLatency(time.Now())
-	updateAsyncJobStatusMethod.CountRequest()
+	defer telemetryJobStoreFinish.Latency(time.Now())
 
 	if !j.Status.IsFinal() && j.Status != jobStatus.Canceling {
 		err := fmt.Errorf("finish job %d: status %d is neither final nor CANCELING", j.SystemID, j.Status)
-		updateAsyncJobStatusMethod.LogAndCountError(err, "status_check")
+		telemetryJobStoreFinish.Error("status_check")
 		return err
 	}
 
 	sess, err := s.db.NewSessionContext(ctx, true)
 	if err != nil {
-		updateAsyncJobStatusMethod.LogAndCountError(err, "new_session")
+		telemetryJobStoreFinish.Error("new_session")
 		return err
 	}
 	defer sess.Close()
 
 	if err := finish(sess, agent, j); err != nil {
-		updateAsyncJobStatusMethod.LogAndCountError(err, "finish")
+		telemetryJobStoreFinish.Error("finish")
 		return err
 	}
 
 	if err := sess.Commit(); err != nil {
-		updateAsyncJobStatusMethod.LogAndCountError(err, "commit")
+		telemetryJobStoreFinish.Error("commit")
 		return err
 	}
 
-	updateAsyncJobStatusMethod.CountSuccess()
+	telemetryJobStoreFinish.Success()
+
 	return nil
 
 }

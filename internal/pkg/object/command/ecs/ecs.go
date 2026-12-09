@@ -16,7 +16,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/ecs"
 	"github.com/aws/aws-sdk-go-v2/service/ecs/types"
 	smithy "github.com/aws/smithy-go"
-	"github.com/hladush/go-telemetry/pkg/telemetry"
+	"github.com/babourine/x/pkg/telemetry"
 
 	heimdallAws "github.com/patterninc/heimdall/internal/pkg/aws"
 	heimdallContext "github.com/patterninc/heimdall/pkg/context"
@@ -136,10 +136,11 @@ const (
 )
 
 var (
-	errMissingTemplate  = fmt.Errorf("task definition template is required")
-	errNoTasksAvailable = fmt.Errorf("no tasks available to retrieve logs")
-	cleanupMethod       = telemetry.NewMethod("cleanup", "ecs")
-	handlerMethod       = telemetry.NewMethod("handler", "ecs")
+	errMissingTemplate                    = fmt.Errorf("task definition template is required")
+	errNoTasksAvailable                   = fmt.Errorf("no tasks available to retrieve logs")
+	telemetryPackage                      = telemetry.NewPackage(`object/command/ecs`)
+	telemetryCommandContextCleanup        = telemetryPackage.Method(`commandContextCleanup`)
+	telemetryExecutionContextWaitForTasks = telemetryPackage.Method(`executionContextWaitForTasks`)
 )
 
 // Plugin registers this plugin as command.ecs.
@@ -209,7 +210,7 @@ func (execCtx *executionContext) waitForTasks(ctx context.Context) error {
 
 	// Return error based on failure reason
 	if execCtx.failureError != nil {
-		handlerMethod.LogAndCountError(execCtx.failureError, fmt.Sprintf("ecs task failure: %s", execCtx.failureReason))
+		telemetryExecutionContextWaitForTasks.Error(string(execCtx.failureReason)) // timeout or error
 		return execCtx.failureError
 	}
 
@@ -885,7 +886,6 @@ func (execCtx *executionContext) retrieveLogs(ctx context.Context) error {
 }
 func (e *commandContext) Cleanup(ctx context.Context, jobID string, c *cluster.Cluster) error {
 
-	cleanupMethod.CountRequest()
 	// Resolve cluster context to get cluster name
 	clusterContext := &clusterContext{}
 	if err := c.Context.Unmarshal(clusterContext); err != nil {
@@ -902,7 +902,8 @@ func (e *commandContext) Cleanup(ctx context.Context, jobID string, c *cluster.C
 		return err
 	}
 
-	cleanupMethod.CountSuccess()
+	telemetryCommandContextCleanup.Success()
+
 	return nil
 
 }
@@ -919,7 +920,7 @@ func stopJobTasks(ctx context.Context, client *ecs.Client, clusterName, jobID st
 			StartedBy: aws.String(fmt.Sprintf("%s%s-%d", startedByPrefix, jobID, taskNum)),
 		})
 		if err != nil {
-			cleanupMethod.CountError("list_tasks")
+			telemetryCommandContextCleanup.Error("list_tasks")
 			return err
 		}
 		taskARNs = append(taskARNs, listTasksOutput.TaskArns...)
@@ -928,7 +929,6 @@ func stopJobTasks(ctx context.Context, client *ecs.Client, clusterName, jobID st
 	}
 
 	if len(taskARNs) == 0 {
-		cleanupMethod.CountSuccess("no_tasks_found")
 		return nil
 	}
 
@@ -940,7 +940,7 @@ func stopJobTasks(ctx context.Context, client *ecs.Client, clusterName, jobID st
 			Reason:  aws.String(errJobTerminated),
 		}); err != nil {
 			err = errors.Wrapf(err, "failed to stop task %s", taskARN)
-			cleanupMethod.LogAndCountError(err, "stop_task")
+			telemetryCommandContextCleanup.Error("stop_task")
 			failed = append(failed, err)
 		}
 

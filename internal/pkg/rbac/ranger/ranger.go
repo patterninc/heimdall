@@ -8,6 +8,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/babourine/x/pkg/telemetry"
+
 	"github.com/patterninc/heimdall/internal/pkg/sql/parser"
 	"github.com/patterninc/heimdall/internal/pkg/sql/parser/factory"
 	"github.com/patterninc/heimdall/pkg/plugin"
@@ -17,6 +19,16 @@ import (
 var Plugin = plugin.RBACPlugin(`ranger`, New)
 
 const defaultSyncIntervalInMinutes = 5
+
+var (
+	telemetryPackage         = telemetry.NewPackage(`rbac/ranger`)
+	telemetryRangerSyncState = telemetryPackage.Method(`rangerSyncState`)
+
+	// per Ranger service, as of its last good sync: several rbacs can each sync their own
+	telemetryRangerUsers    = telemetry.Gauge(`ranger_users`, `Apache Ranger users at the last sync`, telemetry.WithLabels([]string{`service`}))
+	telemetryRangerPolicies = telemetry.Gauge(`ranger_policies`, `Apache Ranger policies at the last sync`, telemetry.WithLabels([]string{`service`}))
+	telemetryRangerLastSync = telemetry.Gauge(`ranger_last_sync_timestamp_seconds`, `When Apache Ranger permissions were last synced, in Unix seconds`, telemetry.WithLabels([]string{`service`}))
+)
 
 var (
 	ErrRangerClientConfigIsRequired         = errors.New("ranger client is required")
@@ -128,15 +140,20 @@ func (r *Ranger) HasAccess(_ context.Context, user string, query string) (bool, 
 }
 
 func (r *Ranger) SyncState() error {
+
+	defer telemetryRangerSyncState.Latency(time.Now())
+
 	// receive all policies from ranger
 	policies, err := r.Client.GetPolicies(r.ServiceName)
 	if err != nil {
+		telemetryRangerSyncState.Error("policies")
 		return err
 	}
 
 	// receive all users and their groups from ranger
 	users, err := r.Client.GetUsers()
 	if err != nil {
+		telemetryRangerSyncState.Error("users")
 		return err
 	}
 
@@ -164,6 +181,7 @@ func (r *Ranger) SyncState() error {
 		// initialize policy and preprocess its values for faster matching
 		if err := policy.init(); err != nil {
 			log.Println("Error initializing policy:", err)
+			telemetryRangerSyncState.Error("policy_init")
 			return err
 		}
 
@@ -200,6 +218,12 @@ func (r *Ranger) SyncState() error {
 	}
 
 	r.permissionsByUser.Store(&newPermissionsByUser)
+
+	telemetryRangerUsers.Set(float64(len(users)), r.ServiceName)
+	telemetryRangerPolicies.Set(float64(len(policies)), r.ServiceName)
+	telemetryRangerLastSync.Set(float64(time.Now().Unix()), r.ServiceName)
+	telemetryRangerSyncState.Success()
+
 	log.Println("Syncing users and groups from Apache Ranger for service:", r.ServiceName)
 	return nil
 }

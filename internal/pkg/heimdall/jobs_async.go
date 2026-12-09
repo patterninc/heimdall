@@ -7,7 +7,6 @@ import (
 	"log/slog"
 	"time"
 
-	"github.com/hladush/go-telemetry/pkg/telemetry"
 	"github.com/patterninc/heimdall/pkg/object/job"
 	"github.com/patterninc/heimdall/pkg/object/job/status"
 	"github.com/patterninc/heimdall/pkg/plugin"
@@ -19,7 +18,7 @@ const (
 )
 
 var (
-	runAsyncJobMethod = telemetry.NewMethod("db_connection", "run_async_job")
+	telemetryHeimdallRunAsyncJob = telemetryPackage.Method(`heimdallRunAsyncJob`)
 )
 
 // getAsyncJobs claims up to limit queued jobs for this agent.
@@ -30,8 +29,7 @@ func (h *Heimdall) getAsyncJobs(limit int) ([]*job.Job, error) {
 func (h *Heimdall) runAsyncJob(ctx context.Context, j *job.Job) error {
 
 	// Track DB connection for async job execution
-	defer runAsyncJobMethod.RecordLatency(time.Now())
-	runAsyncJobMethod.CountRequest()
+	defer telemetryHeimdallRunAsyncJob.Latency(time.Now())
 
 	// a job claimed while already running was released by the janitor, so we reattach to it
 	resume := j.Status == status.Running
@@ -43,23 +41,26 @@ func (h *Heimdall) runAsyncJob(ctx context.Context, j *job.Job) error {
 		j.Status = status.Canceling
 		return h.updateAsyncJobStatus(j, nil)
 	} else if err != nil {
-		runAsyncJobMethod.LogAndCountError(err, "set_running")
+		telemetryHeimdallRunAsyncJob.Error("set_running")
 		return h.updateAsyncJobStatus(j, failJob(j, err))
 	}
 
 	// do we have the command?
 	command, found := h.Commands[j.CommandID]
 	if !found {
+		telemetryHeimdallRunAsyncJob.Error("unknown_command")
 		return h.updateAsyncJobStatus(j, failJob(j, fmt.Errorf(formatErrUnknownCommand, j.CommandID)))
 	}
 
 	// do we have hte cluster?
 	cluster, found := h.Clusters[j.ClusterID]
 	if !found {
+		telemetryHeimdallRunAsyncJob.Error("unknown_cluster")
 		return h.updateAsyncJobStatus(j, failJob(j, fmt.Errorf(formatErrUnknownCluster, j.ClusterID)))
 	}
 
-	runAsyncJobMethod.CountSuccess()
+	telemetryHeimdallRunAsyncJob.Success()
+
 	return h.updateAsyncJobStatus(j, h.runJob(ctx, j, command, cluster, resume))
 
 }

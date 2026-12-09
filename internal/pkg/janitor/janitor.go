@@ -17,7 +17,7 @@ import (
 	"context"
 	"time"
 
-	"github.com/hladush/go-telemetry/pkg/telemetry"
+	"github.com/babourine/x/pkg/telemetry"
 	"github.com/patterninc/heimdall/pkg/object/cluster"
 	"github.com/patterninc/heimdall/pkg/plugin"
 )
@@ -49,7 +49,8 @@ const (
 )
 
 var (
-	startMethod = telemetry.NewMethod("Start", "Janitor")
+	telemetryPackage      = telemetry.NewPackage(`janitor`)
+	telemetryJanitorStart = telemetryPackage.Method(`janitorStart`)
 )
 
 type Janitor struct {
@@ -107,10 +108,10 @@ func (j *Janitor) Start(jobs jobStore, commands, clusterStore catalogStore, comm
 	go func() {
 		for {
 			if err := j.cleanupFinishedJobs(); err != nil {
-				startMethod.LogAndCountError(err, "cleanup_finished_jobs")
+				telemetryJanitorStart.Error("cleanup_finished_jobs")
 			}
 			if err := j.purgeDeletedCatalog(); err != nil {
-				startMethod.LogAndCountError(err, "purge_deleted_catalog")
+				telemetryJanitorStart.Error("purge_deleted_catalog")
 			}
 			jobsFound := j.worker()
 			// if no jobs are found, sleep before checking again

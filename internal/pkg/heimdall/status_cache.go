@@ -6,8 +6,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/hladush/go-telemetry/pkg/telemetry"
-
 	"github.com/patterninc/heimdall/pkg/object/cluster"
 	"github.com/patterninc/heimdall/pkg/object/command"
 	"github.com/patterninc/heimdall/pkg/object/status"
@@ -17,7 +15,9 @@ import (
 // routing and health checks.
 const statusRefreshInterval = 5 * time.Second
 
-var refreshStatusesMethod = telemetry.NewMethod("status_cache", "refresh")
+var (
+	telemetryStatusCacheRun = telemetryPackage.Method(`statusCacheRun`)
+)
 
 // statusLoader reads the status of every command or cluster the store has, by id.
 type statusLoader func(context.Context) (map[string]status.Status, error)
@@ -68,10 +68,10 @@ func (c *statusCache) run(ctx context.Context, interval time.Duration) {
 			return
 		case <-ticker.C:
 			if err := c.refresh(ctx); err != nil {
-				refreshStatusesMethod.LogAndCountError(err, "refresh")
+				telemetryStatusCacheRun.Error("refresh")
 				continue
 			}
-			refreshStatusesMethod.CountSuccess()
+			telemetryStatusCacheRun.Success()
 		}
 	}
 

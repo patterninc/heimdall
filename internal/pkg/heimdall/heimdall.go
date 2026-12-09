@@ -15,6 +15,7 @@ import (
 
 	"github.com/babourine/x/pkg/build"
 	"github.com/babourine/x/pkg/config"
+	"github.com/babourine/x/pkg/telemetry"
 	"gopkg.in/yaml.v3"
 
 	"github.com/patterninc/heimdall/internal/pkg/janitor"
@@ -30,6 +31,10 @@ import (
 var (
 	errStoreRequired      = errors.New(`store: is required`)
 	errRBACNamesNotUnique = errors.New(`rbac names are not unique`)
+)
+
+var (
+	telemetryPackage = telemetry.NewPackage(`heimdall`)
 )
 
 const (
@@ -68,6 +73,7 @@ type Heimdall struct {
 	Admins               *Admins              `yaml:"admins,omitempty" json:"admins,omitempty"`
 	Janitor              *janitor.Janitor     `yaml:"janitor,omitempty" json:"janitor,omitempty"`
 	HealthCheck          *healthCheckConfig   `yaml:"health_check,omitempty" json:"health_check,omitempty"`
+	Metrics              *Metrics             `yaml:"metrics,omitempty" json:"metrics,omitempty"`
 	SensitiveContextKeys []string             `yaml:"sensitive_context_keys,omitempty" json:"sensitive_context_keys,omitempty"`
 	ShutdownTimeout      int                  `yaml:"shutdown_timeout,omitempty" json:"shutdown_timeout,omitempty"`
 	Build                *build.Build         `yaml:"-" json:"-"`
@@ -91,6 +97,7 @@ func New(plugins ...plugin.Plugin) *Heimdall {
 			MaxRequestBytes:   defaultMaxRequestBytes,
 		},
 		Janitor:         janitor.New(),
+		Metrics:         &Metrics{Address: defaultMetricsAddress},
 		ShutdownTimeout: defaultShutdownTimeout,
 		Build:           build.Info(),
 	}
@@ -106,6 +113,8 @@ func New(plugins ...plugin.Plugin) *Heimdall {
 //   - build: builds plugins (an rbac plugin's Init may do I/O: Ranger syncs over the network) and
 //     wires command handlers and clusters' rbacs.
 //   - start: catalog, janitor, pool and the API.
+//
+// `heimdall server` starts serving /metrics between validate and build, and stops after the drain.
 
 // validate applies defaults and checks commands and clusters. It does no I/O.
 func (h *Heimdall) validate() error {
@@ -133,6 +142,14 @@ func (h *Heimdall) validate() error {
 
 	if err := h.Admins.check(); err != nil {
 		return fmt.Errorf("admins: %w", err)
+	}
+
+	// `metrics:` with nothing under it decodes to nil
+	if h.Metrics == nil {
+		h.Metrics = &Metrics{}
+	}
+	if err := h.Metrics.check(); err != nil {
+		return fmt.Errorf("metrics: %w", err)
 	}
 
 	// routing tags, defaults and caller patterns
@@ -321,6 +338,13 @@ func (h *Heimdall) Run(args []string) error {
 		if err != nil {
 			return err
 		}
+
+		// metrics first: build already records (the first rbac sync), and samples before start are lost
+		if err := h.Metrics.start(); err != nil {
+			return err
+		}
+		defer h.Metrics.stop()
+
 		if err := h.build(); err != nil {
 			return err
 		}

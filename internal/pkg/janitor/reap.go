@@ -2,20 +2,45 @@ package janitor
 
 import (
 	"context"
-	"fmt"
+	"log/slog"
 	"sync"
 	"time"
 
+	"github.com/babourine/x/pkg/telemetry"
 	"github.com/go-faster/errors"
-	"github.com/hladush/go-telemetry/pkg/telemetry"
+
 	"github.com/patterninc/heimdall/pkg/object/job"
 	jobStatus "github.com/patterninc/heimdall/pkg/object/job/status"
 	"github.com/patterninc/heimdall/pkg/plugin"
 )
 
+// cleanup durations, in the telemetry package's unit (microseconds)
+const (
+	telemetrySecond = 1e6
+	telemetryMinute = 60 * telemetrySecond
+)
+
+// cleanupDurationBuckets spans a Cleanup that ends in milliseconds to one cut off by a long
+// cleanup_timeout (default 300s): a longer one lands in +Inf.
+var cleanupDurationBuckets = []float64{
+	// under a second
+	0.1 * telemetrySecond, 0.25 * telemetrySecond, 0.5 * telemetrySecond,
+	// every second up to 10s
+	1 * telemetrySecond, 2 * telemetrySecond, 3 * telemetrySecond, 4 * telemetrySecond, 5 * telemetrySecond,
+	6 * telemetrySecond, 7 * telemetrySecond, 8 * telemetrySecond, 9 * telemetrySecond, 10 * telemetrySecond,
+	// every 10s up to a minute
+	20 * telemetrySecond, 30 * telemetrySecond, 40 * telemetrySecond, 50 * telemetrySecond,
+	// every minute up to 10m
+	1 * telemetryMinute, 2 * telemetryMinute, 3 * telemetryMinute, 4 * telemetryMinute, 5 * telemetryMinute,
+	6 * telemetryMinute, 7 * telemetryMinute, 8 * telemetryMinute, 9 * telemetryMinute, 10 * telemetryMinute,
+}
+
 var (
-	cleanupJobsMethod = telemetry.NewMethod("cleanup_jobs", "janitor")
-	workerMethod      = telemetry.NewMethod("worker", "janitor")
+	telemetryJanitorWorker  = telemetryPackage.Method(`janitorWorker`)
+	telemetryJanitorCleanup = telemetryPackage.Method(`janitorCleanup`,
+		telemetry.WithName(`job_cleanup`),
+		telemetry.WithLabels([]string{`command`, `cluster`}),
+		telemetry.WithBuckets(cleanupDurationBuckets))
 )
 
 // worker reaps one batch of jobs in three steps, so nothing is held in the store while plugins
@@ -25,8 +50,7 @@ var (
 // it found any jobs.
 func (j *Janitor) worker() bool {
 
-	workerMethod.CountRequest()
-	defer workerMethod.RecordLatency(time.Now())
+	defer telemetryJanitorWorker.Latency(time.Now())
 
 	ctx := context.Background()
 
@@ -46,16 +70,18 @@ func (j *Janitor) worker() bool {
 		},
 	})
 	if err != nil {
-		workerMethod.LogAndCountError(err, "claim")
+		telemetryJanitorWorker.Error("claim")
 		return false
 	}
 	if !claims.Found {
-		workerMethod.CountSuccess("no_jobs")
+		telemetryJanitorWorker.Success("no_jobs")
+
 		return false
 	}
 
 	for _, jb := range claims.Ended {
-		cleanupJobsMethod.LogAndCountError(fmt.Errorf("job %s: Cleanup failed %d times, ending the job without it", jb.ID, j.cleanupAttempts()), "out_of_attempts", jb.CommandName, jb.ClusterName)
+		telemetryJanitorCleanup.With(jb.CommandName, jb.ClusterName).Error("out_of_attempts")
+		slog.Warn(`cleanup failed too many times: ending the job without it`, `job_id`, jb.ID, `attempts`, j.cleanupAttempts())
 	}
 
 	stopHeartbeat := j.heartbeat(systemIDs(claims.Claimed))
@@ -63,11 +89,12 @@ func (j *Janitor) worker() bool {
 	stopHeartbeat()
 
 	if err := j.jobs.FinalizeCleanup(ctx, j.agentName, systemIDs(cleaned)); err != nil {
-		workerMethod.LogAndCountError(err, "finalize")
+		telemetryJanitorWorker.Error("finalize")
 		return true
 	}
 
-	workerMethod.CountSuccess()
+	telemetryJanitorWorker.Success()
+
 	return true
 
 }
@@ -123,7 +150,7 @@ func (j *Janitor) heartbeat(systemJobIDs []int64) (stop func()) {
 				return
 			case <-ticker.C:
 				if err := j.jobs.HeartbeatCleanup(context.Background(), j.agentName, systemJobIDs); err != nil {
-					workerMethod.LogAndCountError(err, "heartbeat")
+					telemetryJanitorWorker.Error("heartbeat")
 				}
 			}
 		}
@@ -146,7 +173,8 @@ func (j *Janitor) cleanupAll(jobs []*job.Job, attempts map[int64]int) []*job.Job
 		go func() {
 			defer wg.Done()
 			if err := j.cleanup(jb); err != nil {
-				cleanupJobsMethod.LogAndCountError(fmt.Errorf("job %s, attempt %d: %w", jb.ID, attempts[jb.SystemID], err), "cleanup", jb.CommandName, jb.ClusterName)
+				// the store keeps no cleanup errors: this line is the only record of why
+				slog.Warn(`cleanup failed`, `job_id`, jb.ID, `attempt`, attempts[jb.SystemID], `error`, err.Error())
 				return
 			}
 			ok[i] = true
@@ -171,11 +199,13 @@ func (j *Janitor) cleanupAll(jobs []*job.Job, attempts map[int64]int) []*job.Job
 // Cleanup must be idempotent.
 func (j *Janitor) cleanup(jb *job.Job) error {
 
-	cleanupJobsMethod.CountRequest(jb.CommandName, jb.ClusterName)
+	r := telemetryJanitorCleanup.With(jb.CommandName, jb.ClusterName)
+	defer r.Latency(time.Now())
 
 	handler := j.commandHandlers[jb.CommandID]
 	if handler == nil {
-		cleanupJobsMethod.CountRequest("no_cleanup_handler", jb.CommandName, jb.ClusterName)
+		r.Success("no_cleanup_handler")
+
 		return nil
 	}
 
@@ -192,9 +222,15 @@ func (j *Janitor) cleanup(jb *job.Job) error {
 		err = ctx.Err()
 	}
 	if err != nil {
-		cleanupJobsMethod.CountError("cleanup_handler", jb.CommandName, jb.ClusterName)
+		if ctx.Err() != nil {
+			r.Error("timeout")
+		} else {
+			r.Error("plugin")
+		}
 		return errors.Wrap(err, "cleanup_handler")
 	}
+
+	r.Success()
 
 	return nil
 

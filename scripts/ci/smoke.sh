@@ -73,7 +73,14 @@ ok "stdout served"
 fetch_with_retry "${API}/job/${job_id}/result" || fail "result not served to job owner"
 ok "result served to job owner"
 
-# 6. the web UI is reachable through the Go proxy (Next.js may start a little later)
+# 6. metrics are served on their own port, and count the job that just ran
+METRICS_URL="${METRICS_URL:-http://localhost:9091/metrics}"
+curl -fsS "${METRICS_URL}" \
+  | grep -qE '^heimdall_job_duration_microseconds_count\{[^}]*cluster="localhost-0.0.1"[^}]*command="ping-0.0.1"' \
+  || fail "no ping job counted at ${METRICS_URL}"
+ok "metrics served, ping job counted"
+
+# 7. the web UI is reachable through the Go proxy (Next.js may start a little later)
 deadline=$((SECONDS + 60))
 until curl -fsS -o /dev/null "${BASE_URL}/jobs"; do
   (( SECONDS < deadline )) || fail "web UI not reachable at ${BASE_URL}/jobs"

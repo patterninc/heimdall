@@ -8,7 +8,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/hladush/go-telemetry/pkg/telemetry"
 	"github.com/lib/pq"
 
 	"github.com/patterninc/heimdall/pkg/object"
@@ -51,13 +50,13 @@ var queryClustersList string
 var queryClusterTagsSelect string
 
 var (
-	reconcileClustersMethod   = telemetry.NewMethod("db_connection", "reconcile_clusters")
-	getClusterStatusesMethod  = telemetry.NewMethod("db_connection", "get_cluster_statuses")
-	purgeClustersMethod       = telemetry.NewMethod("db_connection", "purge_deleted_clusters")
-	getClusterMethod          = telemetry.NewMethod("db_connection", "get_cluster")
-	getClusterStatusMethod    = telemetry.NewMethod("db_connection", "get_cluster_status")
-	updateClusterStatusMethod = telemetry.NewMethod("db_connection", "update_cluster_status")
-	getClustersMethod         = telemetry.NewMethod("db_connection", "get_clusters")
+	telemetryClusterStoreReconcile    = telemetryPackage.Method(`clusterStoreReconcile`)
+	telemetryClusterStoreStatuses     = telemetryPackage.Method(`clusterStoreStatuses`)
+	telemetryClusterStoreGet          = telemetryPackage.Method(`clusterStoreGet`)
+	telemetryClusterStoreGetStatus    = telemetryPackage.Method(`clusterStoreGetStatus`)
+	telemetryClusterStoreSetStatus    = telemetryPackage.Method(`clusterStoreSetStatus`)
+	telemetryClusterStoreList         = telemetryPackage.Method(`clusterStoreList`)
+	telemetryClusterStorePurgeDeleted = telemetryPackage.Method(`clusterStorePurgeDeleted`)
 )
 
 // clusterStore keeps clusters: plugin.ClusterStore.
@@ -67,12 +66,11 @@ type clusterStore struct {
 
 func (s *clusterStore) Reconcile(ctx context.Context, configured []*cluster.Cluster) error {
 
-	defer reconcileClustersMethod.RecordLatency(time.Now())
-	reconcileClustersMethod.CountRequest()
+	defer telemetryClusterStoreReconcile.Latency(time.Now())
 
 	sess, err := s.db.NewSessionContext(ctx, true)
 	if err != nil {
-		reconcileClustersMethod.LogAndCountError(err, "new_session")
+		telemetryClusterStoreReconcile.Error("new_session")
 		return err
 	}
 	defer sess.Close()
@@ -82,23 +80,24 @@ func (s *clusterStore) Reconcile(ctx context.Context, configured []*cluster.Clus
 	ids := make([]string, len(sorted))
 	for i, c := range sorted {
 		if err := upsertCluster(sess, c); err != nil {
-			reconcileClustersMethod.LogAndCountError(err, "upsert")
+			telemetryClusterStoreReconcile.Error("upsert")
 			return err
 		}
 		ids[i] = c.ID
 	}
 
 	if _, err := sess.Exec(queryClusterMarkDeleted, pq.Array(ids)); err != nil {
-		reconcileClustersMethod.LogAndCountError(err, "mark_deleted")
+		telemetryClusterStoreReconcile.Error("mark_deleted")
 		return err
 	}
 
 	if err := sess.Commit(); err != nil {
-		reconcileClustersMethod.LogAndCountError(err, "commit")
+		telemetryClusterStoreReconcile.Error("commit")
 		return err
 	}
 
-	reconcileClustersMethod.CountSuccess()
+	telemetryClusterStoreReconcile.Success()
+
 	return nil
 
 }
@@ -122,18 +121,18 @@ func upsertCluster(sess *Session, c *cluster.Cluster) error {
 
 func (s *clusterStore) Statuses(ctx context.Context) (map[string]status.Status, error) {
 
-	defer getClusterStatusesMethod.RecordLatency(time.Now())
-	getClusterStatusesMethod.CountRequest()
+	defer telemetryClusterStoreStatuses.Latency(time.Now())
 
 	sess, err := s.db.NewSessionContext(ctx, false)
 	if err != nil {
-		getClusterStatusesMethod.LogAndCountError(err, "new_session")
+		telemetryClusterStoreStatuses.Error("new_session")
 		return nil, err
 	}
 	defer sess.Close()
 
 	rows, err := sess.Query(queryClusterStatusesSelect)
 	if err != nil {
+		telemetryClusterStoreStatuses.Error("query")
 		return nil, err
 	}
 	defer rows.Close()
@@ -143,33 +142,36 @@ func (s *clusterStore) Statuses(ctx context.Context) (map[string]status.Status, 
 		var id string
 		var st status.Status
 		if err := rows.Scan(&id, &st); err != nil {
+			telemetryClusterStoreStatuses.Error("scan")
 			return nil, err
 		}
 		statuses[id] = st
 	}
 	if err := rows.Err(); err != nil {
+		telemetryClusterStoreStatuses.Error("rows")
 		return nil, err
 	}
 
-	getClusterStatusesMethod.CountSuccess()
+	telemetryClusterStoreStatuses.Success()
+
 	return statuses, nil
 
 }
 
 func (s *clusterStore) Get(ctx context.Context, id string) (*cluster.Cluster, error) {
 
-	defer getClusterMethod.RecordLatency(time.Now())
-	getClusterMethod.CountRequest()
+	defer telemetryClusterStoreGet.Latency(time.Now())
 
 	sess, err := s.db.NewSessionContext(ctx, false)
 	if err != nil {
-		getClusterMethod.LogAndCountError(err, "new_session")
+		telemetryClusterStoreGet.Error("new_session")
 		return nil, err
 	}
 	defer sess.Close()
 
 	row, err := sess.QueryRow(queryClusterSelect, id)
 	if err != nil {
+		telemetryClusterStoreGet.Error("query")
 		return nil, err
 	}
 
@@ -181,29 +183,30 @@ func (s *clusterStore) Get(ctx context.Context, id string) (*cluster.Cluster, er
 	}
 
 	if err := clusterParseContextAndTags(r, clusterContext, sess); err != nil {
-		getClusterMethod.LogAndCountError(err, "cluster_parse_context_and_tags")
+		telemetryClusterStoreGet.Error("cluster_parse_context_and_tags")
 		return nil, err
 	}
 
-	getClusterMethod.CountSuccess()
+	telemetryClusterStoreGet.Success()
+
 	return r, nil
 
 }
 
 func (s *clusterStore) GetStatus(ctx context.Context, id string) (*cluster.Cluster, error) {
 
-	defer getClusterStatusMethod.RecordLatency(time.Now())
-	getClusterStatusMethod.CountRequest()
+	defer telemetryClusterStoreGetStatus.Latency(time.Now())
 
 	sess, err := s.db.NewSessionContext(ctx, false)
 	if err != nil {
-		getClusterStatusMethod.LogAndCountError(err, "new_session")
+		telemetryClusterStoreGetStatus.Error("new_session")
 		return nil, err
 	}
 	defer sess.Close()
 
 	row, err := sess.QueryRow(queryClusterStatusSelect, id)
 	if err != nil {
+		telemetryClusterStoreGetStatus.Error("query")
 		return nil, err
 	}
 
@@ -212,25 +215,26 @@ func (s *clusterStore) GetStatus(ctx context.Context, id string) (*cluster.Clust
 		return nil, notFound(err, `cluster`, id)
 	}
 
-	getClusterStatusMethod.CountSuccess()
+	telemetryClusterStoreGetStatus.Success()
+
 	return r, nil
 
 }
 
 func (s *clusterStore) SetStatus(ctx context.Context, id string, st status.Status, user string) error {
 
-	defer updateClusterStatusMethod.RecordLatency(time.Now())
-	updateClusterStatusMethod.CountRequest()
+	defer telemetryClusterStoreSetStatus.Latency(time.Now())
 
 	sess, err := s.db.NewSessionContext(ctx, false)
 	if err != nil {
-		updateClusterStatusMethod.LogAndCountError(err, "new_session")
+		telemetryClusterStoreSetStatus.Error("new_session")
 		return err
 	}
 	defer sess.Close()
 
 	rowsAffected, err := sess.Exec(queryClusterStatusUpdate, id, st, user)
 	if err != nil {
+		telemetryClusterStoreSetStatus.Error("update")
 		return err
 	}
 	if rowsAffected == 0 {
@@ -238,25 +242,26 @@ func (s *clusterStore) SetStatus(ctx context.Context, id string, st status.Statu
 		return deletedOrMissing(sess, queryClusterStatusSelect, `cluster`, id)
 	}
 
-	updateClusterStatusMethod.CountSuccess()
+	telemetryClusterStoreSetStatus.Success()
+
 	return nil
 
 }
 
 func (s *clusterStore) List(ctx context.Context, q plugin.CatalogQuery) ([]*cluster.Cluster, error) {
 
-	defer getClustersMethod.RecordLatency(time.Now())
-	getClustersMethod.CountRequest()
+	defer telemetryClusterStoreList.Latency(time.Now())
 
 	sess, err := s.db.NewSessionContext(ctx, false)
 	if err != nil {
-		getClustersMethod.LogAndCountError(err, "new_session")
+		telemetryClusterStoreList.Error("new_session")
 		return nil, err
 	}
 	defer sess.Close()
 
 	rows, err := sess.Query(queryClustersList, q.ID, q.Name, q.Version, q.User, intArray(q.Statuses))
 	if err != nil {
+		telemetryClusterStoreList.Error("query")
 		return nil, err
 	}
 	defer rows.Close()
@@ -269,10 +274,12 @@ func (s *clusterStore) List(ctx context.Context, q plugin.CatalogQuery) ([]*clus
 
 		if err := rows.Scan(&r.SystemID, &r.Status, &r.ID, &r.Name, &r.Version, &r.Description,
 			&clusterContext, &r.User, &r.CreatedAt, &r.UpdatedAt); err != nil {
+			telemetryClusterStoreList.Error("scan")
 			return nil, err
 		}
 
 		if err := clusterParseContextAndTags(r, clusterContext, sess); err != nil {
+			telemetryClusterStoreList.Error("cluster_parse_context_and_tags")
 			return nil, err
 		}
 
@@ -280,10 +287,12 @@ func (s *clusterStore) List(ctx context.Context, q plugin.CatalogQuery) ([]*clus
 
 	}
 	if err := rows.Err(); err != nil {
+		telemetryClusterStoreList.Error("rows")
 		return nil, err
 	}
 
-	getClustersMethod.CountSuccess()
+	telemetryClusterStoreList.Success()
+
 	return result, nil
 
 }
@@ -306,23 +315,23 @@ func clusterParseContextAndTags(c *cluster.Cluster, clusterContext string, sess 
 
 func (s *clusterStore) PurgeDeleted(ctx context.Context, before time.Time) error {
 
-	defer purgeClustersMethod.RecordLatency(time.Now())
-	purgeClustersMethod.CountRequest()
+	defer telemetryClusterStorePurgeDeleted.Latency(time.Now())
 
 	sess, err := s.db.NewSessionContext(ctx, false)
 	if err != nil {
-		purgeClustersMethod.LogAndCountError(err, "new_session")
+		telemetryClusterStorePurgeDeleted.Error("new_session")
 		return err
 	}
 	defer sess.Close()
 
 	// one statement: the rows and their tags go together
 	if _, err := sess.Exec(queryClusterPurgeDeleted, before.Unix()); err != nil {
-		purgeClustersMethod.LogAndCountError(err, "purge")
+		telemetryClusterStorePurgeDeleted.Error("purge")
 		return err
 	}
 
-	purgeClustersMethod.CountSuccess()
+	telemetryClusterStorePurgeDeleted.Success()
+
 	return nil
 
 }

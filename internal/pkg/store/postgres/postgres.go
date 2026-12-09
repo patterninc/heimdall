@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/babourine/x/pkg/telemetry"
 	"github.com/lib/pq"
 
 	"github.com/patterninc/heimdall/pkg/object/status"
@@ -28,6 +29,10 @@ import (
 var Plugin = plugin.StorePlugin(`postgres`, func() *store { return &store{} })
 
 var errConnectionStringRequired = errors.New(`connection_string is required`)
+
+var (
+	telemetryPackage = telemetry.NewPackage(`store/postgres`)
+)
 
 // store keeps heimdall's commands, clusters and jobs in PostgreSQL.
 type store struct {

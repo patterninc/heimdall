@@ -28,6 +28,7 @@ services:
         BUILD_COMMIT: ${BUILD_COMMIT:-none}
     ports:
       - "9090:9090"
+      - "9091:9091" # /metrics (metrics.address)
     container_name: heimdall_server
     # unless-stopped: `make svc-stop` frees :9090 for `make dev`, and a Docker restart doesn't take it back
     restart: unless-stopped
@@ -36,8 +37,6 @@ services:
       - AWS_SECRET_ACCESS_KEY=${AWS_SECRET_ACCESS_KEY}
       - AWS_SESSION_TOKEN=${AWS_SESSION_TOKEN}
       - AWS_REGION=${AWS_REGION}
-      - METRICS_EMITTER=prometheus
-      - PROMETHEUS_ADDRESS=:9091
     depends_on:
       postgres:
         condition: service_healthy
