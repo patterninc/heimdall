@@ -94,9 +94,9 @@ func (q *queueChecked) SetRunning(ctx context.Context, j *job.Job) error {
 	return q.JobStore.SetRunning(ctx, j)
 }
 
-func (q *queueChecked) Finish(ctx context.Context, j *job.Job) error {
-	defer q.check(`Finish as ` + statusName(j.Status))
-	return q.JobStore.Finish(ctx, j)
+func (q *queueChecked) Finish(ctx context.Context, agent string, j *job.Job) error {
+	defer q.check(`Finish as ` + statusName(j.Status) + ` by ` + agent)
+	return q.JobStore.Finish(ctx, agent, j)
 }
 
 func (q *queueChecked) Keepalive(ctx context.Context, systemJobID int64, agent string) error {
@@ -216,11 +216,14 @@ func queueOps() []queueOp {
 			return f.jobs.DeleteFinished(ctx, time.Now().Add(24*time.Hour))
 		}},
 	}
-	for _, s := range allStatuses {
-		ops = append(ops, queueOp{`Finish as ` + statusName(s), func(f *jobFixture, j *job.Job) error {
-			j.Status = s
-			return f.jobs.Finish(ctx, j)
-		}})
+	// Finish by the agent that holds a claimed start, and by one that holds nothing
+	for _, agent := range []string{`agent-a`, `agent-c`} {
+		for _, s := range allStatuses {
+			ops = append(ops, queueOp{`Finish as ` + statusName(s) + ` by ` + agent, func(f *jobFixture, j *job.Job) error {
+				j.Status = s
+				return f.jobs.Finish(ctx, agent, j)
+			}})
+		}
 	}
 	return ops
 }
@@ -299,8 +302,8 @@ func (st *suite) testJobEndedByJanitor(t *testing.T) {
 	t.Run(`Finish as CANCELING`, func(t *testing.T) {
 		j := ended(t, jobStatus.Running)
 		j.Status = jobStatus.Canceling
-		if err := f.jobs.Finish(ctx, j); err != nil {
-			t.Errorf("Finish: %v, want a quiet no-op", err)
+		if err := f.jobs.Finish(ctx, `agent-a`, j); !errors.Is(err, plugin.ErrLeaseLost) {
+			t.Errorf("Finish: %v, want ErrLeaseLost", err)
 		}
 		if got := f.get(t, j.ID).Status; got != jobStatus.Failed {
 			t.Errorf("status %s, want FAILED kept", statusName(got))

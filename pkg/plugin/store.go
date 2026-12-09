@@ -31,6 +31,9 @@ var (
 	// ErrJobNotRunnable: SetRunning found the job canceled or already ended, so the agent mustn't
 	// run it.
 	ErrJobNotRunnable = errors.New(`job is canceled or has ended`)
+	// ErrLeaseLost: Finish found that the agent no longer holds the job: a janitor took it for
+	// cleanup, or released it to another agent. The job's outcome is its new holder's.
+	ErrLeaseLost = errors.New(`agent no longer holds the job`)
 )
 
 // Storer is everything heimdall keeps: what a store plugin implements. It hands out one store per
@@ -206,11 +209,13 @@ type JobStore interface {
 	// ErrJobNotRunnable, and changes nothing, for a job that is no longer ACCEPTED or RUNNING:
 	// canceled, or ended by the janitor since it was claimed.
 	SetRunning(ctx context.Context, j *job.Job) error
-	// Finish records j.Status, j.Error and j.JobAttributes. A final status removes the job from
-	// the queue; CANCELING keeps it there, released, for the janitor to clean up and end, and
-	// leaves a job that is already final alone. Any other status is an error and changes nothing:
-	// a job that isn't final never leaves the queue.
-	Finish(ctx context.Context, j *job.Job) error
+	// Finish records j.Status, j.Error and j.JobAttributes for the agent that runs the job. A final
+	// status removes the job from the queue; CANCELING keeps it there, released, for the janitor
+	// to clean up and end. Any other status is an error and changes nothing: a job that isn't
+	// final never leaves the queue. Finish acts only while the agent still holds its run claim,
+	// checked in the same step that gives the claim up; otherwise it changes nothing and returns
+	// ErrLeaseLost, since the janitor or another agent now owns the job's outcome.
+	Finish(ctx context.Context, agent string, j *job.Job) error
 	// Keepalive refreshes the agent's claim on a job it runs. It never touches a claim the agent
 	// doesn't hold, including the janitor's claim under the same agent name.
 	Keepalive(ctx context.Context, systemJobID int64, agent string) error
