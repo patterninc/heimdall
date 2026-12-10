@@ -2,10 +2,13 @@ package plugin
 
 import (
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"strings"
 	"testing"
+
+	"gopkg.in/yaml.v3"
 
 	"github.com/patterninc/heimdall/pkg/context"
 )
@@ -116,6 +119,43 @@ func TestStoreDB(t *testing.T) {
 	db := &sql.DB{}
 	if got, err := NewStore(sqlStorer{db: db}).DB(); err != nil || got != db {
 		t.Errorf("DB = %p, %v; want the store's %p", got, err, db)
+	}
+
+}
+
+// Printing an api entry shows its config with secrets hidden, as the store section does: sensitive
+// keys, and the password inside a URL, such as a proxy's target, while the rest stays visible.
+func TestAPIPrintRedacts(t *testing.T) {
+
+	a := &API{Name: `metrics`, Path: `/metrics`, Config: Config{Plugin: `proxy`, Context: ctxOf(map[string]any{
+		`target`:   `http://svc:s3cret@exporter:9091/base`,
+		`password`: `s3cret`,
+		`backups`:  []any{`https://svc:s3cret@backup:9091`},
+	})}}
+
+	y, err := yaml.Marshal(a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	j, err := json.Marshal(a)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for format, out := range map[string]string{`yaml`: string(y), `json`: string(j)} {
+		if strings.Contains(out, `s3cret`) {
+			t.Errorf("%s leaks a secret:\n%s", format, out)
+		}
+		for _, kept := range []string{`metrics`, `/metrics`, `proxy`, `svc:REDACTED@exporter:9091/base`, `backup:9091`} {
+			if !strings.Contains(out, kept) {
+				t.Errorf("%s lost %q:\n%s", format, kept, out)
+			}
+		}
+	}
+
+	// printing doesn't change what the plugin is built with
+	if got := (*a.Context)[`target`]; got != `http://svc:s3cret@exporter:9091/base` {
+		t.Errorf("target is now %v", got)
 	}
 
 }

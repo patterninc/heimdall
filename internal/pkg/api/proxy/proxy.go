@@ -5,6 +5,7 @@ package proxy
 import (
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/http/httputil"
 	"net/url"
@@ -28,11 +29,15 @@ func New() *Proxy {
 	return &Proxy{}
 }
 
-// Init checks that the target is an absolute http or https URL.
+// Init checks that the target is an absolute http or https URL. The error never repeats a password
+// the target holds.
 func (p *Proxy) Init() error {
 	u, err := url.Parse(p.Target)
-	if err != nil || (u.Scheme != `http` && u.Scheme != `https`) || u.Host == `` {
-		return fmt.Errorf("%w: %q", ErrTargetInvalid, p.Target)
+	if err != nil {
+		return ErrTargetInvalid
+	}
+	if (u.Scheme != `http` && u.Scheme != `https`) || u.Host == `` {
+		return fmt.Errorf("%w: %q", ErrTargetInvalid, u.Redacted())
 	}
 	p.target = u
 	return nil
@@ -46,5 +51,17 @@ func (p *Proxy) Handler(plugin.Host) (http.Handler, error) {
 			r.SetURL(p.target)
 			r.SetXForwarded()
 		},
+		ErrorHandler: proxyError,
 	}, nil
+}
+
+// proxyError answers a request the proxy couldn't complete. A body over heimdall's limit is the
+// client's mistake, 413 as on every other route; anything else is the target's, 502.
+func proxyError(w http.ResponseWriter, r *http.Request, err error) {
+	if tooLarge := (*http.MaxBytesError)(nil); errors.As(err, &tooLarge) {
+		http.Error(w, http.StatusText(http.StatusRequestEntityTooLarge), http.StatusRequestEntityTooLarge)
+		return
+	}
+	slog.Warn("proxy: target failed", "path", r.URL.Path, "error", err)
+	http.Error(w, http.StatusText(http.StatusBadGateway), http.StatusBadGateway)
 }

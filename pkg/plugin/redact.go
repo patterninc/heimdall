@@ -12,11 +12,17 @@ const redactedValue = `REDACTED`
 // redacted is the store's settings for printing. Context's marshallers redact its sensitive keys;
 // this also hides the password inside any connection string among the values.
 func (s Store) redacted() *heimdallContext.Context {
-	if s.settings == nil {
+	return redactContext(s.settings)
+}
+
+// redactContext returns a copy of c with the password inside every connection string or URL among
+// its values hidden. Its sensitive keys are left to Context's marshallers.
+func redactContext(c *heimdallContext.Context) *heimdallContext.Context {
+	if c == nil {
 		return nil
 	}
 	out := heimdallContext.Context{}
-	for k, v := range *s.settings {
+	for k, v := range *c {
 		out[k] = redactDSNs(v)
 	}
 	return &out
