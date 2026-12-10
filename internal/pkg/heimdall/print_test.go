@@ -16,13 +16,13 @@ const (
 	printDSNPassword     = `dsn-secret-pw`
 )
 
-// printConfig needs no plugins: no commands, no auth, and an empty plugin directory, so Init
-// passes without any .so. The database is only configured, never connected to.
+// printConfig has no commands or identity: print loads no plugins anyway (see
+// TestPrintLoadsNoPlugins). The store is only configured, never connected to.
 const printConfig = `
 plugin_directory: %PLUGINS%
 sensitive_context_keys:
   - printtest_api_secret
-database:
+store:
   connection_string: "postgres://heimdall:` + printDSNPassword + `@127.0.0.1:5433/heimdall?sslmode=disable"
   max_open_conns: 7
 clusters:
@@ -64,10 +64,10 @@ func runPrint(t *testing.T) string {
 // overcorrect into hiding everything.
 func TestPrintRoundTrips(t *testing.T) {
 	var got struct {
-		Database struct {
+		Store struct {
 			ConnectionString string `yaml:"connection_string"`
 			MaxOpenConns     int    `yaml:"max_open_conns"`
-		} `yaml:"database"`
+		} `yaml:"store"`
 		Clusters map[string]struct {
 			Version string         `yaml:"version"`
 			Context map[string]any `yaml:"context"`
@@ -78,11 +78,11 @@ func TestPrintRoundTrips(t *testing.T) {
 		t.Fatalf("print output isn't YAML: %v\n%s", err, out)
 	}
 
-	if got.Database.MaxOpenConns != 7 {
-		t.Errorf("database.max_open_conns = %d, want 7", got.Database.MaxOpenConns)
+	if got.Store.MaxOpenConns != 7 {
+		t.Errorf("store.max_open_conns = %d, want 7", got.Store.MaxOpenConns)
 	}
-	if !strings.Contains(got.Database.ConnectionString, `@127.0.0.1:5433/heimdall`) {
-		t.Errorf("database.connection_string = %q, want the host and database still visible", got.Database.ConnectionString)
+	if !strings.Contains(got.Store.ConnectionString, `@127.0.0.1:5433/heimdall`) {
+		t.Errorf("store.connection_string = %q, want the host and database still visible", got.Store.ConnectionString)
 	}
 	cl, found := got.Clusters[`print-cluster-0.0.1`]
 	if !found || cl.Version != `0.0.1` || cl.Context[`host`] != `db.local` {
@@ -92,17 +92,52 @@ func TestPrintRoundTrips(t *testing.T) {
 
 // `heimdall print` redacts secrets the way the JSON API does. print is yaml.Marshal of the loaded
 // config, and only Context's JSON form used to redact, so context passwords, custom
-// sensitive_context_keys values and the database password printed in plain text: into terminals,
+// sensitive_context_keys values and the store's database password printed in plain text: into terminals,
 // CI logs and support threads. (The Ranger client password is covered in package ranger.)
 func TestPrintRedactsSecrets(t *testing.T) {
 	out := runPrint(t)
 	for name, secret := range map[string]string{
 		`context password`:             printContextPassword,
 		`sensitive_context_keys value`: printCustomSecret,
-		`database password`:            printDSNPassword,
+		`store database password`:      printDSNPassword,
 	} {
 		if strings.Contains(out, secret) {
 			t.Errorf("print output contains the %s (%q)", name, secret)
 		}
+	}
+}
+
+// print shows the config without loading any plugin: the plugin directory, the identity plugin and
+// a store plugin for the settings needn't exist. The identity section prints as written, with
+// secrets in its context redacted.
+func TestPrintLoadsNoPlugins(t *testing.T) {
+	dir := t.TempDir()
+	conf := filepath.Join(dir, `heimdall.yaml`)
+	config := `
+plugin_directory: ` + filepath.Join(dir, `no-such-dir`) + `
+store:
+  no_such_setting: 1
+identity:
+  plugin: no-such-identity
+  context:
+    header: X-Heimdall-User
+    password: ` + printContextPassword + `
+`
+	if err := os.WriteFile(conf, []byte(config), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	var runErr error
+	out := captureStdout(t, func() {
+		runErr = New().Run([]string{`heimdall`, `print`, `-conf`, conf})
+	})
+	if runErr != nil {
+		t.Fatalf("heimdall print: %v", runErr)
+	}
+	if !strings.Contains(out, `plugin: no-such-identity`) || !strings.Contains(out, `X-Heimdall-User`) {
+		t.Errorf("print doesn't show the identity section as written:\n%s", out)
+	}
+	if strings.Contains(out, printContextPassword) {
+		t.Errorf("print leaked the identity context password:\n%s", out)
 	}
 }

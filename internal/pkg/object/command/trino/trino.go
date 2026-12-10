@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"github.com/hladush/go-telemetry/pkg/telemetry"
-	heimdallContext "github.com/patterninc/heimdall/pkg/context"
+
 	"github.com/patterninc/heimdall/pkg/object/cluster"
 	"github.com/patterninc/heimdall/pkg/object/job"
 	"github.com/patterninc/heimdall/pkg/plugin"
@@ -38,21 +38,14 @@ type jobContext struct {
 	Query string `yaml:"query" json:"query"`
 }
 
-// New creates a new trino plugin handler
-func New(commandCtx *heimdallContext.Context) (plugin.Handler, error) {
+// Plugin registers this plugin as command.trino.
+var Plugin = plugin.CommandPlugin(`trino`, newCommandContext)
 
-	t := &commandContext{
+// newCommandContext returns the plugin with its defaults; heimdall applies the command's `context:` on top.
+func newCommandContext() *commandContext {
+	return &commandContext{
 		PollInterval: defaultPollInterval,
 	}
-
-	if commandCtx != nil {
-		if err := commandCtx.Unmarshal(t); err != nil {
-			return nil, err
-		}
-	}
-
-	return t, nil
-
 }
 
 // Execute implements the plugin.Handler interface

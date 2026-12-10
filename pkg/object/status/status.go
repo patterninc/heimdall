@@ -3,6 +3,7 @@ package status
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -84,4 +85,14 @@ func UnmarshalYaML(unmarshal func(interface{}) error, mapping map[string]Status)
 
 	return value, nil
 
+}
+
+// Names lists every status by the name the API uses (`ACTIVE`), sorted.
+func Names() []string {
+	names := make([]string, 0, len(statusMapping))
+	for name := range statusMapping {
+		names = append(names, strings.ToUpper(name))
+	}
+	slices.Sort(names)
+	return names
 }
