@@ -15,6 +15,7 @@ jobs:
   # Build each arch on its OWN native runner (no QEMU) and push it "by digest"
   # (an untagged, arch-specific image identified only by its sha256 digest).
   build:
+    if: github.repository == 'patterninc/heimdall'
     strategy:
       fail-fast: false
       matrix:

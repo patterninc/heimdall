@@ -69,6 +69,15 @@ type client struct {
 	client   *http.Client
 }
 
+// MarshalYAML is used by `heimdall print`: the client config without its password.
+func (c client) MarshalYAML() (any, error) {
+	if c.Password != `` {
+		c.Password = `REDACTED`
+	}
+	type plain client // no methods, so no MarshalYAML recursion
+	return plain(c), nil
+}
+
 func NewClient(url, username, password string) Client {
 	return &client{
 		URL:      url,

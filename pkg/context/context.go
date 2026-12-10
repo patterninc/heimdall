@@ -8,8 +8,8 @@ import (
 const redactedValue = `REDACTED`
 
 // sensitiveKeys are context field names whose values must never leave the
-// process via JSON APIs. Matching is case-insensitive. Values are retained
-// in-memory and when persisting via String().
+// process via JSON APIs or YAML output (heimdall print). Matching is
+// case-insensitive. Values are retained in-memory and when persisting via String().
 var sensitiveKeys = map[string]struct{}{
 	`password`:    {},
 	`private_key`: {},
@@ -97,6 +97,15 @@ func (c Context) MarshalJSON() ([]byte, error) {
 		return []byte(`null`), nil
 	}
 	return json.Marshal(redactMap(c))
+}
+
+// MarshalYAML redacts sensitive fields the same way, for `heimdall print`. Nothing persists a
+// Context as YAML; if that ever changes, marshal the underlying map instead, as String does.
+func (c Context) MarshalYAML() (any, error) {
+	if c == nil {
+		return nil, nil
+	}
+	return redactMap(c), nil
 }
 
 func (c *Context) Unmarshal(v any) error {
