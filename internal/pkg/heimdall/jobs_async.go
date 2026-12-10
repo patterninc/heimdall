@@ -2,13 +2,10 @@ package heimdall
 
 import (
 	"context"
-	_ "embed"
-	"encoding/json"
 	"fmt"
 	"time"
 
 	"github.com/hladush/go-telemetry/pkg/telemetry"
-	"github.com/patterninc/heimdall/internal/pkg/database"
 	"github.com/patterninc/heimdall/pkg/object/job"
 	"github.com/patterninc/heimdall/pkg/object/job/status"
 )
@@ -19,105 +16,12 @@ const (
 )
 
 var (
-	getAsyncJobsMethod         = telemetry.NewMethod("db_connection", "get_async_jobs")
-	runAsyncJobMethod          = telemetry.NewMethod("db_connection", "run_async_job")
-	updateAsyncJobStatusMethod = telemetry.NewMethod("db_connection", "update_async_job_status")
+	runAsyncJobMethod = telemetry.NewMethod("db_connection", "run_async_job")
 )
 
-//go:embed queries/job/active_select.sql
-var queryActiveJobSelect string
-
-//go:embed queries/job/status_slice_update.sql
-var queryJobSliceStatusUpdate string
-
-//go:embed queries/job/status_update.sql
-var queryJobStatusUpdate string
-
-//go:embed queries/job/active_delete.sql
-var queryActiveJobDelete string
-
-func jobAttributesJSON(j *job.Job) string {
-	if len(j.JobAttributes) == 0 {
-		return ``
-	}
-	data, err := json.Marshal(j.JobAttributes)
-	if err != nil {
-		return ``
-	}
-	return string(data)
-}
-
+// getAsyncJobs claims up to limit queued jobs for this agent.
 func (h *Heimdall) getAsyncJobs(limit int) ([]*job.Job, error) {
-
-	// Track DB connection for async jobs retrieval
-	defer getAsyncJobsMethod.RecordLatency(time.Now())
-	getAsyncJobsMethod.CountRequest()
-
-	// open connection
-	sess, err := h.Database.NewSession(true)
-	if err != nil {
-		getAsyncJobsMethod.LogAndCountError(err, "new_session")
-		return nil, err
-	}
-	defer sess.Close()
-
-	// let's get a batch of async jobs
-	rows, err := sess.Query(queryActiveJobSelect, limit, h.agentName)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
-	// process rows
-	result := make([]*job.Job, 0, limit)
-	jobIDs := make([]any, 0, limit)
-
-	for rows.Next() {
-
-		jobContext, j := ``, &job.Job{}
-
-		if err := rows.Scan(&j.SystemID, &j.CommandID, &j.ClusterID, &j.Status, &j.ID, &j.Name,
-			&j.Version, &j.Description, &jobContext, &j.User, &j.IsSync, &j.CreatedAt, &j.UpdatedAt, &j.StoreResultSync); err != nil {
-			return nil, err
-		}
-
-		// ...and add job context
-		if err := jobParseContextAndTags(j, jobContext, sess); err != nil {
-			return nil, err
-		}
-
-		result = append(result, j)
-
-		// released jobs stay running while they are resumed
-		if j.Status != status.Running {
-			jobIDs = append(jobIDs, j.SystemID)
-		}
-
-	}
-
-	if len(jobIDs) > 0 {
-		// let's update status of the jobs
-		updateJobSliceStatusQuery, jobSystemIDs, err := database.PrepareSliceQuery(queryJobSliceStatusUpdate, `$%d`, jobIDs, status.Accepted)
-		if err != nil {
-			return nil, err
-		}
-
-		if len(jobSystemIDs) > 0 {
-			if _, err := sess.Exec(updateJobSliceStatusQuery, jobSystemIDs...); err != nil {
-				return nil, err
-			}
-		}
-	}
-
-	// commit transaction
-	if err := sess.Commit(); err != nil {
-		getAsyncJobsMethod.LogAndCountError(err, "commit")
-		return nil, err
-	}
-
-	getAsyncJobsMethod.CountSuccess()
-	return result, nil
-
+	return h.Store.Jobs.Claim(context.Background(), h.agentName, limit)
 }
 
 func (h *Heimdall) runAsyncJob(ctx context.Context, j *job.Job) error {
@@ -129,28 +33,22 @@ func (h *Heimdall) runAsyncJob(ctx context.Context, j *job.Job) error {
 	// a job claimed while already running was released by the janitor, so we reattach to it
 	resume := j.Status == status.Running
 
-	// let's updte job status that we're running it...
-	sess, err := h.Database.NewSession(false)
-	if err != nil {
-		runAsyncJobMethod.LogAndCountError(err, "new_session")
-		return h.updateAsyncJobStatus(j, err)
-	}
-	defer sess.Close()
-
-	if _, err := sess.Exec(queryJobStatusUpdate, status.Running, ``, jobAttributesJSON(j), j.SystemID); err != nil {
-		return h.updateAsyncJobStatus(j, err)
+	// let's update job status that we're running it...
+	if err := h.Store.Jobs.SetRunning(ctx, j); err != nil {
+		runAsyncJobMethod.LogAndCountError(err, "set_running")
+		return h.updateAsyncJobStatus(j, failJob(j, err))
 	}
 
 	// do we have the command?
 	command, found := h.Commands[j.CommandID]
 	if !found {
-		return h.updateAsyncJobStatus(j, fmt.Errorf(formatErrUnknownCommand, j.CommandID))
+		return h.updateAsyncJobStatus(j, failJob(j, fmt.Errorf(formatErrUnknownCommand, j.CommandID)))
 	}
 
 	// do we have hte cluster?
 	cluster, found := h.Clusters[j.ClusterID]
 	if !found {
-		return h.updateAsyncJobStatus(j, fmt.Errorf(formatErrUnknownCluster, j.ClusterID))
+		return h.updateAsyncJobStatus(j, failJob(j, fmt.Errorf(formatErrUnknownCluster, j.ClusterID)))
 	}
 
 	runAsyncJobMethod.CountSuccess()
@@ -158,37 +56,23 @@ func (h *Heimdall) runAsyncJob(ctx context.Context, j *job.Job) error {
 
 }
 
+// failJob marks a job that couldn't run as FAILED, with err as the reason, and returns err. A job
+// taken off the queue (Finish) must end in a final status: nothing picks it up again.
+func failJob(j *job.Job, err error) error {
+	j.Status = status.Failed
+	j.Error = err.Error()
+	return err
+}
+
+// updateAsyncJobStatus records the job's outcome and takes it off the queue. It returns the job's
+// own error: a failure to record it is only logged.
 func (h *Heimdall) updateAsyncJobStatus(j *job.Job, jobError error) error {
 
-	// Track DB connection for async job status update
-	defer updateAsyncJobStatusMethod.RecordLatency(time.Now())
-	updateAsyncJobStatusMethod.CountRequest()
-
-	// now we update that status in the database
-	sess, err := h.Database.NewSession(true)
-	if err != nil {
-		updateAsyncJobStatusMethod.LogAndCountError(err, "new_session")
-		fmt.Println(`session error:`, err)
-		return jobError // Return early if session creation fails
-	}
-	defer sess.Close()
-
-	if _, err := sess.Exec(queryJobStatusUpdate, j.Status, j.Error, jobAttributesJSON(j), j.SystemID); err != nil {
+	if err := h.Store.Jobs.Finish(context.Background(), j); err != nil {
 		// TODO: implement proper logging
 		fmt.Println(`job status update error:`, err)
 	}
 
-	if _, err := sess.Exec(queryActiveJobDelete, j.SystemID); err != nil {
-		// TODO: implement proper logging
-		fmt.Println(`active job delete error:`, err)
-	}
-
-	if err := sess.Commit(); err != nil {
-		// TODO: implement proper logging
-		fmt.Println(`session commit error:`, err)
-	}
-
-	updateAsyncJobStatusMethod.CountSuccess()
 	return jobError
 
 }

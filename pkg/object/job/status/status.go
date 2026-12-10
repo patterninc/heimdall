@@ -3,6 +3,7 @@ package status
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/patterninc/heimdall/pkg/object/status"
@@ -62,4 +63,14 @@ func (s *Status) MarshalJSON() ([]byte, error) {
 
 	return nil, fmt.Errorf(formatErrUnknownStatus, *s)
 
+}
+
+// Names lists every status by the name the API uses (`ACTIVE`), sorted.
+func Names() []string {
+	names := make([]string, 0, len(statusMapping))
+	for name := range statusMapping {
+		names = append(names, strings.ToUpper(name))
+	}
+	slices.Sort(names)
+	return names
 }

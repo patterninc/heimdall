@@ -2,6 +2,7 @@ package context
 
 import (
 	"encoding/json"
+	"fmt"
 	"strings"
 )
 
@@ -61,6 +62,9 @@ func AddSensitiveKeys(keys []string) {
 	}
 }
 
+// UnmarshalYAML turns every key into a string, at any depth. YAML allows keys that aren't strings
+// (true, 1.5, 8080) and decodes their mappings as map[any]any, which JSON can't encode: the context
+// couldn't be saved, handed to its plugin or returned by the API.
 func (c *Context) UnmarshalYAML(unmarshal func(any) error) error {
 
 	value := make(map[string]any)
@@ -69,10 +73,59 @@ func (c *Context) UnmarshalYAML(unmarshal func(any) error) error {
 		return err
 	}
 
+	for k, v := range value {
+		v, err := stringKeys(v)
+		if err != nil {
+			return fmt.Errorf("%s: %w", k, err)
+		}
+		value[k] = v
+	}
+
 	*c = value
 
 	return nil
 
+}
+
+// stringKeys returns v with every map[any]any inside it, at any depth, made a map[string]any. Two
+// keys that become the same string (1 and "1") are an error: one value would silently be lost.
+func stringKeys(v any) (any, error) {
+	switch t := v.(type) {
+	case map[any]any:
+		out := make(map[string]any, len(t))
+		for k, item := range t {
+			key := fmt.Sprint(k)
+			if _, dup := out[key]; dup {
+				return nil, fmt.Errorf("key %q appears twice once keys are strings", key)
+			}
+			item, err := stringKeys(item)
+			if err != nil {
+				return nil, fmt.Errorf("%s: %w", key, err)
+			}
+			out[key] = item
+		}
+		return out, nil
+	case map[string]any:
+		for k, item := range t {
+			item, err := stringKeys(item)
+			if err != nil {
+				return nil, fmt.Errorf("%s: %w", k, err)
+			}
+			t[k] = item
+		}
+		return t, nil
+	case []any:
+		for i, item := range t {
+			item, err := stringKeys(item)
+			if err != nil {
+				return nil, fmt.Errorf("[%d]: %w", i, err)
+			}
+			t[i] = item
+		}
+		return t, nil
+	default:
+		return v, nil
+	}
 }
 
 func (c *Context) UnmarshalJSON(data []byte) error {

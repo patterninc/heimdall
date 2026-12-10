@@ -24,11 +24,13 @@ const (
 	// ids from configs/local.yaml, loaded into the database at startup
 	pingCommandID      = `ping-0.0.1`
 	localhostClusterID = `localhost-0.0.1`
+	drainClusterID     = `drain-0.0.1` // only ping-drain-0.0.1 runs on it; tests may set it INACTIVE
 
-	jobTimeout     = 90 * time.Second
-	pollInterval   = 2 * time.Second
-	requestTimeout = 30 * time.Second
-	probeTimeout   = 5 * time.Second
+	jobTimeout      = 90 * time.Second
+	pollInterval    = 2 * time.Second
+	statusCacheWait = 15 * time.Second // upper bound for a catalog status change to reach routing
+	requestTimeout  = 30 * time.Second
+	probeTimeout    = 5 * time.Second
 )
 
 // reachable checks once per run that the stack answers, so an unreachable stack fails with
