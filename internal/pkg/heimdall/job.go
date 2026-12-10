@@ -150,7 +150,13 @@ func (h *Heimdall) runJob(ctx context.Context, j *job.Job, command *command.Comm
 		var err error
 		if resume {
 			if rs, ok := handler.(plugin.Resumer); ok {
-				err = rs.Resume(pluginCtx, runtime, j, cluster)
+				if _, ok := handler.(plugin.ResultStreamer); ok {
+					err = h.writeResultToDestination(pluginCtx, runtime, func(w io.Writer) error {
+						return rs.Resume(pluginCtx, w, runtime, j, cluster)
+					})
+				} else {
+					err = rs.Resume(pluginCtx, nil, runtime, j, cluster)
+				}
 			} else {
 				err = ErrJobNotResumable
 			}

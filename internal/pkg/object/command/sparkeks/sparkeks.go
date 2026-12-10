@@ -207,7 +207,7 @@ func (s *commandContext) Execute(ctx context.Context, r *plugin.Runtime, j *job.
 
 // Resume implements the plugin.Resumer interface. Execute attaches to the job's SparkApplication if it still exists;
 // if it is gone, Execute submits a new one and the Spark job runs again.
-func (s *commandContext) Resume(ctx context.Context, r *plugin.Runtime, j *job.Job, c *cluster.Cluster) error {
+func (s *commandContext) Resume(ctx context.Context, _ io.Writer, r *plugin.Runtime, j *job.Job, c *cluster.Cluster) error {
 	return s.Execute(ctx, r, j, c)
 }
 
