@@ -57,7 +57,7 @@ func collectResults(ctx context.Context, feClient *flightsql.Client, info *fligh
 
 	schema, err := flight.DeserializeSchema(info.Schema, memory.DefaultAllocator)
 	if err != nil {
-		collectResultsMethod.CountError("deserialize_schema")
+		telemetryCollectResults.Error("deserialize_schema")
 		return nil, fmt.Errorf("failed to parse result schema: %v", err)
 	}
 
@@ -81,7 +81,7 @@ func collectResults(ctx context.Context, feClient *flightsql.Client, info *fligh
 	}
 
 	if err := g.Wait(); err != nil {
-		collectResultsMethod.CountError("do_get")
+		telemetryCollectResults.Error("do_get")
 		return nil, err
 	}
 

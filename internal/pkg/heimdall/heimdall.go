@@ -2,12 +2,11 @@ package heimdall
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
+	"log/slog"
 	"net/http"
-	"net/http/httputil"
-	"net/http/pprof"
-	"net/url"
 	"os"
 	"os/signal"
 	"strconv"
@@ -17,47 +16,44 @@ import (
 
 	"github.com/babourine/x/pkg/build"
 	"github.com/babourine/x/pkg/config"
-	"github.com/gorilla/mux"
+	"github.com/babourine/x/pkg/telemetry"
 	"gopkg.in/yaml.v3"
 
-	"github.com/patterninc/heimdall/internal/pkg/auth"
-	"github.com/patterninc/heimdall/internal/pkg/database"
 	"github.com/patterninc/heimdall/internal/pkg/janitor"
 	"github.com/patterninc/heimdall/internal/pkg/pool"
-	"github.com/patterninc/heimdall/internal/pkg/rbac"
+	"github.com/patterninc/heimdall/internal/pkg/selector/random"
 	"github.com/patterninc/heimdall/internal/pkg/server"
 	heimdallContext "github.com/patterninc/heimdall/pkg/context"
 	"github.com/patterninc/heimdall/pkg/object/cluster"
 	"github.com/patterninc/heimdall/pkg/object/command"
 	"github.com/patterninc/heimdall/pkg/object/job"
 	"github.com/patterninc/heimdall/pkg/plugin"
-	rbacI "github.com/patterninc/heimdall/pkg/rbac"
+)
+
+var (
+	errStoreRequired      = errors.New(`store: is required`)
+	errRBACNamesNotUnique = errors.New(`rbac names are not unique`)
+)
+
+var (
+	telemetryPackage = telemetry.NewPackage(`heimdall`)
 )
 
 const (
 	defaultJobsDirectory     = `/tmp/heimdall`
 	defaultArchiveDirectory  = defaultJobsDirectory + `/archive`
 	defaultResultDirectory   = defaultJobsDirectory + `/result`
-	formatErrUnknownPlugin   = "unknown plugin: %s"
-	defaultAPIPrefix         = `/api/v1`
-	methodPOST               = `POST`
-	methodPUT                = `PUT`
-	methodGET                = `GET`
 	webUIProxyScheme         = `http`
 	webUIProxyHost           = `127.0.0.1:3000`
 	webUIUsernameHeader      = `X-Heimdall-User`
 	webUIVersionHeader       = `X-Heimdall-Version`
 	defaultUsername          = `user@heimdall`
 	defaultAddress           = `0.0.0.0:9090`
-	defaultReadTimeout       = 15   // seconds
-	defaultWriteTimeout      = 15   // seconds
-	defaultIdleTimeout       = 30   // seconds
-	defaultReadHeaderTimeout = 2    // seconds
-	defaultJanitorKeepalive  = 5    // seconds
-	defaultStaleJob          = 45   // seconds
-	defaultAWOLTimeout       = 3600 // seconds
-	defaultCleanInterval     = 60   // seconds
-	defaultShutdownTimeout   = 30   // seconds
+	defaultReadTimeout       = 15 // seconds
+	defaultWriteTimeout      = 15 // seconds
+	defaultIdleTimeout       = 30 // seconds
+	defaultReadHeaderTimeout = 2  // seconds
+	defaultShutdownTimeout   = 30 // seconds
 	shutdownTimeoutEnvVar    = `HEIMDALL_SHUTDOWN_TIMEOUT`
 
 	// API request bodies above this get 413; heimdall's largest expected body is ~100 KiB
@@ -68,25 +64,36 @@ type Heimdall struct {
 	Server               *server.Server       `yaml:"server,omitempty" json:"server,omitempty"`
 	Commands             command.Commands     `yaml:"commands,omitempty" json:"commands,omitempty"`
 	Clusters             cluster.Clusters     `yaml:"clusters,omitempty" json:"clusters,omitempty"`
-	RBACs                rbac.RBACs           `yaml:"rbacs,omitempty" json:"rbacs,omitempty"`
+	RBACs                []*plugin.RBAC       `yaml:"rbac,omitempty" json:"rbac,omitempty"`
+	API                  []*plugin.API        `yaml:"api,omitempty" json:"api,omitempty"`
 	JobsDirectory        string               `yaml:"jobs_directory,omitempty" json:"jobs_directory,omitempty"`
 	ArchiveDirectory     string               `yaml:"archive_directory,omitempty" json:"archive_directory,omitempty"`
 	ResultDirectory      string               `yaml:"result_directory,omitempty" json:"result_directory,omitempty"`
 	PluginsDirectory     string               `yaml:"plugin_directory,omitempty" json:"plugin_directory,omitempty"`
-	Database             *database.Database   `yaml:"database,omitempty" json:"database,omitempty"`
+	Store                *plugin.Store        `yaml:"store,omitempty" json:"store,omitempty"`
 	Pool                 *pool.Pool[*job.Job] `yaml:"pool,omitempty" json:"pool,omitempty"`
-	Auth                 *auth.Auth           `yaml:"auth,omitempty" json:"auth,omitempty"`
+	Identity             *plugin.Identity     `yaml:"identity,omitempty" json:"identity,omitempty"`
+	Selector             *plugin.Selector     `yaml:"selector,omitempty" json:"selector,omitempty"`
+	Admins               *Admins              `yaml:"admins,omitempty" json:"admins,omitempty"`
 	Janitor              *janitor.Janitor     `yaml:"janitor,omitempty" json:"janitor,omitempty"`
 	HealthCheck          *healthCheckConfig   `yaml:"health_check,omitempty" json:"health_check,omitempty"`
+	Metrics              *Metrics             `yaml:"metrics,omitempty" json:"metrics,omitempty"`
 	SensitiveContextKeys []string             `yaml:"sensitive_context_keys,omitempty" json:"sensitive_context_keys,omitempty"`
 	ShutdownTimeout      int                  `yaml:"shutdown_timeout,omitempty" json:"shutdown_timeout,omitempty"`
 	Build                *build.Build         `yaml:"-" json:"-"`
 	agentName            string
+	compiledIn           []plugin.Plugin
 	commandHandlers      map[string]plugin.Handler
+	extensions           map[string]http.Handler // by api entry name, set by build
+	statuses             *statusCache            // the database's statuses, for routing and health checks
 }
 
-func New() *Heimdall {
+// New returns heimdall with its defaults and the given compiled-in plugins, which must include
+// exactly one store plugin. Plugins in plugin_directory are added to them at startup. The default
+// selector, selector.random, is always compiled in: every build has a working default.
+func New(plugins ...plugin.Plugin) *Heimdall {
 	return &Heimdall{
+		compiledIn: append([]plugin.Plugin{random.Plugin}, plugins...),
 		Server: &server.Server{
 			Address:           defaultAddress,
 			ReadTimeout:       defaultReadTimeout,
@@ -95,18 +102,29 @@ func New() *Heimdall {
 			ReadHeaderTimeout: defaultReadHeaderTimeout,
 			MaxRequestBytes:   defaultMaxRequestBytes,
 		},
-		Janitor: &janitor.Janitor{
-			Keepalive:     defaultJanitorKeepalive,
-			StaleJob:      defaultStaleJob,
-			AWOLTimeout:   defaultAWOLTimeout,
-			CleanInterval: defaultCleanInterval,
-		},
+		Janitor:         janitor.New(),
+		Selector:        &plugin.Selector{Config: plugin.Config{Plugin: defaultSelector}},
+		Metrics:         &Metrics{Address: defaultMetricsAddress},
 		ShutdownTimeout: defaultShutdownTimeout,
 		Build:           build.Info(),
 	}
 }
 
-func (h *Heimdall) Init() error {
+// Startup runs in four stages, each doing only its own job:
+//
+//   - parse: config.LoadYAMLStrict decodes the config. Heimdall has no Init method, so the loader
+//     does nothing else.
+//   - validate: defaults and catalog checks, no I/O. `heimdall print` stops here; `heimdall
+//     validate` also resolves plugin references and checks that their settings decode, without
+//     calling any plugin's Init.
+//   - build: builds plugins (an rbac plugin's Init may do I/O: Ranger syncs over the network) and
+//     wires command handlers and clusters' rbacs.
+//   - start: catalog, janitor, pool and the API.
+//
+// `heimdall server` starts serving /metrics between validate and build, and stops after the drain.
+
+// validate applies defaults and checks commands and clusters. It does no I/O.
+func (h *Heimdall) validate() error {
 
 	heimdallContext.AddSensitiveKeys(h.SensitiveContextKeys)
 
@@ -125,6 +143,131 @@ func (h *Heimdall) Init() error {
 		h.ResultDirectory = defaultResultDirectory
 	}
 
+	if h.Store == nil {
+		return errStoreRequired
+	}
+
+	if err := h.Admins.check(); err != nil {
+		return fmt.Errorf("admins: %w", err)
+	}
+
+	// `metrics:` with nothing under it decodes to nil
+	if h.Metrics == nil {
+		h.Metrics = &Metrics{}
+	}
+	if err := h.Metrics.check(); err != nil {
+		return fmt.Errorf("metrics: %w", err)
+	}
+
+	// `selector:` with nothing under it decodes to nil, and means the default
+	if h.Selector == nil {
+		h.Selector = &plugin.Selector{Config: plugin.Config{Plugin: defaultSelector}}
+	}
+
+	// routing tags, defaults and caller patterns
+	for _, c := range h.Commands {
+		if err := c.Init(); err != nil {
+			return fmt.Errorf("command %s: %w", c.ID, err)
+		}
+	}
+
+	for _, c := range h.Clusters {
+		if err := c.Init(); err != nil {
+			return fmt.Errorf("cluster %s: %w", c.ID, err)
+		}
+	}
+
+	if err := h.validateRBAC(); err != nil {
+		return err
+	}
+
+	return h.validateAPI()
+
+}
+
+// validateRBACs checks that every rbac has a unique name and that every rbac a cluster lists exists.
+func (h *Heimdall) validateRBAC() error {
+
+	names := make(map[string]bool, len(h.RBACs))
+	for i, r := range h.RBACs {
+		if r == nil {
+			return fmt.Errorf("rbac[%d]: %w", i, cluster.ErrRBACEntryEmpty)
+		}
+		if r.Name == `` {
+			return fmt.Errorf("rbac[%d]: %w", i, plugin.ErrRBACNameRequired)
+		}
+		if names[r.Name] {
+			return fmt.Errorf("rbac %s: %w", r.Name, errRBACNamesNotUnique)
+		}
+		names[r.Name] = true
+	}
+
+	for _, c := range h.Clusters {
+		for _, r := range c.RBACs {
+			if !names[r.Name] {
+				return fmt.Errorf("cluster %s: unknown rbac %q", c.ID, r.Name)
+			}
+		}
+	}
+
+	return nil
+
+}
+
+// resolvePlugins registers the compiled-in plugins and those in plugin_directory, and checks that
+// every plugin the config names exists and that its settings decode, without running any Init.
+func (h *Heimdall) resolvePlugins() (*plugin.Registry, error) {
+
+	plugins, err := plugin.NewRegistry(h.compiledIn...)
+	if err != nil {
+		return nil, err
+	}
+
+	if h.PluginsDirectory != `` {
+		if err := plugins.LoadDir(h.PluginsDirectory); err != nil {
+			return nil, fmt.Errorf("plugin_directory: %w", err)
+		}
+	}
+
+	for _, c := range h.Commands {
+		if err := plugins.CheckCommand(c.Plugin, c.Context); err != nil {
+			return nil, fmt.Errorf("command %s: %w", c.ID, err)
+		}
+	}
+
+	if err := h.Store.Resolve(plugins); err != nil {
+		return nil, fmt.Errorf("store: %w", err)
+	}
+
+	if h.Identity != nil {
+		if err := h.Identity.Resolve(plugins); err != nil {
+			return nil, fmt.Errorf("identity: %w", err)
+		}
+	}
+
+	if err := h.Selector.Resolve(plugins); err != nil {
+		return nil, fmt.Errorf("selector: %w", err)
+	}
+
+	for _, r := range h.RBACs {
+		if err := r.Resolve(plugins); err != nil {
+			return nil, fmt.Errorf("rbac %s: %w", r.Name, err)
+		}
+	}
+
+	for _, a := range h.API {
+		if err := a.Resolve(plugins); err != nil {
+			return nil, fmt.Errorf("api %s: %w", a.Name, err)
+		}
+	}
+
+	return plugins, nil
+
+}
+
+// build constructs everything the server runs with: plugins, rbacs and command handlers.
+func (h *Heimdall) build() error {
+
 	// let's set the agent name
 	hostname, err := os.Hostname()
 	if err != nil {
@@ -132,67 +275,58 @@ func (h *Heimdall) Init() error {
 	}
 	h.agentName = fmt.Sprintf("%s-%d", strings.ToLower(hostname), time.Now().UnixMicro())
 
-	// let's load all the plugins
-	plugins, err := h.loadPlugins()
+	plugins, err := h.resolvePlugins()
 	if err != nil {
 		return err
 	}
 
-	rbacsByName := map[string]rbacI.RBAC{}
-	for rbacName, r := range h.RBACs {
-		if err := r.Init(); err != nil {
-			return fmt.Errorf("failed to init rbac %s: %w", rbacName, err)
-		}
-		rbacsByName[rbacName] = r
+	if err := h.Store.Build(plugins); err != nil {
+		return fmt.Errorf("store: %w", err)
 	}
 
+	if h.Identity != nil {
+		if err := h.Identity.Build(plugins); err != nil {
+			return fmt.Errorf("identity: %w", err)
+		}
+	}
+
+	if err := h.Selector.Build(plugins); err != nil {
+		return fmt.Errorf("selector: %w", err)
+	}
+
+	rbacsByName := make(map[string]*plugin.RBAC, len(h.RBACs))
+	for _, r := range h.RBACs {
+		if err := r.Build(plugins); err != nil {
+			return fmt.Errorf("rbac %s: %w", r.Name, err)
+		}
+		rbacsByName[r.Name] = r
+	}
+
+	// set command handlers (resolvePlugins checked every plugin exists)
 	h.commandHandlers = make(map[string]plugin.Handler)
-
-	// process commands / add default values if missing, write commands to db
 	for _, c := range h.Commands {
-
-		// set defaults for missing properties
-		if err := c.Init(); err != nil {
+		handler, err := plugins.NewCommand(c.Plugin, c.Context)
+		if err != nil {
 			return fmt.Errorf("command %s: %w", c.ID, err)
 		}
-
-		// set command handlers
-		pluginNew, found := plugins[c.Plugin]
-		if !found {
-			return fmt.Errorf(formatErrUnknownPlugin, c.Plugin)
-		}
-
-		handler, err := pluginNew(c.Context)
-		if err != nil {
-			return err
-		}
-
 		h.commandHandlers[c.ID] = handler
-
 	}
 
-	// process commands / add default values if missing, write commands to db
+	// hand each cluster the rbacs it names (validate checked every name exists)
 	for _, c := range h.Clusters {
-
-		// set defaults for missing properties
-		if err := c.Init(); err != nil {
-			return fmt.Errorf("cluster %s: %w", c.ID, err)
+		for _, r := range c.RBACs {
+			r.AccessChecker = rbacsByName[r.Name]
 		}
-
-		// set RBACs for the cluster
-		if len(c.RBACNames) > 0 {
-			for _, rbacName := range c.RBACNames {
-				r, found := rbacsByName[rbacName]
-				if !found {
-					return fmt.Errorf("failed to find rbac %s for cluster %s", rbacName, c.Name)
-				}
-				c.RBACs = append(c.RBACs, r)
-			}
-		}
-
 	}
 
-	return nil
+	// api plugins, after the store they're handed
+	for _, a := range h.API {
+		if err := a.Build(plugins); err != nil {
+			return fmt.Errorf("api %s: %w", a.Name, err)
+		}
+	}
+
+	return h.buildExtensions()
 
 }
 
@@ -213,8 +347,14 @@ func (h *Heimdall) Run(args []string) error {
 		fs.Parse(args[2:])
 
 		err := config.LoadYAMLStrict(*conf, h)
+		if err == nil {
+			err = h.validate()
+		}
 		switch cmd {
 		case `validate`:
+			if err == nil {
+				_, err = h.resolvePlugins()
+			}
 			checkResult := `ok`
 			if err != nil {
 				checkResult = `check failed`
@@ -233,6 +373,16 @@ func (h *Heimdall) Run(args []string) error {
 			return nil
 		}
 		if err != nil {
+			return err
+		}
+
+		// metrics first: build already records (the first rbac sync), and samples before start are lost
+		if err := h.Metrics.start(); err != nil {
+			return err
+		}
+		defer h.Metrics.stop()
+
+		if err := h.build(); err != nil {
 			return err
 		}
 
@@ -262,22 +412,19 @@ func (h *Heimdall) Run(args []string) error {
 // Start serves the API until ctx is done, then drains in-flight work for up to ShutdownTimeout seconds.
 func (h *Heimdall) start(ctx context.Context) error {
 
-	// register commands to db
-	for _, c := range h.Commands {
-		if err := h.commandUpsert(c); err != nil {
-			return err
-		}
+	slog.Info(h.Admins.describe())
+
+	if err := h.reconcileCatalog(ctx); err != nil {
+		return err
 	}
 
-	// register clusters to db
-	for _, c := range h.Clusters {
-		if err := h.clusterUpsert(c); err != nil {
-			return err
-		}
+	// routing and health checks follow the statuses the database owns, refreshed until shutdown
+	if err := h.loadStatuses(ctx); err != nil {
+		return err
 	}
 
 	// start janitor
-	if err := h.Janitor.Start(h.Database, h.commandHandlers, h.Clusters); err != nil {
+	if err := h.Janitor.Start(h.Store.Jobs, h.Store.Commands, h.Store.Clusters, h.commandHandlers, h.Clusters, h.agentName); err != nil {
 		return err
 	}
 
@@ -307,85 +454,6 @@ func (h *Heimdall) start(ctx context.Context) error {
 	fmt.Println(`shutdown: async jobs drained`)
 
 	return nil
-
-}
-
-// router builds the HTTP handler: auth middleware, API routes, metrics, pprof (ENABLE_DEBUG=true),
-// the API catch-all, and the web UI proxy for everything else. Route order matters: mux matches
-// in registration order.
-func (h *Heimdall) router() *mux.Router {
-
-	// set routes
-	router := mux.NewRouter()
-
-	// let's set auth middleware so we could use it to call a plugin
-	router.Use(h.auth)
-
-	// set API routes
-	apiRouter := router.PathPrefix(defaultAPIPrefix).Subrouter()
-	apiRouter.Use(h.limitRequestBody)
-
-	// job(s) endpoints...
-	apiRouter.Methods(methodGET).Path(`/job/statuses`).HandlerFunc(payloadHandler(h.getJobStatuses))
-	apiRouter.Methods(methodGET).Path(`/job/{id}/status`).HandlerFunc(payloadHandler(h.getJobStatus))
-	apiRouter.Methods(methodPOST).Path(`/job/{id}/cancel`).HandlerFunc(payloadHandler(h.cancelJob))
-	apiRouter.Methods(methodGET).Path(`/job/{id}/{file}`).HandlerFunc(h.getJobFile)
-	apiRouter.Methods(methodGET).Path(`/job/{id}`).HandlerFunc(payloadHandler(h.getJob))
-	apiRouter.Methods(methodGET).Path(`/jobs`).HandlerFunc(payloadHandler(h.getJobs))
-	apiRouter.Methods(methodPOST).Path(`/job`).HandlerFunc(payloadHandler(h.submitJob))
-	apiRouter.Methods(methodGET).Path(`/command/statuses`).HandlerFunc(payloadHandler(h.getCommandStatuses))
-	apiRouter.Methods(methodGET).Path(`/command/{id}/status`).HandlerFunc(payloadHandler(h.getCommandStatus))
-	apiRouter.Methods(methodPUT).Path(`/command/{id}/status`).HandlerFunc(payloadHandler(h.updateCommandStatus))
-	apiRouter.Methods(methodPUT).Path(`/command/{id}`).HandlerFunc(payloadHandler(h.submitCommand))
-	apiRouter.Methods(methodGET).Path(`/command/{id}`).HandlerFunc(payloadHandler(h.getCommand))
-	apiRouter.Methods(methodGET).Path(`/commands`).HandlerFunc(payloadHandler(h.getCommands))
-	apiRouter.Methods(methodGET).Path(`/cluster/statuses`).HandlerFunc(payloadHandler(h.getClusterStatuses))
-	apiRouter.Methods(methodGET).Path(`/clusters/health`).HandlerFunc(h.getClustersHealth)
-	apiRouter.Methods(methodGET).Path(`/cluster/{id}/health`).HandlerFunc(payloadHandler(h.getClusterHealth))
-	apiRouter.Methods(methodGET).Path(`/cluster/{id}/status`).HandlerFunc(payloadHandler(h.getClusterStatus))
-	apiRouter.Methods(methodPUT).Path(`/cluster/{id}/status`).HandlerFunc(payloadHandler(h.updateClusterStatus))
-	apiRouter.Methods(methodPUT).Path(`/cluster/{id}`).HandlerFunc(payloadHandler(h.submitCluster))
-	apiRouter.Methods(methodGET).Path(`/cluster/{id}`).HandlerFunc(payloadHandler(h.getCluster))
-	apiRouter.Methods(methodGET).Path(`/clusters`).HandlerFunc(payloadHandler(h.getClusters))
-
-	// metrics endpoint - proxy to metrics service
-	router.Path(`/metrics`).HandlerFunc(metricsRouteHandler)
-
-	if os.Getenv("ENABLE_DEBUG") == "true" {
-		router.PathPrefix(`/debug/pprof/`).HandlerFunc(pprof.Index)
-	}
-	// unmatched API requests, wrong methods included, get a JSON 404 here and never fall through to
-	// the web UI. (No 405: in gorilla/mux 1.8.1 subrouters, later routes clear a method mismatch.)
-	// mux skips router.Use middleware for a NotFoundHandler, so it runs auth itself: rejected
-	// credentials get 401 here as on every other route.
-	apiRouter.NotFoundHandler = h.auth(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		writeAPIError(w, fmt.Errorf("%w: %s %s", ErrUnknownEndpoint, r.Method, r.URL.Path), nil)
-	}))
-
-	// pass everything else to nextjs Web UI
-	router.PathPrefix(`/`).Handler(http.StripPrefix(`/`, http.HandlerFunc(
-		func(w http.ResponseWriter, r *http.Request) {
-
-			proxy := httputil.NewSingleHostReverseProxy(&url.URL{
-				Scheme: webUIProxyScheme,
-				Host:   webUIProxyHost,
-			})
-
-			// pass the username to web UI
-			username := defaultUsername
-			if u := getUsername(r); u != `` {
-				username = u
-			}
-
-			r.Header.Set(webUIUsernameHeader, username)
-			r.Header.Set(webUIVersionHeader, h.Build.Version)
-
-			proxy.ServeHTTP(w, r)
-
-		}),
-	))
-
-	return router
 
 }
 
