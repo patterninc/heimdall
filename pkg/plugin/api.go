@@ -1,10 +1,13 @@
 package plugin
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
 	"strings"
+
+	heimdallContext "github.com/patterninc/heimdall/pkg/context"
 )
 
 var (
@@ -59,6 +62,29 @@ type API struct {
 	Path      string `yaml:"path" json:"path"`
 	Config    `yaml:",inline"`
 	Extension `yaml:"-" json:"-"` // set by Build
+}
+
+// printedAPI is an entry as print shows it: its config, with passwords in URLs hidden.
+type printedAPI struct {
+	Name    string                   `yaml:"name" json:"name"`
+	Path    string                   `yaml:"path" json:"path"`
+	Plugin  string                   `yaml:"plugin" json:"plugin"`
+	Context *heimdallContext.Context `yaml:"context,omitempty" json:"context,omitempty"`
+}
+
+func (a API) printed() printedAPI {
+	return printedAPI{Name: a.Name, Path: a.Path, Plugin: a.Plugin, Context: redactContext(a.Context)}
+}
+
+// MarshalYAML prints the entry's config with secrets redacted: sensitive keys, and the password
+// inside any URL among its settings (a proxy's target, say), as the store section does.
+func (a API) MarshalYAML() (any, error) {
+	return a.printed(), nil
+}
+
+// MarshalJSON prints the entry the same way.
+func (a API) MarshalJSON() ([]byte, error) {
+	return json.Marshal(a.printed())
 }
 
 // Check checks the entry's own fields: a name, and a path that starts with /.
