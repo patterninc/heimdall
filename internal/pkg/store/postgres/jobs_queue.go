@@ -38,6 +38,9 @@ var queryActiveJobRelease string
 //go:embed queries/job/active_keepalive.sql
 var queryActiveJobKeepalive string
 
+//go:embed queries/job/lock.sql
+var queryJobLock string
+
 var (
 	telemetryJobStoreClaim  = telemetryPackage.Method(`jobStoreClaim`)
 	telemetryJobStoreFinish = telemetryPackage.Method(`jobStoreFinish`)
@@ -117,11 +120,15 @@ func (s *jobStore) Claim(ctx context.Context, agent string, limit int) ([]*job.J
 
 func (s *jobStore) SetRunning(ctx context.Context, agent string, j *job.Job) error {
 
-	sess, err := s.db.NewSessionContext(ctx, false)
+	sess, err := s.db.NewSessionContext(ctx, true)
 	if err != nil {
 		return err
 	}
 	defer sess.Close()
+
+	if err := lockJob(sess, j.SystemID); err != nil {
+		return err
+	}
 
 	// only the agent that holds the job's run claim starts it, and only an ACCEPTED or RUNNING job:
 	// one canceled or ended since it was claimed doesn't run
@@ -132,7 +139,8 @@ func (s *jobStore) SetRunning(ctx context.Context, agent string, j *job.Job) err
 	if updated == 0 {
 		return fmt.Errorf("set job %d running: %w", j.SystemID, notRunningReason(sess, j))
 	}
-	return nil
+
+	return sess.Commit()
 
 }
 
@@ -198,6 +206,10 @@ func (s *jobStore) Finish(ctx context.Context, agent string, j *job.Job) error {
 // janitor released the job to) belongs to its new holder, so nothing changes: ErrLeaseLost.
 func finish(sess *Session, agent string, j *job.Job) error {
 
+	if err := lockJob(sess, j.SystemID); err != nil {
+		return err
+	}
+
 	if j.Status.IsFinal() {
 		deleted, err := sess.Exec(queryActiveJobDelete, j.SystemID, agent)
 		if err != nil {
@@ -222,6 +234,21 @@ func finish(sess *Session, agent string, j *job.Job) error {
 	if _, err := sess.Exec(queryJobCancelingUpdate, j.Error, attributesJSON(j), j.SystemID); err != nil {
 		return fmt.Errorf("canceling_update: %w", err)
 	}
+	return nil
+
+}
+
+// lockJob locks a job's row until the session's transaction ends. Every change of a job's holder
+// (Claim, the janitor's claim and release) is made while that row is locked, so once lockJob
+// returns, the session's later statements see the job's current holder. Without it, a statement
+// that waited on the row reads the holder from before the wait and acts on a claim that is gone.
+// Take it before touching active_jobs: the janitor locks jobs first too, so the two can't deadlock.
+func lockJob(sess *Session, systemJobID int64) error {
+
+	if _, err := sess.Exec(queryJobLock, systemJobID); err != nil {
+		return fmt.Errorf("lock job %d: %w", systemJobID, err)
+	}
+
 	return nil
 
 }
