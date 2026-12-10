@@ -1,85 +1,117 @@
 package e2e
 
 import (
-	"fmt"
 	"net/http"
 	"testing"
 	"time"
 )
 
-// TestRegisterCommandAndCluster registers a command and a cluster through the API, reads them
-// back, and deactivates them. Ids are fresh each run, and there's no DELETE endpoint, so each run
-// leaves one INACTIVE command and cluster behind. Their tags match nothing, so no job routes to them.
-//
-// This pins the database round-trip only. Job routing and health checks read the startup config,
-// not these rows; whether the API or the config is the source of truth is an open decision (Q4).
-func TestRegisterCommandAndCluster(t *testing.T) {
-	c := newClient(t)
-	suffix := fmt.Sprint(time.Now().UnixNano())
+// TestCatalogStatus changes the status of a command and a cluster defined in config, reads it back,
+// and sets it back. Status is runtime state the database owns; definitions come only from config.
+// The drain fixtures run nothing other tests need. Only an admin sets a status.
+func TestCatalogStatus(t *testing.T) {
+	c := newClient(t).as(adminUser)
 
-	tests := []struct {
-		name string
-		path string
-		body map[string]any
-	}{
-		{
-			name: `command`,
-			path: `/command/e2e-command-` + suffix,
-			body: map[string]any{
-				`name`:         `e2e-command`,
-				`version`:      suffix,
-				`status`:       `active`,
-				`plugin`:       `ping`,
-				`context`:      map[string]any{},
-				`tags`:         []string{`type:e2e-none`},
-				`cluster_tags`: []string{`type:e2e-none`},
-			},
-		},
-		{
-			name: `cluster`,
-			path: `/cluster/e2e-cluster-` + suffix,
-			body: map[string]any{
-				`name`:    `e2e-cluster`,
-				`version`: suffix,
-				`status`:  `active`,
-				`context`: map[string]any{},
-				`tags`:    []string{`type:e2e-none`},
-			},
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			put := decode[objectResponse](t, c.mustDo(t, http.MethodPut, tt.path, tt.body, http.StatusOK))
-			if put.Status != `ACTIVE` || put.Version != suffix {
-				t.Fatalf("PUT %s returned %+v, want status ACTIVE, version %s", tt.path, put, suffix)
+	for _, path := range []string{`/command/` + drainCommandID, `/cluster/` + drainClusterID} {
+		t.Run(pathName(path), func(t *testing.T) {
+			setStatus := func(s string) objectResponse {
+				return decode[objectResponse](t, c.mustDo(t, http.MethodPut, path+`/status`, map[string]any{`status`: s}, http.StatusOK))
 			}
+			t.Cleanup(func() { setStatus(`active`) })
 
-			got := decode[objectResponse](t, c.mustDo(t, http.MethodGet, tt.path, nil, http.StatusOK))
-			if got != put {
-				t.Errorf("GET %s = %+v, want what PUT returned: %+v", tt.path, got, put)
+			if got := setStatus(`inactive`); got.Status != `INACTIVE` {
+				t.Errorf("PUT %s/status returned status %s, want INACTIVE", path, got.Status)
 			}
-
-			status := decode[objectResponse](t, c.mustDo(t, http.MethodPut, tt.path+`/status`, map[string]any{`status`: `inactive`}, http.StatusOK))
-			if status.Status != `INACTIVE` {
-				t.Errorf("PUT %s/status returned status %s, want INACTIVE", tt.path, status.Status)
-			}
-
-			after := decode[objectResponse](t, c.mustDo(t, http.MethodGet, tt.path+`/status`, nil, http.StatusOK))
+			after := decode[objectResponse](t, c.mustDo(t, http.MethodGet, path+`/status`, nil, http.StatusOK))
 			if after.Status != `INACTIVE` {
-				t.Errorf("GET %s/status = %s after deactivating, want INACTIVE", tt.path, after.Status)
+				t.Errorf("GET %s/status = %s after deactivating, want INACTIVE", path, after.Status)
 			}
 		})
 	}
 }
 
-// TestRegisterWithoutCaller checks that registering a command or cluster needs a caller.
-func TestRegisterWithoutCaller(t *testing.T) {
-	c := newClient(t).as(``)
+// TestCatalogDefinitionsAreConfigOnly: the API can't define a command or a cluster. The paths still
+// have GET routes, so a PUT gets 405.
+func TestCatalogDefinitionsAreConfigOnly(t *testing.T) {
+	c := newClient(t)
 
-	for _, path := range []string{`/command/e2e-anonymous`, `/cluster/e2e-anonymous`} {
+	body := map[string]any{`name`: `e2e-api`, `version`: `1`, `status`: `active`, `plugin`: `ping`,
+		`tags`: []string{`type:e2e-none`}, `cluster_tags`: []string{`type:e2e-none`}}
+	for _, path := range []string{`/command/` + drainCommandID, `/cluster/` + drainClusterID} {
 		t.Run(pathName(path), func(t *testing.T) {
-			c.mustDo(t, http.MethodPut, path, map[string]any{`name`: `e2e-anonymous`, `status`: `active`}, http.StatusUnauthorized)
+			c.mustDo(t, http.MethodPut, path, body, http.StatusMethodNotAllowed)
 		})
 	}
+}
+
+// TestSetStatusWithoutCaller checks that changing a status needs a caller.
+func TestSetStatusWithoutCaller(t *testing.T) {
+	c := newClient(t).as(``)
+
+	for _, path := range []string{`/command/` + drainCommandID, `/cluster/` + drainClusterID} {
+		t.Run(pathName(path), func(t *testing.T) {
+			c.mustDo(t, http.MethodPut, path+`/status`, map[string]any{`status`: `inactive`}, http.StatusUnauthorized)
+		})
+	}
+}
+
+// TestSetStatusOnlyByAdmin: a caller who isn't an admin gets 403 and the status stays as it was;
+// an admin named by group may set it.
+func TestSetStatusOnlyByAdmin(t *testing.T) {
+	c := newClient(t)
+	admin := c.as(`oncall@heimdall`).inGroups(adminGroup)
+
+	for _, path := range []string{`/command/` + drainCommandID, `/cluster/` + drainClusterID} {
+		t.Run(pathName(path), func(t *testing.T) {
+			t.Cleanup(func() {
+				admin.mustDo(t, http.MethodPut, path+`/status`, map[string]any{`status`: `active`}, http.StatusOK)
+			})
+
+			c.as(`someone-else@heimdall`).inGroups(`data`).mustDo(t, http.MethodPut, path+`/status`, map[string]any{`status`: `inactive`}, http.StatusForbidden)
+			if got := decode[objectResponse](t, c.mustDo(t, http.MethodGet, path+`/status`, nil, http.StatusOK)); got.Status != `ACTIVE` {
+				t.Errorf("after a refused PUT, GET %s/status = %s, want ACTIVE", path, got.Status)
+			}
+
+			admin.mustDo(t, http.MethodPut, path+`/status`, map[string]any{`status`: `inactive`}, http.StatusOK)
+		})
+	}
+}
+
+// TestDrainedClusterGetsNoJobs: a cluster drained through the API gets no new jobs once the change
+// reaches routing (a status cache refresh), and gets them again once it's reactivated.
+func TestDrainedClusterGetsNoJobs(t *testing.T) {
+	c := newClient(t)
+
+	setStatus := func(s string) {
+		c.as(adminUser).mustDo(t, http.MethodPut, `/cluster/`+drainClusterID+`/status`, map[string]any{`status`: s}, http.StatusOK)
+	}
+	t.Cleanup(func() { setStatus(`active`) })
+
+	job := map[string]any{
+		`name`:             uniqueName(t),
+		`version`:          `0.0.1`,
+		`command_criteria`: []string{`type:ping-drain`},
+		`cluster_criteria`: []string{`type:drain`},
+	}
+	// submitUntil submits the job until it gets want, allowing the status cache one refresh
+	submitUntil := func(want int) {
+		t.Helper()
+		deadline := time.Now().Add(statusCacheWait)
+		for {
+			status, data := c.do(t, http.MethodPost, `/job`, job)
+			if status == want {
+				return
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("submit: status %d, want %d; body: %s", status, want, data)
+			}
+			time.Sleep(pollInterval)
+		}
+	}
+
+	setStatus(`inactive`)
+	submitUntil(http.StatusBadRequest)
+
+	setStatus(`active`)
+	submitUntil(http.StatusOK)
 }

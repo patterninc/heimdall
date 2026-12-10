@@ -31,13 +31,12 @@ func TestErrorsAreJSON(t *testing.T) {
 
 // TestExactRouteMatching checks that API routes match exact paths. With prefix matching, POST /jobs
 // reached the POST /job route and submitted a job, and extra path segments reached the nearest
-// handler. Unknown endpoints and wrong methods both get 404.
+// handler. A wrong method on a known path is pinned in TestWrongMethodReturns405.
 func TestExactRouteMatching(t *testing.T) {
 	c := newClient(t)
 
 	for _, tt := range []struct{ method, path string }{
 		{http.MethodGet, `/no-such-endpoint`},
-		{http.MethodPost, `/jobs`},
 		{http.MethodGet, `/jobs/`},
 		{http.MethodGet, `/job/00000000-0000-0000-0000-000000000000/stdout/extra`},
 	} {
@@ -47,6 +46,35 @@ func TestExactRouteMatching(t *testing.T) {
 				body = pingJob(uniqueName(t)) // a real job if the route ever matches by prefix again
 			}
 			c.mustDo(t, tt.method, tt.path, body, http.StatusNotFound)
+		})
+	}
+}
+
+// TestWrongMethodReturns405 checks that a known API path called with the wrong method returns 405
+// with an Allow header listing the methods it takes, as a JSON error. It used to return 404.
+func TestWrongMethodReturns405(t *testing.T) {
+	c := newClient(t)
+
+	for _, tt := range []struct{ method, path, allow string }{
+		{http.MethodPost, `/jobs`, `GET, HEAD`},
+		{http.MethodDelete, `/job/00000000-0000-0000-0000-000000000000`, `GET, HEAD`},
+		{http.MethodPut, `/job`, `POST`},
+	} {
+		t.Run(tt.method+`_`+pathName(tt.path), func(t *testing.T) {
+			var body any
+			if tt.method == http.MethodPost {
+				body = pingJob(uniqueName(t)) // a real job if POST /jobs ever reaches POST /job again
+			}
+			status, allow, data := c.doWithHeader(t, tt.method, tt.path, body, `Allow`)
+			if status != http.StatusMethodNotAllowed {
+				t.Fatalf("%s %s: status %d, want 405; body: %s", tt.method, tt.path, status, data)
+			}
+			if allow != tt.allow {
+				t.Errorf("%s %s: Allow %q, want %q", tt.method, tt.path, allow, tt.allow)
+			}
+			if e := decode[errorResponse](t, data); e.Error == `` {
+				t.Errorf("%s %s: no error message in %s", tt.method, tt.path, data)
+			}
 		})
 	}
 }
@@ -70,5 +98,18 @@ func TestNotFoundReturns404(t *testing.T) {
 		t.Run(pathName(path), func(t *testing.T) {
 			c.mustDo(t, http.MethodGet, path, nil, http.StatusNotFound)
 		})
+	}
+}
+
+// TestOverEncodedPathRefused checks that an API path percent-encoded where it needn't be gets 400 and
+// changes nothing: decoded, it would reach a handler that a proxy rule written for the plain path
+// never applied to.
+func TestOverEncodedPathRefused(t *testing.T) {
+	c := newClient(t).as(adminUser)
+
+	path := `/%63ommand/` + drainCommandID + `/status`
+	c.mustDo(t, http.MethodPut, path, map[string]string{`status`: `inactive`}, http.StatusBadRequest)
+	if got := decode[objectResponse](t, c.mustDo(t, http.MethodGet, `/command/`+drainCommandID+`/status`, nil, http.StatusOK)); got.Status != `ACTIVE` {
+		t.Errorf("status %s after the refused PUT, want ACTIVE", got.Status)
 	}
 }
