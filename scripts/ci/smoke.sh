@@ -82,7 +82,15 @@ grep -qE '^heimdall_job_duration_microseconds_count\{[^}]*cluster="localhost-0.0
   || fail "no ping job counted at ${METRICS_URL}"
 ok "metrics served, ping job counted"
 
-# 7. the web UI is reachable through the Go proxy (Next.js may start a little later)
+# 7. the api plugins in configs/local.yaml: a health check, and the metrics on the API port
+[[ "$(curl -fsS "${BASE_URL}/health")" == '{"status":"ok"}' ]] || fail "GET /health did not answer {\"status\":\"ok\"}"
+ok "health check answers ok"
+metrics="$(curl -fsS "${BASE_URL}/metrics")" || fail "no metrics at ${BASE_URL}/metrics"
+grep -qE '^heimdall_job_duration_microseconds_count\{[^}]*command="ping-0.0.1"' <<< "${metrics}" \
+  || fail "metrics on the API port don't show the ping job"
+ok "metrics served on the API port"
+
+# 8. the web UI is reachable through the Go proxy (Next.js may start a little later)
 deadline=$((SECONDS + 60))
 until curl -fsS -o /dev/null "${BASE_URL}/jobs"; do
   (( SECONDS < deadline )) || fail "web UI not reachable at ${BASE_URL}/jobs"
