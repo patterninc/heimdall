@@ -67,7 +67,10 @@ func (c *statusCache) run(ctx context.Context, interval time.Duration) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			if err := c.refresh(ctx); err != nil {
+			start := time.Now()
+			err := c.refresh(ctx)
+			telemetryStatusCacheRun.Latency(start)
+			if err != nil {
 				telemetryStatusCacheRun.Error("refresh")
 				continue
 			}

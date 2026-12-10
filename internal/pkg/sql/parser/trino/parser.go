@@ -35,5 +35,7 @@ func (t *TrinoAccessReceiver) ParseAccess(sql string) ([]parser.Access, error) {
 	col := newListener(t.defaultCatalog, sql)
 	walker.Walk(col, tree)
 
+	telemetryTrinoAccessReceiverParseAccess.Success()
+
 	return col.collected, nil
 }

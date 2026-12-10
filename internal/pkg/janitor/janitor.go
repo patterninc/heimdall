@@ -50,7 +50,7 @@ const (
 
 var (
 	telemetryPackage      = telemetry.NewPackage(`janitor`)
-	telemetryJanitorStart = telemetryPackage.Method(`janitorStart`)
+	telemetryJanitorSweep = telemetryPackage.Method(`janitorSweep`)
 )
 
 type Janitor struct {
@@ -107,22 +107,39 @@ func (j *Janitor) Start(jobs jobStore, commands, clusterStore catalogStore, comm
 	// kick off janitor worker in the background.
 	go func() {
 		for {
-			if err := j.cleanupFinishedJobs(); err != nil {
-				telemetryJanitorStart.Error("cleanup_finished_jobs")
-			}
-			if err := j.purgeDeletedCatalog(); err != nil {
-				telemetryJanitorStart.Error("purge_deleted_catalog")
-			}
-			jobsFound := j.worker()
 			// if no jobs are found, sleep before checking again
-			if !jobsFound {
+			if !j.sweep() {
 				time.Sleep(time.Duration(j.CleanInterval) * time.Second)
 			}
-
 		}
 	}()
 
 	return nil
+
+}
+
+// sweep runs one janitor pass: finished jobs past retention, deleted catalog entries, then stale
+// and canceling jobs. It reports whether the worker found jobs to clean up.
+func (j *Janitor) sweep() bool {
+
+	defer telemetryJanitorSweep.Latency(time.Now())
+
+	failed := false
+	if err := j.cleanupFinishedJobs(); err != nil {
+		telemetryJanitorSweep.Error("cleanup_finished_jobs")
+		failed = true
+	}
+	if err := j.purgeDeletedCatalog(); err != nil {
+		telemetryJanitorSweep.Error("purge_deleted_catalog")
+		failed = true
+	}
+	jobsFound := j.worker()
+
+	if !failed {
+		telemetryJanitorSweep.Success()
+	}
+
+	return jobsFound
 
 }
 
