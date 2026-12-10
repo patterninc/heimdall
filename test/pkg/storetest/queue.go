@@ -129,9 +129,10 @@ func (st *suite) testJobSetRunning(t *testing.T) {
 	ctx := context.Background()
 
 	j := f.insert(t, f.newJob(uniqueID(`job`), jobStatus.Accepted, `alice`))
+	f.setLease(t, j.SystemID, Claimed, `agent-a`, 5, 0)
 	attributes := map[string]job.Attribute{`log`: {Kind: job.AttributeKindLink, Value: `https://example.com/log`}}
 	j.JobAttributes = attributes
-	if err := f.jobs.SetRunning(ctx, j); err != nil {
+	if err := f.jobs.SetRunning(ctx, `agent-a`, j); err != nil {
 		t.Fatal(err)
 	}
 	if got := f.get(t, j.ID); got.Status != jobStatus.Running || !reflect.DeepEqual(got.JobAttributes, attributes) {
@@ -139,7 +140,7 @@ func (st *suite) testJobSetRunning(t *testing.T) {
 	}
 
 	j.JobAttributes = nil
-	if err := f.jobs.SetRunning(ctx, j); err != nil {
+	if err := f.jobs.SetRunning(ctx, `agent-a`, j); err != nil {
 		t.Fatal(err)
 	}
 	if got := f.get(t, j.ID); !reflect.DeepEqual(got.JobAttributes, attributes) {
@@ -177,7 +178,7 @@ func (st *suite) testJobFinish(t *testing.T) {
 	kept := f.insert(t, f.newJob(uniqueID(`job`), jobStatus.Accepted, `alice`))
 	f.setLease(t, kept.SystemID, Claimed, `agent-a`, 5, 0)
 	kept.JobAttributes = attributes
-	if err := f.jobs.SetRunning(ctx, kept); err != nil {
+	if err := f.jobs.SetRunning(ctx, `agent-a`, kept); err != nil {
 		t.Fatal(err)
 	}
 	kept.Status, kept.JobAttributes = jobStatus.Succeeded, nil
@@ -299,6 +300,43 @@ func (st *suite) testJobFinishWithoutClaim(t *testing.T) {
 					}
 				})
 			}
+		}
+	}
+}
+
+// testJobSetRunningWithoutClaim: an agent can stall between claiming a job and starting it, long
+// enough for the janitor to take the job or release it to another agent. SetRunning then returns
+// ErrLeaseLost and changes nothing, so the agent doesn't run a job someone else now holds: two
+// agents running the same plugin would repeat its side effects.
+func (st *suite) testJobSetRunningWithoutClaim(t *testing.T) {
+	f := st.newJobFixture(t)
+	ctx := context.Background()
+
+	holders := []struct {
+		name  string
+		lease Lease
+	}{
+		{`janitor cleaning`, Lease{State: Cleaning, Agent: thisJanitor, Attempts: 1, HeartbeatAge: 5 * time.Second}},
+		{`another agent`, Lease{State: Claimed, Agent: `agent-b`, HeartbeatAge: 5 * time.Second}},
+		{`released`, Lease{State: Released, HeartbeatAge: time.Minute}},
+	}
+	for _, h := range holders {
+		for _, from := range []jobStatus.Status{jobStatus.Accepted, jobStatus.Running} {
+			t.Run(h.name+`/`+statusName(from), func(t *testing.T) {
+				j := f.insert(t, f.newJob(uniqueID(`late`), from, `alice`))
+				f.fx.SetLease(t, j.SystemID, h.lease)
+
+				if err := f.jobs.SetRunning(ctx, `agent-a`, j); !errors.Is(err, plugin.ErrLeaseLost) {
+					t.Errorf("late SetRunning: %v, want ErrLeaseLost", err)
+				}
+
+				if got := f.get(t, j.ID).Status; got != from {
+					t.Errorf("status %s after a late SetRunning, want %s kept", statusName(got), statusName(from))
+				}
+				if l := f.fx.Lease(t, j.SystemID); l.State != h.lease.State || l.Agent != h.lease.Agent {
+					t.Errorf("lease %+v after a late SetRunning, want %s by %q kept", l, h.lease.State, h.lease.Agent)
+				}
+			})
 		}
 	}
 }

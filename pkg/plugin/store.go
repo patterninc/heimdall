@@ -31,8 +31,8 @@ var (
 	// ErrJobNotRunnable: SetRunning found the job canceled or already ended, so the agent mustn't
 	// run it.
 	ErrJobNotRunnable = errors.New(`job is canceled or has ended`)
-	// ErrLeaseLost: Finish found that the agent no longer holds the job: a janitor took it for
-	// cleanup, or released it to another agent. The job's outcome is its new holder's.
+	// ErrLeaseLost: SetRunning or Finish found that the agent no longer holds the job: a janitor
+	// took it for cleanup, or released it to another agent. The job is its new holder's.
 	ErrLeaseLost = errors.New(`agent no longer holds the job`)
 )
 
@@ -205,10 +205,12 @@ type JobStore interface {
 	// the janitor released for another agent to resume. Jobs come with their context, tags and
 	// criteria.
 	Claim(ctx context.Context, agent string, limit int) ([]*job.Job, error)
-	// SetRunning moves a claimed job to RUNNING and records j.JobAttributes. It returns
-	// ErrJobNotRunnable, and changes nothing, for a job that is no longer ACCEPTED or RUNNING:
-	// canceled, or ended by the janitor since it was claimed.
-	SetRunning(ctx context.Context, j *job.Job) error
+	// SetRunning moves a job the agent claimed to RUNNING and records j.JobAttributes. It acts only
+	// while the agent still holds its run claim, checked in the same step. Otherwise it changes
+	// nothing and returns ErrJobNotRunnable for a job that is no longer ACCEPTED or RUNNING
+	// (canceled, or ended by the janitor since it was claimed), or ErrLeaseLost for one another
+	// holder now has: the agent must not run it.
+	SetRunning(ctx context.Context, agent string, j *job.Job) error
 	// Finish records j.Status, j.Error and j.JobAttributes for the agent that runs the job. A final
 	// status removes the job from the queue; CANCELING keeps it there, released, for the janitor
 	// to clean up and end. Any other status is an error and changes nothing: a job that isn't
