@@ -115,7 +115,7 @@ func (s *jobStore) Claim(ctx context.Context, agent string, limit int) ([]*job.J
 
 }
 
-func (s *jobStore) SetRunning(ctx context.Context, j *job.Job) error {
+func (s *jobStore) SetRunning(ctx context.Context, agent string, j *job.Job) error {
 
 	sess, err := s.db.NewSessionContext(ctx, false)
 	if err != nil {
@@ -123,15 +123,38 @@ func (s *jobStore) SetRunning(ctx context.Context, j *job.Job) error {
 	}
 	defer sess.Close()
 
-	// only an ACCEPTED or RUNNING job runs: one canceled or ended since it was claimed doesn't
-	updated, err := sess.Exec(queryJobRunningUpdate, attributesJSON(j), j.SystemID)
+	// only the agent that holds the job's run claim starts it, and only an ACCEPTED or RUNNING job:
+	// one canceled or ended since it was claimed doesn't run
+	updated, err := sess.Exec(queryJobRunningUpdate, attributesJSON(j), j.SystemID, agent)
 	if err != nil {
 		return err
 	}
 	if updated == 0 {
-		return fmt.Errorf("set job %d running: %w", j.SystemID, plugin.ErrJobNotRunnable)
+		return fmt.Errorf("set job %d running: %w", j.SystemID, notRunningReason(sess, j))
 	}
 	return nil
+
+}
+
+// notRunningReason says why SetRunning changed nothing: ErrJobNotRunnable for a job that can't run
+// any more, ErrLeaseLost for one that could but another holder has. Either way the agent mustn't
+// run it, so a status that changes after the update is harmless.
+func notRunningReason(sess *Session, j *job.Job) error {
+
+	row, err := sess.QueryRow(queryJobStatusSelect, j.ID)
+	if err != nil {
+		return fmt.Errorf("%w (status: %v)", plugin.ErrJobNotRunnable, err)
+	}
+
+	current := &job.Job{}
+	if err := row.Scan(&current.Status, &current.Error, &current.UpdatedAt, &current.User); err != nil {
+		return fmt.Errorf("%w (status: %v)", plugin.ErrJobNotRunnable, err)
+	}
+	if current.Status == jobStatus.Accepted || current.Status == jobStatus.Running {
+		return plugin.ErrLeaseLost
+	}
+
+	return plugin.ErrJobNotRunnable
 
 }
 
