@@ -75,8 +75,10 @@ ok "result served to job owner"
 
 # 6. metrics are served on their own port, and count the job that just ran
 METRICS_URL="${METRICS_URL:-http://localhost:9091/metrics}"
-curl -fsS "${METRICS_URL}" \
-  | grep -qE '^heimdall_job_duration_microseconds_count\{[^}]*cluster="localhost-0.0.1"[^}]*command="ping-0.0.1"' \
+# read the whole scrape first: grep -q in a pipe exits at the first match, and under pipefail
+# curl then fails writing the rest
+metrics="$(curl -fsS "${METRICS_URL}")" || fail "no metrics at ${METRICS_URL}"
+grep -qE '^heimdall_job_duration_microseconds_count\{[^}]*cluster="localhost-0.0.1"[^}]*command="ping-0.0.1"' <<< "${metrics}" \
   || fail "no ping job counted at ${METRICS_URL}"
 ok "metrics served, ping job counted"
 
