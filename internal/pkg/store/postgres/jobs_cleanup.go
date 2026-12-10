@@ -6,6 +6,7 @@ import (
 	_ "embed"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/patterninc/heimdall/pkg/object/job"
@@ -204,10 +205,14 @@ func (s *jobStore) FinalizeCleanup(ctx context.Context, agent string, systemJobI
 
 // finalizeCleanup ends the jobs the agent still holds for cleanup: a canceling job is canceled, an
 // accepted or running one is failed, and the claim is removed. A job whose agent finished it, or
-// whose claim another janitor took over, is left alone.
+// whose claim another janitor took over, is left alone. Jobs are locked in id order, the order the
+// janitor picks them in.
 func finalizeCleanup(sess *Session, agent string, systemJobIDs ...int64) error {
 
-	for _, id := range systemJobIDs {
+	for _, id := range slices.Sorted(slices.Values(systemJobIDs)) {
+		if err := lockJob(sess, id); err != nil {
+			return err
+		}
 		for _, q := range []string{queryJobsSetCanceled, queryJobsSetFailed, queryActiveJobsDelete} {
 			if _, err := sess.Exec(q, id, agent); err != nil {
 				return fmt.Errorf("finalize job %d: %w", id, err)
