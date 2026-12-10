@@ -43,6 +43,7 @@ type fakeJobs struct {
 
 	claimed   []*job.Job // returned by Claim
 	runErr    error      // returned by SetRunning
+	runAgent  string     // the agent SetRunning was called for
 	finishErr error      // returned by Finish
 	claim     struct {
 		agent string
@@ -86,8 +87,8 @@ func (f *fakeJobs) Claim(_ context.Context, agent string, limit int) ([]*job.Job
 	return f.claimed, f.err
 }
 
-func (f *fakeJobs) SetRunning(context.Context, *job.Job) error {
-	f.calls = append(f.calls, `SetRunning`)
+func (f *fakeJobs) SetRunning(_ context.Context, agent string, _ *job.Job) error {
+	f.calls, f.runAgent = append(f.calls, `SetRunning`), agent
 	return f.runErr
 }
 
