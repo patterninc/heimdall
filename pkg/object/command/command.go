@@ -9,7 +9,6 @@ import (
 
 	"github.com/patterninc/heimdall/pkg/object"
 	"github.com/patterninc/heimdall/pkg/object/status"
-	"github.com/patterninc/heimdall/pkg/plugin"
 )
 
 var (
@@ -23,7 +22,6 @@ type Command struct {
 	IsSync         bool             `yaml:"is_sync,omitempty" json:"is_sync,omitempty"`
 	ClusterTags    *set.Set[string] `yaml:"cluster_tags,omitempty" json:"cluster_tags,omitempty"`
 	AllowedCallers *set.Set[string] `yaml:"allowed_callers,omitempty" json:"allowed_callers,omitempty"`
-	Handler        plugin.Handler   `yaml:"-" json:"-"`
 	callerPattern  *regexp.Regexp   `yaml:"-" json:"-"`
 }
 
