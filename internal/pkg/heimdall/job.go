@@ -2,14 +2,12 @@ package heimdall
 
 import (
 	"context"
-	"crypto/rand"
 	_ "embed"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"io/fs"
-	"math/big"
 	"net/http"
 	"os"
 	"strconv"
@@ -29,13 +27,12 @@ import (
 )
 
 const (
-	defaultPairsLength = 3
-	resultFile         = `result`
-	resultFilename     = resultFile + `.json`
-	formatUserAgent    = `heimdall/%s`
-	separator          = `/`
-	jobFileFormat      = `%s/%s/%s`
-	s3Prefix           = `s3://`
+	resultFile      = `result`
+	resultFilename  = resultFile + `.json`
+	formatUserAgent = `heimdall/%s`
+	separator       = `/`
+	jobFileFormat   = `%s/%s/%s`
+	s3Prefix        = `s3://`
 )
 
 var (
@@ -82,11 +79,6 @@ var (
 	telemetryHeimdallGetJobFile  = telemetryPackage.Method(`heimdallGetJobFile`)
 )
 
-type commandOnCluster struct {
-	command *command.Command
-	cluster *cluster.Cluster
-}
-
 type attributeTemplateData struct {
 	Job     *job.Job
 	Outputs map[string]string
@@ -107,7 +99,7 @@ func (h *Heimdall) submitJob(ctx context.Context, j *job.Job) (any, error) {
 	}
 
 	// let's determine command that we'll be running and on what compute...
-	command, cluster, err := h.resolveJob(j.CommandCriteria, j.ClusterCriteria)
+	command, cluster, err := h.resolveJob(ctx, j)
 	if err != nil {
 		return j, err
 	}
@@ -494,61 +486,5 @@ func (h *Heimdall) getJobFile(w http.ResponseWriter, r *http.Request) {
 	w.Write(data)
 
 	telemetryHeimdallGetJobFile.Success()
-
-}
-
-// resolve the job criteria into command-cluster pair
-func (h *Heimdall) resolveJob(commandCriteria, clusterCriteria *set.Set[string]) (*command.Command, *cluster.Cluster, error) {
-
-	// let's set the struct and a slice in which we'll collect all the matching pairs
-	pairs := make([]*commandOnCluster, 0, defaultPairsLength)
-
-	// to resolve the job request we need to find a command-cluster pair that satisfies the job criteria
-	// we start with findding commands list (multiple commands may satisfy the criteria)
-	for _, command := range h.Commands {
-		// we only use active commands...
-		if !h.commandActive(command) {
-			continue
-		}
-		// ...where tags match...
-		if commandCriteria != nil && command.Tags.Contains(commandCriteria) {
-			// ...we found command-candidate, let's find all corresponding clusters
-			for _, cluster := range h.Clusters {
-				// ...cluster must be active...
-				if !h.clusterActive(cluster) {
-					continue
-				}
-				// ...and matchcluster tags from the selected command...
-				if cluster.Tags.Contains(command.ClusterTags) {
-					// ...and also match cluster criteria for the job!
-					if clusterCriteria != nil && cluster.Tags.Contains(clusterCriteria) {
-						// we found matching pair! let's add it to the list of potential candidates
-						pairs = append(pairs, &commandOnCluster{command, cluster})
-					}
-				}
-			}
-		}
-	}
-
-	// let's select command that we execute...
-	// with te cluster we execute it on...
-	pairIndex := 0
-	if l := int64(len(pairs)); l == 0 {
-		// we're here because we did not find a command-cluster pair to run our job
-		return nil, nil, ErrCommandClusterPairNotFound
-	} else if l > 1 {
-		// TODO: we need to support a custom selector that user can supply to choose
-		// compute when there are multiple matches
-		// (for example case when we want ot send 1% of traffic to the next version of cluster)
-		// random selection for now should provide close to even distribution
-		n, err := rand.Int(rand.Reader, big.NewInt(l))
-		if err != nil {
-			return nil, nil, err
-		}
-		pairIndex = int(n.Int64())
-	}
-
-	// if there was only one pair found, pairIndex will stay zero...
-	return pairs[pairIndex].command, pairs[pairIndex].cluster, nil
 
 }

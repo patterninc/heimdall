@@ -21,6 +21,7 @@ import (
 
 	"github.com/patterninc/heimdall/internal/pkg/janitor"
 	"github.com/patterninc/heimdall/internal/pkg/pool"
+	"github.com/patterninc/heimdall/internal/pkg/selector/random"
 	"github.com/patterninc/heimdall/internal/pkg/server"
 	heimdallContext "github.com/patterninc/heimdall/pkg/context"
 	"github.com/patterninc/heimdall/pkg/object/cluster"
@@ -72,6 +73,7 @@ type Heimdall struct {
 	Store                *plugin.Store        `yaml:"store,omitempty" json:"store,omitempty"`
 	Pool                 *pool.Pool[*job.Job] `yaml:"pool,omitempty" json:"pool,omitempty"`
 	Identity             *plugin.Identity     `yaml:"identity,omitempty" json:"identity,omitempty"`
+	Selector             *plugin.Selector     `yaml:"selector,omitempty" json:"selector,omitempty"`
 	Admins               *Admins              `yaml:"admins,omitempty" json:"admins,omitempty"`
 	Janitor              *janitor.Janitor     `yaml:"janitor,omitempty" json:"janitor,omitempty"`
 	HealthCheck          *healthCheckConfig   `yaml:"health_check,omitempty" json:"health_check,omitempty"`
@@ -87,10 +89,11 @@ type Heimdall struct {
 }
 
 // New returns heimdall with its defaults and the given compiled-in plugins, which must include
-// exactly one store plugin. Plugins in plugin_directory are added to them at startup.
+// exactly one store plugin. Plugins in plugin_directory are added to them at startup. The default
+// selector, selector.random, is always compiled in: every build has a working default.
 func New(plugins ...plugin.Plugin) *Heimdall {
 	return &Heimdall{
-		compiledIn: plugins,
+		compiledIn: append([]plugin.Plugin{random.Plugin}, plugins...),
 		Server: &server.Server{
 			Address:           defaultAddress,
 			ReadTimeout:       defaultReadTimeout,
@@ -100,6 +103,7 @@ func New(plugins ...plugin.Plugin) *Heimdall {
 			MaxRequestBytes:   defaultMaxRequestBytes,
 		},
 		Janitor:         janitor.New(),
+		Selector:        &plugin.Selector{Config: plugin.Config{Plugin: defaultSelector}},
 		Metrics:         &Metrics{Address: defaultMetricsAddress},
 		ShutdownTimeout: defaultShutdownTimeout,
 		Build:           build.Info(),
@@ -153,6 +157,11 @@ func (h *Heimdall) validate() error {
 	}
 	if err := h.Metrics.check(); err != nil {
 		return fmt.Errorf("metrics: %w", err)
+	}
+
+	// `selector:` with nothing under it decodes to nil, and means the default
+	if h.Selector == nil {
+		h.Selector = &plugin.Selector{Config: plugin.Config{Plugin: defaultSelector}}
 	}
 
 	// routing tags, defaults and caller patterns
@@ -236,6 +245,10 @@ func (h *Heimdall) resolvePlugins() (*plugin.Registry, error) {
 		}
 	}
 
+	if err := h.Selector.Resolve(plugins); err != nil {
+		return nil, fmt.Errorf("selector: %w", err)
+	}
+
 	for _, r := range h.RBACs {
 		if err := r.Resolve(plugins); err != nil {
 			return nil, fmt.Errorf("rbac %s: %w", r.Name, err)
@@ -275,6 +288,10 @@ func (h *Heimdall) build() error {
 		if err := h.Identity.Build(plugins); err != nil {
 			return fmt.Errorf("identity: %w", err)
 		}
+	}
+
+	if err := h.Selector.Build(plugins); err != nil {
+		return fmt.Errorf("selector: %w", err)
 	}
 
 	rbacsByName := make(map[string]*plugin.RBAC, len(h.RBACs))

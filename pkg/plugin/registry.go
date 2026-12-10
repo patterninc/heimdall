@@ -22,6 +22,7 @@ const (
 	KindStore    Kind = `store`
 	KindRBAC     Kind = `rbac`
 	KindAPI      Kind = `api`
+	KindSelector Kind = `selector`
 )
 
 const idSeparator = `.`

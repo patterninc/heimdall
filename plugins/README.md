@@ -1,6 +1,6 @@
 # Plugins
 
-A plugin extends heimdall. There are five kinds:
+A plugin extends heimdall. There are six kinds:
 
 | Kind | What it does | Configured in | Ships with heimdall |
 |---|---|---|---|
@@ -9,6 +9,7 @@ A plugin extends heimdall. There are five kinds:
 | `store` | keeps commands, clusters and jobs | the `store:` section | `postgres`, compiled in |
 | `rbac` | decides whether a user's query may touch the data it reads and writes | each entry of `rbac:`, used by clusters by name | [`ranger`](rbac/ranger/README.md) |
 | `api` | adds HTTP endpoints to heimdall's server, with access to the store | each entry of `api:`, mounted at its `path` | [`health`, `proxy`](api/README.md), compiled in |
+| `selector` | picks where a job runs when more than one command–cluster pair matches it | the `selector:` section (default: `random`) | [`random`](selector/README.md), always compiled in |
 
 Every plugin has an ID, `<kind>.<name>`, such as `command.ping`. Config names a plugin by its bare
 name (`plugin: ping`), since the section says which kind it is, or by its full ID
@@ -53,6 +54,17 @@ api:
     plugin: health            # or api.health
     context: { ... }          # the plugin's settings
 ```
+
+A selector plugin implements `plugin.Picker` and registers with `plugin.SelectorPlugin`:
+
+```go
+Select(ctx context.Context, j *job.Job, candidates []*plugin.Candidate) (int, error)
+```
+
+Heimdall calls it only when two or more active command–cluster pairs match a job, with the
+candidates sorted by command ID, then cluster ID, and a 1s deadline. It returns the index of the one
+the job runs on. An error, or an index out of range, fails the submission. See
+[selector/README.md](selector/README.md).
 
 A command plugin that runs queries checks them with `c.CheckQuery(ctx, user, query)` on the job's
 cluster; today that's `trino`.
@@ -160,8 +172,9 @@ each exporting `Plugins` as above. A `.so` that doesn't export `Plugins` fails s
 > **Which plugins become a `.so` is decided by directories alone.** `make go-plugins` builds one
 > `.so` for every `plugins/<kind>/<name>/` directory; there's no list or flag. What the distributed
 > binary compiles in is decided by `cmd/heimdall/heimdall.go` alone: today `store.postgres`,
-> `api.health` and `api.proxy`. Those three must therefore have **no** `plugins/<kind>/<name>/`
+> `api.health` and `api.proxy`. Heimdall itself always compiles in `selector.random`, its default.
+> Those four must therefore have **no** `plugins/<kind>/<name>/`
 > directory: one would build a second copy of the plugin, which replaces the compiled-in one at
-> startup with only a log line. That's why `plugins/api/` holds a README and no plugin directories.
+> startup with only a log line. That's why `plugins/api/` and `plugins/selector/` hold a README and no plugin directories.
 > To ship a plugin as a `.so` instead, give it a directory and take it out of `heimdall.Main`;
 > to compile one in, do the reverse.

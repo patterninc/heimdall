@@ -10,6 +10,7 @@ import (
 
 	"github.com/patterninc/heimdall/pkg/object/cluster"
 	"github.com/patterninc/heimdall/pkg/object/command"
+	"github.com/patterninc/heimdall/pkg/object/job"
 	"github.com/patterninc/heimdall/pkg/object/status"
 )
 
@@ -164,7 +165,7 @@ func TestRoutingUsesCurrentStatus(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			_, _, err := h.resolveJob(tags(`a`), tags(`a`))
+			_, _, err := h.resolveJob(context.Background(), &job.Job{CommandCriteria: tags(`a`), ClusterCriteria: tags(`a`)})
 			if routed := err == nil; routed != tt.wantRouted {
 				t.Errorf("job routed: %v (%v), want %v", routed, err, tt.wantRouted)
 			}
