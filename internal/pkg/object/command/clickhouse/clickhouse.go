@@ -53,6 +53,8 @@ func newCommandContext() *commandContext {
 // Execute implements the plugin.Handler interface
 func (cmd *commandContext) Execute(ctx context.Context, r *plugin.Runtime, j *job.Job, c *cluster.Cluster) error {
 
+	defer telemetryCommandContextExecute.Latency(time.Now())
+
 	jobContext, err := cmd.createJobContext(ctx, j, c)
 	if err != nil {
 		telemetryCommandContextExecute.Error("create_job_context")
@@ -80,10 +82,15 @@ func (cmd *commandContext) Execute(ctx context.Context, r *plugin.Runtime, j *jo
 	j.Result = res
 	j.Status = status.Succeeded
 
+	telemetryCommandContextExecute.Success()
+
 	return nil
 }
 
 func (cmd *commandContext) createJobContext(ctx context.Context, j *job.Job, c *cluster.Cluster) (*jobContext, error) {
+
+	defer telemetryCommandContextCreateJobContext.Latency(time.Now())
+
 	// get cluster context
 	clusterCtx := &clusterContext{}
 	if c.Context != nil {
@@ -116,6 +123,9 @@ func (cmd *commandContext) createJobContext(ctx context.Context, j *job.Job, c *
 		return nil, fmt.Errorf("failed to open ClickHouse connection: %v", err)
 	}
 	jobCtx.conn = conn
+
+	telemetryCommandContextCreateJobContext.Success()
+
 	return jobCtx, nil
 }
 
@@ -132,6 +142,8 @@ func (j *jobContext) execute(ctx context.Context) (driver.Rows, error) {
 }
 
 func collectResults(rows driver.Rows) (*result.Result, error) {
+
+	defer telemetryCollectResults.Latency(time.Now())
 	defer rows.Close()
 
 	cols := rows.Columns()
@@ -181,6 +193,14 @@ func collectResults(rows driver.Rows) (*result.Result, error) {
 		}
 		out.Data = append(out.Data, row)
 	}
+	// an error that ends iteration early must not pass for a complete result
+	if err := rows.Err(); err != nil {
+		telemetryCollectResults.Error("rows")
+		return nil, fmt.Errorf("reading rows: %w", err)
+	}
+
+	telemetryCollectResults.Success()
+
 	return out, nil
 }
 

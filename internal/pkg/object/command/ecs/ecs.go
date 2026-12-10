@@ -198,8 +198,11 @@ func (e *commandContext) Resume(ctx context.Context, r *plugin.Runtime, job *job
 // waitForTasks polls the tracked tasks until they finish, then pulls their logs
 func (execCtx *executionContext) waitForTasks(ctx context.Context) error {
 
+	defer telemetryExecutionContextWaitForTasks.Latency(time.Now())
+
 	// Poll for completion
 	if err := execCtx.pollForCompletion(ctx); err != nil {
+		telemetryExecutionContextWaitForTasks.Error("poll")
 		return err
 	}
 
@@ -213,6 +216,8 @@ func (execCtx *executionContext) waitForTasks(ctx context.Context) error {
 		telemetryExecutionContextWaitForTasks.Error(string(execCtx.failureReason)) // timeout or error
 		return execCtx.failureError
 	}
+
+	telemetryExecutionContextWaitForTasks.Success()
 
 	return nil
 
@@ -886,15 +891,19 @@ func (execCtx *executionContext) retrieveLogs(ctx context.Context) error {
 }
 func (e *commandContext) Cleanup(ctx context.Context, jobID string, c *cluster.Cluster) error {
 
+	defer telemetryCommandContextCleanup.Latency(time.Now())
+
 	// Resolve cluster context to get cluster name
 	clusterContext := &clusterContext{}
 	if err := c.Context.Unmarshal(clusterContext); err != nil {
+		telemetryCommandContextCleanup.Error("unmarshal_cluster_context")
 		return err
 	}
 
 	// Initialize AWS config and ECS client
 	cfg, err := config.LoadDefaultConfig(ctx)
 	if err != nil {
+		telemetryCommandContextCleanup.Error("load_aws_config")
 		return err
 	}
 

@@ -1,6 +1,7 @@
 package janitor
 
 import (
+	"errors"
 	"math"
 	"reflect"
 	"testing"
@@ -15,6 +16,8 @@ const (
 	cleanupSuccess  = `heimdall_job_cleanup_counter_success_total`
 	cleanupErrors   = `heimdall_job_cleanup_counter_errors_total`
 	workerSuccess   = `heimdall_method_counter_success_total`
+	methodErrors    = `heimdall_method_counter_errors_total`
+	methodDuration  = `heimdall_method_duration_microseconds_count`
 )
 
 var inf = math.Inf(1) // the last bucket of every histogram
@@ -94,6 +97,49 @@ func TestWorkerCountsEmptyBatches(t *testing.T) {
 
 	if got := telemetrytest.Value(t, workerSuccess, labels...) - before; got != 1 {
 		t.Errorf("%s%v went up by %v, want 1", workerSuccess, labels, got)
+	}
+
+}
+
+// Each janitor pass is timed and records one outcome: a success, or an error per step that failed.
+func TestSweepTelemetry(t *testing.T) {
+
+	telemetrytest.Start(t)
+
+	sweep := []string{`method`, `janitorSweep`}
+	tests := []struct {
+		name       string
+		purgeErr   error
+		wantOK     float64
+		wantMarker string // the error recorded, if any
+	}{
+		{`clean pass`, nil, 1, ``},
+		{`purge fails`, errors.New(`store down`), 0, `purge_deleted_catalog`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			errLabels := append(append([]string{}, sweep...), `error`, `purge_deleted_catalog`)
+			beforeCalls := telemetrytest.Value(t, methodDuration, sweep...)
+			beforeOK := telemetrytest.Value(t, workerSuccess, append(append([]string{}, sweep...), `tag`, `ok`)...)
+			beforeErr := telemetrytest.Value(t, methodErrors, errLabels...)
+
+			j := &Janitor{jobs: &fakeJobs{}, catalogs: []catalogStore{&fakeCatalog{err: tt.purgeErr}}, agentName: thisJanitor}
+			j.sweep()
+
+			if got := telemetrytest.Value(t, methodDuration, sweep...) - beforeCalls; got != 1 {
+				t.Errorf("latency samples went up by %v, want 1", got)
+			}
+			if got := telemetrytest.Value(t, workerSuccess, append(append([]string{}, sweep...), `tag`, `ok`)...) - beforeOK; got != tt.wantOK {
+				t.Errorf("successes went up by %v, want %v", got, tt.wantOK)
+			}
+			wantErr := 0.0
+			if tt.wantMarker != `` {
+				wantErr = 1
+			}
+			if got := telemetrytest.Value(t, methodErrors, errLabels...) - beforeErr; got != wantErr {
+				t.Errorf("%s errors went up by %v, want %v", tt.wantMarker, got, wantErr)
+			}
+		})
 	}
 
 }
