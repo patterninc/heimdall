@@ -290,7 +290,7 @@ type CleanupRequest struct {
 
 // CleanupCandidate is a job the janitor may reap, as the store found it.
 type CleanupCandidate struct {
-	Job *job.Job // SystemID, ID, Status, CommandID and ClusterID are set
+	Job *job.Job // SystemID, ID, Status, CommandID, CommandName, ClusterID and ClusterName are set
 
 	// Cleaning: a janitor already holds the job for cleanup, and Attempts is how many cleanups
 	// have been tried. Otherwise an agent was running the job, or it was never claimed.

@@ -138,6 +138,10 @@ func (st *suite) testClaimForCleanup(t *testing.T) {
 				if c.Job.ID != jobs[i].ID || c.Job.Status != tt.status || c.Job.CommandID != f.command || c.Job.ClusterID != f.cluster {
 					t.Errorf("candidate job %s, %v, %s/%s; want %s, %v, %s/%s", c.Job.ID, c.Job.Status, c.Job.CommandID, c.Job.ClusterID, jobs[i].ID, tt.status, f.command, f.cluster)
 				}
+				// the janitor labels its metrics with them
+				if c.Job.CommandName != f.command || c.Job.ClusterName != f.cluster {
+					t.Errorf("candidate job %s names %q/%q, want %q/%q", c.Job.ID, c.Job.CommandName, c.Job.ClusterName, f.command, f.cluster)
+				}
 			}
 			if s := f.get(t, jobs[i].ID).Status; s != tt.wantStatus {
 				t.Errorf("status %v, want %v", s, tt.wantStatus)

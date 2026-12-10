@@ -126,7 +126,7 @@ func cleanupCandidates(sess *Session, staleAfter, limit, awolAfter int) ([]plugi
 	for rows.Next() {
 		c, routine := plugin.CleanupCandidate{Job: &job.Job{}}, 0
 		j := c.Job
-		if err := rows.Scan(&j.SystemID, &j.ID, &j.Status, &j.CommandID, &j.ClusterID, &c.AWOL, &routine, &c.Attempts); err != nil {
+		if err := rows.Scan(&j.SystemID, &j.ID, &j.Status, &j.CommandID, &j.CommandName, &j.ClusterID, &j.ClusterName, &c.AWOL, &routine, &c.Attempts); err != nil {
 			return nil, fmt.Errorf("scan: %w", err)
 		}
 		c.Cleaning = routine == routineCleanup
