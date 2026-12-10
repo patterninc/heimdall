@@ -9,7 +9,6 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb"
 	"github.com/aws/aws-sdk-go-v2/service/sts"
 
-	heimdallContext "github.com/patterninc/heimdall/pkg/context"
 	"github.com/patterninc/heimdall/pkg/object/cluster"
 	"github.com/patterninc/heimdall/pkg/object/job"
 	"github.com/patterninc/heimdall/pkg/plugin"
@@ -34,12 +33,12 @@ var (
 	assumeRoleSession = aws.String("AssumeRoleSession")
 )
 
-// New creates a new dynamo plugin handler.
-func New(_ *heimdallContext.Context) (plugin.Handler, error) {
+// Plugin registers this plugin as command.dynamo.
+var Plugin = plugin.CommandPlugin(`dynamo`, newCommandContext)
 
-	s := &commandContext{}
-	return s, nil
-
+// newCommandContext returns the plugin with its defaults; heimdall applies the command's `context:` on top.
+func newCommandContext() *commandContext {
+	return &commandContext{}
 }
 
 // Execute implements the plugin.Handler interface

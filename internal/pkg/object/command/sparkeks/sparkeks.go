@@ -30,7 +30,6 @@ import (
 	"k8s.io/client-go/tools/clientcmd"
 	"sigs.k8s.io/yaml"
 
-	heimdallContext "github.com/patterninc/heimdall/pkg/context"
 	"github.com/patterninc/heimdall/pkg/object/cluster"
 	"github.com/patterninc/heimdall/pkg/object/job"
 	"github.com/patterninc/heimdall/pkg/plugin"
@@ -154,19 +153,14 @@ type executionContext struct {
 	submittedApp *v1beta2.SparkApplication
 }
 
-// New creates a new Spark EKS plugin handler.
-func New(commandCtx *heimdallContext.Context) (plugin.Handler, error) {
-	s := &commandContext{
+// Plugin registers this plugin as command.sparkeks.
+var Plugin = plugin.CommandPlugin(`sparkeks`, newCommandContext)
+
+// newCommandContext returns the plugin with its defaults; heimdall applies the command's `context:` on top.
+func newCommandContext() *commandContext {
+	return &commandContext{
 		KubeNamespace: defaultNamespace,
 	}
-
-	if commandCtx != nil {
-		if err := commandCtx.Unmarshal(s); err != nil {
-			return nil, err
-		}
-	}
-
-	return s, nil
 }
 
 // Execute implements the plugin.Handler interface for Spark EKS job submission and execution.

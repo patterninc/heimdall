@@ -12,9 +12,7 @@ import (
 	"time"
 
 	"github.com/babourine/x/pkg/set"
-	"github.com/gorilla/mux"
 
-	"github.com/patterninc/heimdall/internal/pkg/auth"
 	"github.com/patterninc/heimdall/pkg/object/cluster"
 	"github.com/patterninc/heimdall/pkg/object/command"
 	"github.com/patterninc/heimdall/pkg/object/job"
@@ -31,13 +29,20 @@ const (
 	testUser      = `alice@heimdall`
 )
 
-// fakeAuth stands in for the auth plugin (normally a .so).
-type fakeAuth struct {
-	user string
-	err  error
+// fakeIdentity stands in for the identity plugin (normally a .so).
+type fakeIdentity struct {
+	user   string
+	groups []string
+	err    error
 }
 
-func (a fakeAuth) GetUser(*http.Request) (string, error) { return a.user, a.err }
+func (a fakeIdentity) Identify(*http.Request) (plugin.Caller, error) {
+	caller := plugin.Caller{User: a.user}
+	if a.groups != nil {
+		caller.Groups = *set.New(a.groups)
+	}
+	return caller, a.err
+}
 
 // fakeHandler is a command plugin with no health check support.
 type fakeHandler struct{}
@@ -62,10 +67,10 @@ func (c fakeChecker) HealthCheck(context.Context, *cluster.Cluster) error {
 
 // testSetup describes the one command and one cluster a test server gets.
 type testSetup struct {
-	auth           plugin.Auth    // nil: no auth configured
-	handler        plugin.Handler // nil: fakeHandler
-	healthCheck    bool           // cluster health_check
-	allowedCallers []string       // command allowed_callers
+	identity       plugin.Identifier // nil: no identity plugin configured
+	handler        plugin.Handler    // nil: fakeHandler
+	healthCheck    bool              // cluster health_check
+	allowedCallers []string          // command allowed_callers
 }
 
 // newTestHeimdall builds a Heimdall with one command (type:test) that runs on one cluster
@@ -102,8 +107,8 @@ func newTestHeimdall(t *testing.T, s testSetup) *Heimdall {
 		Clusters:        cluster.Clusters{cl.ID: cl},
 		commandHandlers: map[string]plugin.Handler{cmd.ID: handler},
 	}
-	if s.auth != nil {
-		h.Auth = &auth.Auth{Plugin: s.auth}
+	if s.identity != nil {
+		h.Identity = &plugin.Identity{Identifier: s.identity}
 	}
 	return h
 }
@@ -136,24 +141,24 @@ func TestAuthMiddleware(t *testing.T) {
 	t.Setenv(`PROMETHEUS_ADDRESS`, `:1`)
 
 	tests := []struct {
-		name   string
-		auth   plugin.Auth
-		method string
-		path   string
-		body   string
-		want   int
+		name     string
+		identity plugin.Identifier
+		method   string
+		path     string
+		body     string
+		want     int
 	}{
 		{
 			// a 403 from the allowlist proves the plugin's user reached the handler
-			name:   `plugin user reaches the handler`,
-			auth:   fakeAuth{user: `mallory@heimdall`},
-			method: http.MethodPost, path: `/api/v1/job`, body: testJobBody,
+			name:     `plugin user reaches the handler`,
+			identity: fakeIdentity{user: `mallory@heimdall`},
+			method:   http.MethodPost, path: `/api/v1/job`, body: testJobBody,
 			want: http.StatusForbidden,
 		},
 		{
-			name:   `write without a user`,
-			auth:   fakeAuth{},
-			method: http.MethodPost, path: `/api/v1/job`, body: testJobBody,
+			name:     `write without a user`,
+			identity: fakeIdentity{},
+			method:   http.MethodPost, path: `/api/v1/job`, body: testJobBody,
 			want: http.StatusUnauthorized,
 		},
 		{
@@ -162,24 +167,24 @@ func TestAuthMiddleware(t *testing.T) {
 			want: http.StatusUnauthorized,
 		},
 		{
-			name:   `read without a user`,
-			auth:   fakeAuth{},
-			method: http.MethodGet, path: `/api/v1/clusters/health`,
+			name:     `read without a user`,
+			identity: fakeIdentity{},
+			method:   http.MethodGet, path: `/api/v1/clusters/health`,
 			want: http.StatusOK,
 		},
 		{
 			// a proxy may pass /metrics unauthenticated: no credentials is anonymous, not an error.
 			// 502 is the metrics proxy finding no exporter in tests: the scrape got past auth.
-			name:   `metrics scrape without credentials`,
-			auth:   fakeAuth{},
-			method: http.MethodGet, path: `/metrics`,
+			name:     `metrics scrape without credentials`,
+			identity: fakeIdentity{},
+			method:   http.MethodGet, path: `/metrics`,
 			want: http.StatusBadGateway,
 		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			h := newTestHeimdall(t, testSetup{auth: tt.auth, allowedCallers: []string{testUser}})
+			h := newTestHeimdall(t, testSetup{identity: tt.identity, allowedCallers: []string{testUser}})
 			if rec := serve(t, h, tt.method, tt.path, tt.body); rec.Code != tt.want {
 				t.Errorf("%s %s: status %d, want %d; body: %s", tt.method, tt.path, rec.Code, tt.want, rec.Body)
 			}
@@ -201,7 +206,7 @@ func TestSubmitJobRejectedBeforeDatabase(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			h := newTestHeimdall(t, testSetup{
-				auth:           fakeAuth{user: `mallory@heimdall`},
+				identity:       fakeIdentity{user: `mallory@heimdall`},
 				allowedCallers: []string{testUser},
 			})
 			rec := serve(t, h, http.MethodPost, `/api/v1/job`, tt.body)
@@ -286,7 +291,7 @@ func TestClusterHealth(t *testing.T) {
 // TestRouteTable pins which route every API request resolves to, without calling handlers (so no
 // database is needed). It covers each route plus the web UI's calls (web/src/app/api).
 func TestRouteTable(t *testing.T) {
-	router := newTestHeimdall(t, testSetup{}).router()
+	api := newTestHeimdall(t, testSetup{}).apiMux()
 
 	for _, tt := range []struct{ method, path, route string }{
 		{http.MethodGet, `/api/v1/job/statuses`, `/api/v1/job/statuses`},
@@ -302,7 +307,6 @@ func TestRouteTable(t *testing.T) {
 		{http.MethodGet, `/api/v1/command/statuses`, `/api/v1/command/statuses`},
 		{http.MethodGet, `/api/v1/command/c1/status`, `/api/v1/command/{id}/status`},
 		{http.MethodPut, `/api/v1/command/c1/status`, `/api/v1/command/{id}/status`},
-		{http.MethodPut, `/api/v1/command/c1`, `/api/v1/command/{id}`},
 		{http.MethodGet, `/api/v1/command/c1`, `/api/v1/command/{id}`},
 		{http.MethodGet, `/api/v1/commands`, `/api/v1/commands`},
 		{http.MethodGet, `/api/v1/cluster/statuses`, `/api/v1/cluster/statuses`},
@@ -310,17 +314,13 @@ func TestRouteTable(t *testing.T) {
 		{http.MethodGet, `/api/v1/cluster/k1/health`, `/api/v1/cluster/{id}/health`},
 		{http.MethodGet, `/api/v1/cluster/k1/status`, `/api/v1/cluster/{id}/status`},
 		{http.MethodPut, `/api/v1/cluster/k1/status`, `/api/v1/cluster/{id}/status`},
-		{http.MethodPut, `/api/v1/cluster/k1`, `/api/v1/cluster/{id}`},
 		{http.MethodGet, `/api/v1/cluster/k1`, `/api/v1/cluster/{id}`},
 		{http.MethodGet, `/api/v1/clusters`, `/api/v1/clusters`},
 	} {
 		t.Run(tt.method+` `+tt.path, func(t *testing.T) {
-			var match mux.RouteMatch
-			if !router.Match(httptest.NewRequest(tt.method, tt.path, nil), &match) || match.MatchErr != nil {
-				t.Fatalf("no route (match error: %v)", match.MatchErr)
-			}
-			if got, err := match.Route.GetPathTemplate(); err != nil || got != tt.route {
-				t.Errorf("route = %q (err %v), want %q", got, err, tt.route)
+			_, pattern := api.Handler(httptest.NewRequest(tt.method, tt.path, nil))
+			if want := tt.method + ` ` + tt.route; pattern != want {
+				t.Errorf("route = %q, want %q", pattern, want)
 			}
 		})
 	}
@@ -339,12 +339,12 @@ func TestRoutingErrors(t *testing.T) {
 		{http.MethodGet, `/api/v1/clusters/`, http.StatusNotFound},
 		{http.MethodGet, `/api/v1/job/j1/stdout/extra`, http.StatusNotFound},
 		{http.MethodPut, `/api/v1/command/c1/anything`, http.StatusNotFound},
-		{http.MethodPost, `/api/v1/jobs`, http.StatusNotFound}, // wrong method: 404, see router()
-		{http.MethodDelete, `/api/v1/job/j1`, http.StatusNotFound},
+		{http.MethodPost, `/api/v1/jobs`, http.StatusMethodNotAllowed},
+		{http.MethodDelete, `/api/v1/job/j1`, http.StatusMethodNotAllowed},
 		{http.MethodGet, `/api/v1/job/some-id/passwd`, 0}, // file not in the stdout/stderr/result allowlist
 	} {
 		t.Run(tt.method+` `+tt.path, func(t *testing.T) {
-			h := newTestHeimdall(t, testSetup{auth: fakeAuth{user: testUser}})
+			h := newTestHeimdall(t, testSetup{identity: fakeIdentity{user: testUser}})
 			rec := serve(t, h, tt.method, tt.path, ``)
 			apiError(t, rec)
 			switch {
@@ -357,38 +357,36 @@ func TestRoutingErrors(t *testing.T) {
 	}
 }
 
-// WHAT: a known API path called with the wrong method returns 405 with an Allow header. Planned
-// for Phase 2: replace gorilla/mux with the standard library's ServeMux, which has method patterns
-// since Go 1.22 and answers 405 + Allow itself:
-//
-//	api := http.NewServeMux()
-//	api.HandleFunc("GET /api/v1/jobs", payloadHandler(h.getJobs))
-//	api.HandleFunc("POST /api/v1/job", payloadHandler(h.submitJob))
-//	api.HandleFunc("GET /api/v1/job/{id}", payloadHandler(h.getJob)) // r.PathValue("id") replaces mux.Vars
-//	// wrap api so its plain-text 404/405 bodies become JSON API errors
-//
-// WHY: 405 + Allow is the HTTP convention (RFC 9110 15.5.6): it tells a client the path is right and
-// which methods it takes, where 404 sends them hunting for a typo in the path. Fix 4 had to settle
-// for 404 because gorilla/mux 1.8.1 subrouters drop the method mismatch (each later route's
-// inherited /api/v1 matcher clears it). The move also removes a dependency.
-func TestWantWrongMethodReturns405(t *testing.T) {
-	t.Skip("want: wrong method on a known API path returns 405 with Allow")
-
-	h := newTestHeimdall(t, testSetup{auth: fakeAuth{user: testUser}})
-	rec := serve(t, h, http.MethodPost, `/api/v1/jobs`, ``)
-	if rec.Code != http.StatusMethodNotAllowed {
-		t.Errorf("POST /api/v1/jobs: status %d, want 405", rec.Code)
+// A known API path called with the wrong method returns 405 with an Allow header (RFC 9110 15.5.6):
+// it tells a client the path is right and which methods it takes, where 404 sent them hunting for
+// a typo. gorilla/mux 1.8.1 subrouters dropped the method mismatch, so this used to be 404. ServeMux
+// serves HEAD for every GET route, so Allow lists it too.
+func TestWrongMethodReturns405(t *testing.T) {
+	h := newTestHeimdall(t, testSetup{identity: fakeIdentity{user: testUser}})
+	for _, tt := range []struct{ method, path, allow string }{
+		{http.MethodPost, `/api/v1/jobs`, `GET, HEAD`},
+		{http.MethodDelete, `/api/v1/command/` + testCommandID + `/status`, `GET, HEAD, PUT`},
+		{http.MethodPost, `/api/v1/job/j1`, `GET, HEAD`},
+		{http.MethodPut, `/api/v1/job`, `POST`},
+		// the definition endpoints are gone: commands and clusters are defined in config
+		{http.MethodPut, `/api/v1/command/` + testCommandID, `GET, HEAD`},
+		{http.MethodPut, `/api/v1/cluster/` + testClusterID, `GET, HEAD`},
+	} {
+		rec := serve(t, h, tt.method, tt.path, ``)
+		if rec.Code != http.StatusMethodNotAllowed {
+			t.Errorf("%s %s: status %d, want 405", tt.method, tt.path, rec.Code)
+		}
+		if allow := rec.Header().Get(`Allow`); allow != tt.allow {
+			t.Errorf("%s %s: Allow %q, want %q", tt.method, tt.path, allow, tt.allow)
+		}
+		apiError(t, rec)
 	}
-	if allow := rec.Header().Get(`Allow`); !strings.Contains(allow, http.MethodGet) {
-		t.Errorf("POST /api/v1/jobs: Allow %q, want it to list GET", allow)
-	}
-	apiError(t, rec)
 }
 
-// When the auth plugin rejects a request's credentials, the request gets 401 on every route, reads
+// When the identity plugin rejects a request's credentials, the request gets 401 on every route, reads
 // and the web UI included. The middleware used to drop the error and carry on as anonymous, so a
 // rejected token still read everything. The plugin's error text must not reach the client.
-func TestAuthPluginErrorRejected(t *testing.T) {
+func TestIdentityPluginErrorRejected(t *testing.T) {
 	const pluginErr = `token expired`
 
 	for _, tt := range []struct{ name, method, path, body string }{
@@ -398,7 +396,7 @@ func TestAuthPluginErrorRejected(t *testing.T) {
 		{name: `web UI`, method: http.MethodGet, path: `/`},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			h := newTestHeimdall(t, testSetup{auth: fakeAuth{err: errors.New(pluginErr)}})
+			h := newTestHeimdall(t, testSetup{identity: fakeIdentity{err: errors.New(pluginErr)}})
 			rec := serve(t, h, tt.method, tt.path, tt.body)
 			if rec.Code != http.StatusUnauthorized {
 				t.Errorf("%s %s: status %d, want 401; body: %s", tt.method, tt.path, rec.Code, rec.Body)
@@ -414,7 +412,7 @@ func TestAuthPluginErrorRejected(t *testing.T) {
 // client's mistake, and as a 500 it tripped server-error alerts and told the client to retry
 // something that can never work.
 func TestMalformedBodyReturns400(t *testing.T) {
-	h := newTestHeimdall(t, testSetup{auth: fakeAuth{user: testUser}})
+	h := newTestHeimdall(t, testSetup{identity: fakeIdentity{user: testUser}})
 	if rec := serve(t, h, http.MethodPost, `/api/v1/job`, `{"name":`); rec.Code != http.StatusBadRequest {
 		t.Errorf("POST with a malformed body: status %d, want 400; body: %s", rec.Code, rec.Body)
 	}
@@ -431,12 +429,6 @@ func TestMalformedBodyReturns400(t *testing.T) {
 // guard is always true (its args hold the row id), but it can no longer see an empty set.
 func TestMissingRoutingTagsReturn400(t *testing.T) {
 
-	commandBody := func() map[string]any {
-		return map[string]any{`name`: `c`, `version`: `1`, `plugin`: `fake`, `tags`: []string{`type:x`}, `cluster_tags`: []string{`type:local`}}
-	}
-	clusterBody := func() map[string]any {
-		return map[string]any{`name`: `cl`, `version`: `1`, `tags`: []string{`type:x`}}
-	}
 	// matches the harness's command and cluster, so only the missing field stops it
 	jobBody := func() map[string]any {
 		return map[string]any{`name`: `j`, `version`: `1`, `command_criteria`: []string{`type:test`}, `cluster_criteria`: []string{`type:local`}}
@@ -447,9 +439,6 @@ func TestMissingRoutingTagsReturn400(t *testing.T) {
 		body         func() map[string]any
 		field        string
 	}{
-		{http.MethodPut, `/api/v1/command/c`, commandBody, `tags`},
-		{http.MethodPut, `/api/v1/command/c`, commandBody, `cluster_tags`},
-		{http.MethodPut, `/api/v1/cluster/cl`, clusterBody, `tags`},
 		{http.MethodPost, `/api/v1/job`, jobBody, `command_criteria`},
 		{http.MethodPost, `/api/v1/job`, jobBody, `cluster_criteria`},
 	}
@@ -467,7 +456,7 @@ func TestMissingRoutingTagsReturn400(t *testing.T) {
 					t.Fatal(err)
 				}
 
-				h := newTestHeimdall(t, testSetup{auth: fakeAuth{user: testUser}})
+				h := newTestHeimdall(t, testSetup{identity: fakeIdentity{user: testUser}})
 				if rec := serve(t, h, tt.method, tt.path, string(data)); rec.Code != http.StatusBadRequest {
 					t.Errorf("status %d, want 400; body: %s", rec.Code, rec.Body)
 				}
@@ -501,7 +490,7 @@ func TestRequestBodyLimited(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			h := newTestHeimdall(t, testSetup{auth: fakeAuth{user: testUser}})
+			h := newTestHeimdall(t, testSetup{identity: fakeIdentity{user: testUser}})
 			h.Server.MaxRequestBytes = tt.limit
 			baseline := serve(t, h, http.MethodPost, `/api/v1/job`, submitBody(200))
 
@@ -565,7 +554,7 @@ func TestUnroutableJobReturns400(t *testing.T) {
 		{`no matching cluster`, `type:test`, `type:nope`},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			h := newTestHeimdall(t, testSetup{auth: fakeAuth{user: testUser}})
+			h := newTestHeimdall(t, testSetup{identity: fakeIdentity{user: testUser}})
 			body := `{"name":"j","version":"1","command_criteria":["` + tt.command + `"],"cluster_criteria":["` + tt.cluster + `"]}`
 			rec := serve(t, h, http.MethodPost, `/api/v1/job`, body)
 			if rec.Code != http.StatusBadRequest {
@@ -574,6 +563,54 @@ func TestUnroutableJobReturns400(t *testing.T) {
 			if msg := apiError(t, rec); !strings.Contains(msg, `command-cluster pair is not found`) {
 				t.Errorf("error %q, want it to say no command-cluster pair matched", msg)
 			}
+		})
+	}
+}
+
+// Commands and clusters are defined only in config, so the API has no endpoint to define one:
+// PUT /command/{id} and PUT /cluster/{id} are gone. A command registered through the API used to
+// be listed but could never run (routing reads the config, and no plugin handler is built for it),
+// and a restart overwrote any API change to a config-defined one. PUT .../status stays: status is
+// runtime state the database owns. The paths still have GET routes, so a PUT gets 405.
+func TestCatalogDefinitionsAreConfigOnly(t *testing.T) {
+	h := newTestHeimdall(t, testSetup{identity: fakeIdentity{user: testUser}})
+
+	body := `{"name":"x","version":"1","plugin":"ping","tags":["type:x"],"cluster_tags":["type:x"]}`
+	for _, path := range []string{`/api/v1/command/` + testCommandID, `/api/v1/cluster/` + testClusterID} {
+		t.Run(path, func(t *testing.T) {
+			rec := serve(t, h, http.MethodPut, path, body)
+			if rec.Code != http.StatusMethodNotAllowed {
+				t.Errorf("status %d, want 405; body: %s", rec.Code, rec.Body)
+			}
+			apiError(t, rec)
+		})
+	}
+}
+
+// An API path must use the default percent-encoding. ServeMux matches the decoded path, so
+// PUT /api/v1/%63ommand/x/status reached the status handler while a proxy rule written for
+// /api/v1/command/*/status never saw it. Paths that need encoding (a space in an id) still work.
+func TestOverEncodedAPIPathRefused(t *testing.T) {
+	h := newTestHeimdall(t, testSetup{identity: fakeIdentity{user: testUser}})
+
+	for _, tt := range []struct {
+		method, path string
+		want         int
+	}{
+		{http.MethodPut, `/api/v1/%63ommand/` + testCommandID + `/status`, http.StatusBadRequest},
+		{http.MethodGet, `/api/v1/%63lusters`, http.StatusBadRequest},
+		{http.MethodGet, `/%61pi/v1/clusters`, http.StatusBadRequest},
+		{http.MethodGet, `/api/v1/cluster/a%2Fb`, http.StatusBadRequest},
+		{http.MethodGet, `/api/v1/cluster/` + testClusterID + `%2Fhealth`, http.StatusBadRequest},
+		// needed encoding: the default form, served as usual
+		{http.MethodGet, `/api/v1/cluster/no%20such/health`, http.StatusNotFound},
+	} {
+		t.Run(tt.method+` `+tt.path, func(t *testing.T) {
+			rec := serve(t, h, tt.method, tt.path, `{"status":"inactive"}`)
+			if rec.Code != tt.want {
+				t.Errorf("status %d, want %d; body: %s", rec.Code, tt.want, rec.Body)
+			}
+			apiError(t, rec)
 		})
 	}
 }

@@ -10,7 +10,6 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/gorilla/mux"
 	"github.com/hladush/go-telemetry/pkg/telemetry"
 )
 
@@ -26,6 +25,8 @@ const (
 var (
 	ErrNoCaller        = fmt.Errorf(`cannot identify caller -- access denied`)
 	ErrUnknownEndpoint = fmt.Errorf(`unknown endpoint`)
+	// ErrMethodNotAllowed: the path exists, but not for this method (405, with Allow)
+	ErrMethodNotAllowed = fmt.Errorf(`method not allowed`)
 	// ErrBadRequest marks a client mistake (malformed body, bad query, invalid cursor): 400, not 500
 	ErrBadRequest        = fmt.Errorf(`bad request`)
 	payloadHandlerMethod = telemetry.NewMethod("payload_handler", "heimdall")
@@ -57,7 +58,7 @@ func writeAPIError(w http.ResponseWriter, err error, obj any) {
 func statusForError(err error) int {
 	var tooLarge *http.MaxBytesError
 	switch {
-	case errors.Is(err, ErrCallerNotAllowed):
+	case errors.Is(err, ErrCallerNotAllowed), errors.Is(err, ErrNotJobOwner), errors.Is(err, ErrAdminOnly):
 		return http.StatusForbidden
 	case errors.Is(err, ErrNoCaller):
 		return http.StatusUnauthorized
@@ -67,7 +68,9 @@ func statusForError(err error) int {
 		errors.Is(err, ErrUnknownJobID), errors.Is(err, ErrUnknownCommandID), errors.Is(err, ErrUnknownClusterID),
 		errors.Is(err, ErrFileNotFound):
 		return http.StatusNotFound
-	case errors.Is(err, ErrJobCancelFailed):
+	case errors.Is(err, ErrMethodNotAllowed):
+		return http.StatusMethodNotAllowed
+	case errors.Is(err, ErrJobCancelFailed), errors.Is(err, ErrCatalogEntryDeleted):
 		return http.StatusConflict
 	case errors.As(err, &tooLarge):
 		return http.StatusRequestEntityTooLarge
@@ -155,7 +158,7 @@ func applyQuery[T any](obj *T, r *http.Request) error {
 			}
 		}
 	}
-	maps.Copy(vars, mux.Vars(r))
+	maps.Copy(vars, pathValues(r))
 
 	// inject caller's username
 	// we want this to be the last assignment to overwrite anything user passes
