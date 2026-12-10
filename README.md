@@ -92,7 +92,7 @@ GET /api/v1/job/<job_id>/stderr
 `make` compiles the Go binaries + plugins and builds the web UI. It builds **what you ask for** or everything if no parameters are passed:
 
 ```bash
-make exe plugins    # build Go binaries (cmd/*) + plugins (plugins/*.so)
+make exe plugins    # build Go binaries (cmd/*) + plugins (plugins/<kind>/<name> -> dist/plugins/<kind>/<name>.so)
 make web            # build the Next.js web UI
 make test           # run all tests: the Go test suites and the web tests (pnpm test)
 make clean all test # do everything (what CI runs)
@@ -116,18 +116,20 @@ Heimdall supports a growing set of pluggable command types:
 
 | Plugin        | Description                            | Execution Mode |
 | -----------   | -------------------------------------- | -------------- |
-| `ping`        | [Basic plugin used for testing](https://github.com/patterninc/heimdall/blob/main/plugins/ping/README.md)          | Sync or Async  |
-| `shell`       | [Shell command execution](https://github.com/patterninc/heimdall/blob/main/plugins/shell/README.md)                | Sync or Async  |
-| `glue`        | [Pulling Iceberg table metadata](https://github.com/patterninc/heimdall/blob/main/plugins/glue/README.md)         | Sync or Async  |
-| `dynamo`      | [DynamoDB read operation](https://github.com/patterninc/heimdall/blob/main/plugins/dynamo/README.md)                | Sync or Async  |
-| `snowflake`   | [Query execution in Snowflake](https://github.com/patterninc/heimdall/blob/main/plugins/snowflake/README.md)           | Async          |
-| `spark`       | [SparkSQL query execution on EMR on EKS](https://github.com/patterninc/heimdall/blob/main/plugins/spark/README.md) | Async          |
-| `sparkeks`    | [SparkSQL query execution on EKS](https://github.com/patterninc/heimdall/blob/main/plugins/sparkeks/README.md) | Async          |
-| `trino`       | [Query execution in Trino](https://github.com/patterninc/heimdall/blob/main/plugins/trino/README.md) | Async          |
-| `clickhouse`  | [Query execution in Clickhouse](https://github.com/patterninc/heimdall/blob/main/plugins/clickhouse/README.md) | Sync          |
-| `ecs fargate` | [Task Deployment in ECS Fargate](https://github.com/patterninc/heimdall/blob/main/plugins/ecs/README.md) | Async |
-| `postgres`    | [PostgreSQL query execution](https://github.com/patterninc/heimdall/blob/main/plugins/postgres/README.md) | Sync or Async  |
-| `starrocks`    | [Starrocks query execution](https://github.com/patterninc/heimdall/blob/main/plugins/starrocks/README.md) | Sync or Async  |
+| `ping`        | [Basic plugin used for testing](https://github.com/patterninc/heimdall/blob/main/plugins/command/ping/README.md)          | Sync or Async  |
+| `shell`       | [Shell command execution](https://github.com/patterninc/heimdall/blob/main/plugins/command/shell/README.md)                | Sync or Async  |
+| `glue`        | [Pulling Iceberg table metadata](https://github.com/patterninc/heimdall/blob/main/plugins/command/glue/README.md)         | Sync or Async  |
+| `dynamo`      | [DynamoDB read operation](https://github.com/patterninc/heimdall/blob/main/plugins/command/dynamo/README.md)                | Sync or Async  |
+| `snowflake`   | [Query execution in Snowflake](https://github.com/patterninc/heimdall/blob/main/plugins/command/snowflake/README.md)           | Async          |
+| `spark`       | [SparkSQL query execution on EMR on EKS](https://github.com/patterninc/heimdall/blob/main/plugins/command/spark/README.md) | Async          |
+| `sparkeks`    | [SparkSQL query execution on EKS](https://github.com/patterninc/heimdall/blob/main/plugins/command/sparkeks/README.md) | Async          |
+| `trino`       | [Query execution in Trino](https://github.com/patterninc/heimdall/blob/main/plugins/command/trino/README.md) | Async          |
+| `clickhouse`  | [Query execution in Clickhouse](https://github.com/patterninc/heimdall/blob/main/plugins/command/clickhouse/README.md) | Sync          |
+| `ecs fargate` | [Task Deployment in ECS Fargate](https://github.com/patterninc/heimdall/blob/main/plugins/command/ecs/README.md) | Async |
+| `postgres`    | [PostgreSQL query execution](https://github.com/patterninc/heimdall/blob/main/plugins/command/postgres/README.md) | Sync or Async  |
+| `starrocks`    | [Starrocks query execution](https://github.com/patterninc/heimdall/blob/main/plugins/command/starrocks/README.md) | Sync or Async  |
+
+To write your own plugin, or compile plugins into your own heimdall build, see [plugins/README.md](plugins/README.md).
 
 ---
 
@@ -155,18 +157,23 @@ Heimdall dynamically selects the best command-cluster pair based on these criter
 
 ## ⚙️ Configuration
 
-Initially, Commands and Clusters are configured via a static config file (see [config.yml](https://github.com/patterninc/heimdall/blob/main/configs/local.yaml)). Heimdall is evolving toward support for:
+Commands and clusters are defined only in the config file (see [local.yaml](https://github.com/patterninc/heimdall/blob/main/configs/local.yaml)). The API reads them but can't create or change a definition.
 
-* Self-registering clusters
-* Health-based routing
-* API-based dynamic configuration
+### Command and cluster status
+
+A command or cluster is `active` or `inactive`. Only active ones get jobs and health probes.
+
+* **The config sets the starting status.** `status:` (default `active`) applies when an entry first appears in the config. After that, the status belongs to the database: change it with `PUT /api/v1/command/<id>/status` or `PUT /api/v1/cluster/<id>/status`, and it survives restarts and deploys. Editing `status:` in the config doesn't change an entry that already exists.
+* **Changes take effect within 5 seconds** on every heimdall instance: each one refreshes its copy of the statuses that often.
+* **Setting `inactive` drains.** New jobs stop going to the command or cluster; jobs already accepted run to the end.
+* **Removing an entry from the config marks it `deleted`** at the next start. It's still listed, gets no jobs, and its status can't be changed (409). Put it back in the config and it returns with its configured status. A deleted entry that no job refers to is removed for good an hour after it was deleted.
 
 ---
 
 ## 🔁 Command & Cluster Matching Logic
 
 1. **Commands**: Must be active and match all tags in `command_criteria`.
-2. **Compatible Clusters**: Found via the command’s own `cluster_criteria`.
+2. **Compatible Clusters**: Must be active and match the command’s own `cluster_tags`.
 3. **Final Selection**:
 
    * Filters clusters using the job’s `cluster_criteria`.
@@ -202,12 +209,10 @@ Command, cluster, and job `context` keys `password`, `private_key`, and `token` 
 | `GET /api/v1/job/<id>/stderr`     | Get stderr for a completed job |
 | `GET /api/v1/job/<id>/result`     | Get job's result               |
 | `GET /api/v1/jobs`                | Get list of jobs               |
-| `PUT /api/v1/command/<id>`        | Upsert command details         |
 | `GET /api/v1/command/<id>`        | Get command details            |
 | `GET /api/v1/command/<id>/status` | Check command status           |
 | `PUT /api/v1/command/<id>/status` | Set command status             |
 | `GET /api/v1/commands`            | List configured commands       |
-| `PUT /api/v1/cluster/<id>`        | Upsert cluster details         |
 | `GET /api/v1/cluster/<id>`        | Get cluster details            |
 | `GET /api/v1/cluster/<id>/status` | Check cluster status           |
 | `PUT /api/v1/cluster/<id>/status` | Set cluster status             |

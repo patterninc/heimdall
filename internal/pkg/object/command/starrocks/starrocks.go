@@ -15,7 +15,6 @@ import (
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/metadata"
 
-	heimdallContext "github.com/patterninc/heimdall/pkg/context"
 	"github.com/patterninc/heimdall/pkg/object/cluster"
 	"github.com/patterninc/heimdall/pkg/object/job"
 	"github.com/patterninc/heimdall/pkg/object/job/status"
@@ -45,17 +44,12 @@ type commandContext struct {
 	Password string `yaml:"password,omitempty" json:"password,omitempty"`
 }
 
-// New creates a new starrocks plugin handler
-func New(commandCtx *heimdallContext.Context) (plugin.Handler, error) {
-	t := &commandContext{}
+// Plugin registers this plugin as command.starrocks.
+var Plugin = plugin.CommandPlugin(`starrocks`, newCommandContext)
 
-	if commandCtx != nil {
-		if err := commandCtx.Unmarshal(t); err != nil {
-			return nil, err
-		}
-	}
-
-	return t, nil
+// newCommandContext returns the plugin with its defaults; heimdall applies the command's `context:` on top.
+func newCommandContext() *commandContext {
+	return &commandContext{}
 }
 
 // Execute implements the plugin.Handler interface

@@ -5,30 +5,38 @@ import (
 	"errors"
 	"log"
 	"strings"
+	"sync/atomic"
 	"time"
-
-	"gopkg.in/yaml.v3"
 
 	"github.com/patterninc/heimdall/internal/pkg/sql/parser"
 	"github.com/patterninc/heimdall/internal/pkg/sql/parser/factory"
-	"github.com/patterninc/heimdall/pkg/rbac"
+	"github.com/patterninc/heimdall/pkg/plugin"
 )
+
+// Plugin registers Apache Ranger as rbac.ranger.
+var Plugin = plugin.RBACPlugin(`ranger`, New)
+
+const defaultSyncIntervalInMinutes = 5
 
 var (
-	ErrRangerClientConfigIsRequired         = errors.New("ranger client_config is required")
-	ErrRangerParserConfigIsRequired         = errors.New("ranger parser_config is required")
-	ErrRangerParserTypeIsRequired           = errors.New("ranger parser_config.type is required")
-	ErrRangerParserDefaultCatalogIsRequired = errors.New("ranger parser_config.default_catalog is required")
-	ErrRangerUnsupportedParserType          = errors.New("unsupported ranger parser_config.type. supported types: trino")
+	ErrRangerClientConfigIsRequired         = errors.New("ranger client is required")
+	ErrRangerParserConfigIsRequired         = errors.New("ranger parser is required")
+	ErrRangerParserTypeIsRequired           = errors.New("ranger parser.type is required")
+	ErrRangerParserDefaultCatalogIsRequired = errors.New("ranger parser.default_catalog is required")
+	ErrRangerUnsupportedParserType          = errors.New("unsupported ranger parser.type. supported types: trino")
+	ErrRangerSyncIntervalNotPositive        = errors.New("ranger sync_interval_in_minutes must be positive")
 )
 
+// Ranger checks queries against Apache Ranger policies, which it syncs from Ranger at Init and
+// then every SyncIntervalInMinutes. Its settings come from the rbac's `context:`; see UnmarshalYAML.
 type Ranger struct {
-	Name                  string `yaml:"name,omitempty" json:"name,omitempty"`
-	ServiceName           string `yaml:"service_name,omitempty" json:"service_name,omitempty"`
+	ServiceName           string
 	Client                Client
-	SyncIntervalInMinutes int                   `yaml:"sync_interval_in_minutes,omitempty" json:"sync_interval_in_minutes,omitempty"`
-	AccessReceiver        parser.AccessReceiver `yaml:"parser,omitempty" json:"parser,omitempty"`
-	permissionsByUser     map[string]*userPermissions
+	SyncIntervalInMinutes int
+	AccessReceiver        parser.AccessReceiver
+	// permissionsByUser is replaced whole by SyncState, never modified in place, so HasAccess can
+	// read it while a sync runs.
+	permissionsByUser atomic.Pointer[map[string]*userPermissions]
 }
 
 type parserConfig struct {
@@ -48,6 +56,13 @@ type userPermissions struct {
 }
 
 func (r *Ranger) Init() error {
+	// an rbac without a context never reaches UnmarshalYAML
+	if r.Client == nil {
+		return ErrRangerClientConfigIsRequired
+	}
+	if r.AccessReceiver == nil {
+		return ErrRangerParserConfigIsRequired
+	}
 	// first time lets sync state explicitly
 	if err := r.SyncState(); err != nil {
 		return err
@@ -74,9 +89,13 @@ func (r *Ranger) Init() error {
 	return nil
 }
 
-func (r *Ranger) HasAccess(user string, query string) (bool, error) {
+func (r *Ranger) HasAccess(_ context.Context, user string, query string) (bool, error) {
 	user = strings.ToLower(user)
-	if _, ok := r.permissionsByUser[user]; !ok {
+	var permissions *userPermissions
+	if byUser := r.permissionsByUser.Load(); byUser != nil {
+		permissions = (*byUser)[user]
+	}
+	if permissions == nil {
 		log.Println("User not found in ranger policies. User: ", user)
 		return false, nil
 	}
@@ -84,8 +103,6 @@ func (r *Ranger) HasAccess(user string, query string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-
-	permissions := r.permissionsByUser[user]
 
 	for _, access := range accessList {
 		for _, permission := range permissions.DenyPolicies[access.Action()] {
@@ -182,26 +199,34 @@ func (r *Ranger) SyncState() error {
 		}
 	}
 
-	r.permissionsByUser = newPermissionsByUser
+	r.permissionsByUser.Store(&newPermissionsByUser)
 	log.Println("Syncing users and groups from Apache Ranger for service:", r.ServiceName)
 	return nil
 }
 
-func (r *Ranger) GetName() string {
-	return r.Name
-}
-
-func (r *Ranger) UnmarshalYAML(value *yaml.Node) error {
-	type rawRanger struct {
-		Name                  string        `yaml:"name,omitempty" json:"name,omitempty"`
-		ServiceName           string        `yaml:"service_name,omitempty" json:"service_name,omitempty"`
-		SyncIntervalInMinutes int           `yaml:"sync_interval_in_minutes,omitempty" json:"sync_interval_in_minutes,omitempty"`
+// UnmarshalYAML decodes the rbac's `context:`:
+//
+//	service_name: trino
+//	sync_interval_in_minutes: 5    # optional, default 5
+//	client:
+//	  endpoint: https://ranger.example.com
+//	  username: heimdall
+//	  password: ...
+//	parser:
+//	  type: trino
+//	  default_catalog: hive
+//
+// It takes the unmarshal func rather than a node so that the caller's decoder, and with it its
+// rejection of unknown keys, decodes the settings too.
+func (r *Ranger) UnmarshalYAML(unmarshal func(any) error) error {
+	raw := struct {
+		ServiceName           string        `yaml:"service_name"`
+		SyncIntervalInMinutes int           `yaml:"sync_interval_in_minutes"`
 		Client                *clientConfig `yaml:"client"`
 		Parser                *parserConfig `yaml:"parser"`
-	}
+	}{SyncIntervalInMinutes: r.SyncIntervalInMinutes}
 
-	var raw rawRanger
-	if err := value.Decode(&raw); err != nil {
+	if err := unmarshal(&raw); err != nil {
 		return err
 	}
 
@@ -217,24 +242,24 @@ func (r *Ranger) UnmarshalYAML(value *yaml.Node) error {
 	if raw.Parser.DefaultCatalog == "" {
 		return ErrRangerParserDefaultCatalogIsRequired
 	}
-
-	r.Name = raw.Name
-	r.ServiceName = raw.ServiceName
-	r.SyncIntervalInMinutes = raw.SyncIntervalInMinutes
-	r.Client = NewClient(raw.Client.Endpoint, raw.Client.Username, raw.Client.Password)
+	if raw.SyncIntervalInMinutes <= 0 {
+		return ErrRangerSyncIntervalNotPositive
+	}
 
 	accessReceiver, err := factory.CreateParserByType(raw.Parser.Type, raw.Parser.DefaultCatalog)
 	if err != nil {
 		return ErrRangerUnsupportedParserType
 	}
 
+	r.ServiceName = raw.ServiceName
+	r.SyncIntervalInMinutes = raw.SyncIntervalInMinutes
+	r.Client = NewClient(raw.Client.Endpoint, raw.Client.Username, raw.Client.Password)
 	r.AccessReceiver = accessReceiver
-	if r.SyncIntervalInMinutes == 0 {
-		r.SyncIntervalInMinutes = 5
-	}
+
 	return nil
 }
 
-func New() rbac.RBAC {
-	return &Ranger{}
+// New returns a Ranger with its defaults, ready for its settings.
+func New() *Ranger {
+	return &Ranger{SyncIntervalInMinutes: defaultSyncIntervalInMinutes}
 }

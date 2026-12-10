@@ -62,12 +62,12 @@ func TestWantCancelOnlyByOwner(t *testing.T) {
 // WHAT: a sync job is recorded before submit returns. In internal/pkg/heimdall/job.go submitJob:
 //
 //	err = h.runJob(ctx, j, command, cluster, false)
-//	if _, insertErr := h.insertJob(j, cluster.ID, command.ID); insertErr != nil {
+//	if insertErr := h.Store.Jobs.Insert(ctx, j, command.ID, cluster.ID); insertErr != nil {
 //		return j, errors.Join(err, fmt.Errorf("record sync job: %w", insertErr))
 //	}
 //	return j, err
 //
-// (today: `go h.insertJob(...)`, with the error dropped)
+// (today: `go h.Store.Jobs.Insert(...)`, with the error dropped)
 //
 // WHY: the client gets a job id back before the job exists in the database, so an immediate
 // GET /job/{id} fails (TestSyncJob needs a retry), and if the insert fails the job's record is
