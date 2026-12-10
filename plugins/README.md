@@ -1,6 +1,6 @@
 # Plugins
 
-A plugin extends heimdall. There are four kinds:
+A plugin extends heimdall. There are five kinds:
 
 | Kind | What it does | Configured in | Ships with heimdall |
 |---|---|---|---|
@@ -8,13 +8,14 @@ A plugin extends heimdall. There are four kinds:
 | `identity` | tells heimdall who made a request | the `identity:` section | [`header`](identity/header/README.md): ⚠️ only safe behind a secure reverse proxy |
 | `store` | keeps commands, clusters and jobs | the `store:` section | `postgres`, compiled in |
 | `rbac` | decides whether a user's query may touch the data it reads and writes | each entry of `rbac:`, used by clusters by name | [`ranger`](rbac/ranger/README.md) |
+| `api` | adds HTTP endpoints to heimdall's server, with access to the store | each entry of `api:`, mounted at its `path` | [`health`, `proxy`](api/README.md), compiled in |
 
 Every plugin has an ID, `<kind>.<name>`, such as `command.ping`. Config names a plugin by its bare
 name (`plugin: ping`), since the section says which kind it is, or by its full ID
 (`plugin: command.ping`).
 
 An identity plugin is written the same way as the command plugin below: implement
-`plugin.Identifier` (`GetUser`) and register it with `plugin.IdentityPlugin`.
+`plugin.Identifier` (`Identify`) and register it with `plugin.IdentityPlugin`.
 
 An rbac plugin checks the queries that commands such as `trino` run, not calls to heimdall's API.
 Implement `plugin.AccessChecker` (`HasAccess`) and register it with `plugin.RBACPlugin`. Each
@@ -33,6 +34,24 @@ clusters:
     rbac:
       - name: lake
         on_deny: block        # optional: warn (the default) or block
+```
+
+An api plugin implements `plugin.Extension` (`Handler(host)`) and registers with `plugin.APIPlugin`.
+Heimdall calls `Handler` once at startup, after building the store, and mounts the handler at the
+entry's `path`; a path that ends in `/` mounts the whole subtree. `host` gives the plugin the store
+(`host.Store`, and `host.Store.DB()` for a SQL store's `*sql.DB`), the request's caller
+(`host.Caller(r)`) and whether a caller is an admin (`host.IsAdmin`). Heimdall's rules apply before
+the handler sees a request: the identity plugin identifies the caller, anonymous callers may only
+`GET` and `HEAD`, the body is limited and every request is measured. A path that conflicts with a
+built-in route or another entry fails `heimdall validate`. Api plugins run in heimdall's process,
+with its access to the store: install only ones you trust.
+
+```yaml
+api:
+  - name: health
+    path: /health
+    plugin: health            # or api.health
+    context: { ... }          # the plugin's settings
 ```
 
 A command plugin that runs queries checks them with `c.CheckQuery(ctx, user, query)` on the job's
@@ -108,12 +127,13 @@ import (
 )
 
 func main() {
-	heimdall.Main(append(plugins.Public(), plugins.PostgresStore, echo.Plugin)...)
+	heimdall.Main(append(append(plugins.Public(), plugins.API()...), plugins.PostgresStore, echo.Plugin)...)
 }
 ```
 
-`plugins.Public()` is every command and identity plugin that ships with heimdall. The store is
-separate, because a build picks exactly one: `plugins.PostgresStore`, or your own.
+`plugins.Public()` is every command, identity and rbac plugin that ships with heimdall, and
+`plugins.API()` the api plugins (`health`, `proxy`). The store is separate, because a build picks
+exactly one: `plugins.PostgresStore`, or your own.
 
 **As a `.so` file** in `plugin_directory`, or any directory under it (heimdall loads them all;
 the plugin itself says what kind it is). Build a `main` package that exports the same list:
@@ -135,3 +155,13 @@ A `.so` plugin replaces a compiled-in plugin with the same ID (heimdall logs it)
 
 The plugins that ship with heimdall live in `plugins/<kind>/<name>/` and build as `<kind>/<name>.so`,
 each exporting `Plugins` as above. A `.so` that doesn't export `Plugins` fails startup.
+
+> [!IMPORTANT]
+> **Which plugins become a `.so` is decided by directories alone.** `make go-plugins` builds one
+> `.so` for every `plugins/<kind>/<name>/` directory; there's no list or flag. What the distributed
+> binary compiles in is decided by `cmd/heimdall/heimdall.go` alone: today `store.postgres`,
+> `api.health` and `api.proxy`. Those three must therefore have **no** `plugins/<kind>/<name>/`
+> directory: one would build a second copy of the plugin, which replaces the compiled-in one at
+> startup with only a log line. That's why `plugins/api/` holds a README and no plugin directories.
+> To ship a plugin as a `.so` instead, give it a directory and take it out of `heimdall.Main`;
+> to compile one in, do the reverse.

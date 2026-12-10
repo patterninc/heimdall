@@ -61,3 +61,22 @@ func TestPostgresStore(t *testing.T) {
 		}
 	}
 }
+
+// The api plugins ship compiled in, not as .so files: API lists them, Public doesn't.
+func TestAPI(t *testing.T) {
+	var got []string
+	for _, p := range API() {
+		if p.Kind() != plugin.KindAPI {
+			t.Errorf("API() includes %s, which isn't an api plugin", p.ID())
+		}
+		got = append(got, p.ID())
+	}
+	if want := []string{`api.health`, `api.proxy`}; !slices.Equal(got, want) {
+		t.Errorf("API() = %v, want %v", got, want)
+	}
+	for _, p := range Public() {
+		if p.Kind() == plugin.KindAPI {
+			t.Errorf("Public() includes the api plugin %s", p.ID())
+		}
+	}
+}
