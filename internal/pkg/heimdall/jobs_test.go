@@ -2,15 +2,20 @@ package heimdall
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
+	"os"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"testing"
 
+	"github.com/babourine/x/pkg/build"
 	"github.com/babourine/x/pkg/set"
 
+	"github.com/patterninc/heimdall/internal/pkg/janitor"
 	heimdallContext "github.com/patterninc/heimdall/pkg/context"
 	"github.com/patterninc/heimdall/pkg/object"
 	"github.com/patterninc/heimdall/pkg/object/cluster"
@@ -288,21 +293,124 @@ func TestSubmitAsyncJobRecordsIt(t *testing.T) {
 			h.Commands[`c1`].Tags, h.Commands[`c1`].ClusterTags = tags(`type:shell`), tags(`type:local`)
 			h.Clusters[`cl1`].Tags = tags(`type:local`)
 
-			j := &job.Job{
-				Object:          object.Object{Name: `j`, Version: `1`, User: `alice`, Context: &heimdallContext.Context{}},
+			req := &submitJobRequest{
+				Name: `j`, Version: `1`, User: `alice`, Context: &heimdallContext.Context{},
 				CommandCriteria: tags(`type:shell`),
 				ClusterCriteria: tags(`type:local`),
 			}
-			got, err := h.submitJob(context.Background(), j)
+			got, err := h.submitJob(context.Background(), req)
 			if !errors.Is(err, storeErr) {
 				t.Fatalf("got error %v, want %v", err, storeErr)
 			}
-			if i := jobs.insert; i.job != j || i.commandID != `c1` || i.clusterID != `cl1` {
-				t.Errorf("inserted %p on %s/%s, want %p on c1/cl1", i.job, i.commandID, i.clusterID, j)
+			i := jobs.insert
+			if i.job == nil || i.job.Name != `j` || i.commandID != `c1` || i.clusterID != `cl1` {
+				t.Fatalf("inserted %+v on %s/%s, want job j on c1/cl1", i.job, i.commandID, i.clusterID)
 			}
-			if storeErr == nil && (got != j || j.IsSync) {
-				t.Errorf("returned %v (sync %v), want the async job", got, j.IsSync)
+			if storeErr == nil && (got != i.job || i.job.IsSync) {
+				t.Errorf("returned %v (sync %v), want the recorded async job", got, i.job.IsSync)
 			}
+		})
+	}
+
+}
+
+// TestSubmitJobTakesOnlyClientFields: a submit body sets the fields a client owns, and nothing the
+// server owns. A client that sends status SUCCEEDED, timestamps, a result or attributes gets a NEW
+// job with a server-issued id, as if it hadn't sent them.
+func TestSubmitJobTakesOnlyClientFields(t *testing.T) {
+
+	h, jobs := newFakeJobs()
+	h.Commands = map[string]*command.Command{`c1`: newCommand(`c1`, status.Active, `alice`, `shell`)}
+	h.Clusters = map[string]*cluster.Cluster{`cl1`: newCluster(`cl1`, status.Active, `alice`)}
+	h.Commands[`c1`].Tags, h.Commands[`c1`].ClusterTags = tags(`type:shell`), tags(`type:local`)
+	h.Clusters[`cl1`].Tags = tags(`type:local`)
+
+	body := `{
+		"name": "j", "version": "2", "description": "d", "user": "alice",
+		"tags": ["team:data"], "context": {"query": "select 1"},
+		"command_criteria": ["type:shell"], "cluster_criteria": ["type:local"], "store_result_sync": true,
+		"id": "mine", "status": 6, "created_at": 1, "updated_at": 2, "error": "e", "is_sync": true,
+		"command_id": "other", "cluster_id": "other", "canceled_by": "bob",
+		"job_attributes": {"k": {"kind": "x", "value": "v"}}, "result": {"columns": []}
+	}`
+	var req submitJobRequest
+	if err := json.Unmarshal([]byte(body), &req); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.submitJob(context.Background(), &req); err != nil {
+		t.Fatal(err)
+	}
+
+	j := jobs.insert.job
+	if j == nil {
+		t.Fatal("no job recorded")
+	}
+	if j.Name != `j` || j.Version != `2` || j.Description != `d` || j.User != `alice` || !j.StoreResultSync ||
+		!j.Tags.Has(`team:data`) || (*j.Context)[`query`] != `select 1` ||
+		!j.CommandCriteria.Has(`type:shell`) || !j.ClusterCriteria.Has(`type:local`) {
+		t.Errorf("client fields not taken: %+v", j)
+	}
+	if j.ID == `mine` || j.Status != jobStatus.New || j.CreatedAt != 0 || j.UpdatedAt != 0 || j.Error != `` ||
+		j.IsSync || j.CommandID != `` || j.ClusterID != `` || j.CanceledBy != `` || j.JobAttributes != nil || j.Result != nil {
+		t.Errorf("server fields taken from the body: %+v", j)
+	}
+
+}
+
+// okHandler is a command plugin whose job always succeeds.
+type okHandler struct{ fakeHandler }
+
+func (okHandler) Execute(context.Context, *plugin.Runtime, *job.Job, *cluster.Cluster) error {
+	return nil
+}
+
+// TestSubmitSyncJobRecordsItBeforeReturning: a sync job is in the store when submit returns, so its
+// id can be looked up straight away, and a record that can't be written reaches the caller.
+func TestSubmitSyncJobRecordsItBeforeReturning(t *testing.T) {
+
+	boom := errors.New(`boom`)
+
+	for _, storeErr := range []error{nil, boom} {
+		t.Run(fmt.Sprint(storeErr), func(t *testing.T) {
+			dir := t.TempDir()
+			h, jobs := newFakeJobs()
+			jobs.err = storeErr
+			h.Build = &build.Build{}
+			h.Janitor = &janitor.Janitor{}
+			h.JobsDirectory = filepath.Join(dir, `jobs`)
+			h.ArchiveDirectory = filepath.Join(dir, `archive`)
+			h.ResultDirectory = filepath.Join(dir, `result`)
+			h.Commands = map[string]*command.Command{`c1`: newCommand(`c1`, status.Active, `alice`, `shell`)}
+			h.Clusters = map[string]*cluster.Cluster{`cl1`: newCluster(`cl1`, status.Active, `alice`)}
+			h.Commands[`c1`].IsSync = true
+			h.Commands[`c1`].Tags, h.Commands[`c1`].ClusterTags = tags(`type:shell`), tags(`type:local`)
+			h.Clusters[`cl1`].Tags = tags(`type:local`)
+			h.commandHandlers = map[string]plugin.Handler{`c1`: okHandler{}}
+
+			req := &submitJobRequest{
+				Name: `j`, Version: `1`, User: `alice`, Context: &heimdallContext.Context{},
+				CommandCriteria: tags(`type:shell`), ClusterCriteria: tags(`type:local`),
+				StoreResultSync: true, // store results before returning, so nothing outlives the test
+			}
+			got, err := h.submitJob(context.Background(), req)
+
+			i := jobs.insert
+			if i.job == nil || got != i.job || i.commandID != `c1` || i.clusterID != `cl1` {
+				t.Fatalf("submit returned %v with %+v recorded on %s/%s, want the returned job recorded on c1/cl1",
+					got, i.job, i.commandID, i.clusterID)
+			}
+			if !errors.Is(err, storeErr) {
+				t.Errorf("got error %v, want %v", err, storeErr)
+			}
+			if !i.job.IsSync || i.job.Status != jobStatus.Succeeded {
+				t.Errorf("recorded sync %v status %v, want a sync SUCCEEDED job", i.job.IsSync, i.job.Status)
+			}
+
+			// runtime.Close archives the working directory in the background, then removes it
+			waitUntil(t, func() bool {
+				_, err := os.Stat(filepath.Join(h.JobsDirectory, i.job.ID))
+				return os.IsNotExist(err)
+			})
 		})
 	}
 

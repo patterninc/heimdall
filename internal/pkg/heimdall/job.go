@@ -19,6 +19,8 @@ import (
 	"github.com/babourine/x/pkg/telemetry"
 
 	"github.com/patterninc/heimdall/internal/pkg/aws"
+	heimdallContext "github.com/patterninc/heimdall/pkg/context"
+	"github.com/patterninc/heimdall/pkg/object"
 	"github.com/patterninc/heimdall/pkg/object/cluster"
 	"github.com/patterninc/heimdall/pkg/object/command"
 	"github.com/patterninc/heimdall/pkg/object/job"
@@ -86,7 +88,40 @@ type attributeTemplateData struct {
 	Cluster map[string]any
 }
 
-func (h *Heimdall) submitJob(ctx context.Context, j *job.Job) (any, error) {
+// submitJobRequest holds what a client may set on a new job. Everything else on job.Job (id,
+// status, timestamps, result, attributes) belongs to the server, so a body that sets it has no
+// effect. User is the caller, which applyQuery writes over whatever the body says.
+type submitJobRequest struct {
+	Name            string                   `json:"name"`
+	Version         string                   `json:"version"`
+	Description     string                   `json:"description"`
+	User            string                   `json:"user"`
+	Tags            *set.Set[string]         `json:"tags"`
+	Context         *heimdallContext.Context `json:"context"`
+	CommandCriteria *set.Set[string]         `json:"command_criteria"`
+	ClusterCriteria *set.Set[string]         `json:"cluster_criteria"`
+	StoreResultSync bool                     `json:"store_result_sync"`
+}
+
+func (r *submitJobRequest) job() *job.Job {
+	return &job.Job{
+		Object: object.Object{
+			Name:        r.Name,
+			Version:     r.Version,
+			Description: r.Description,
+			User:        r.User,
+			Tags:        r.Tags,
+			Context:     r.Context,
+		},
+		CommandCriteria: r.CommandCriteria,
+		ClusterCriteria: r.ClusterCriteria,
+		StoreResultSync: r.StoreResultSync,
+	}
+}
+
+func (h *Heimdall) submitJob(ctx context.Context, req *submitJobRequest) (any, error) {
+
+	j := req.job()
 
 	// routing criteria are mandatory: an empty set would match any command or cluster
 	if err := j.ValidateRouting(); err != nil {
@@ -121,9 +156,12 @@ func (h *Heimdall) submitJob(ctx context.Context, j *job.Job) (any, error) {
 	// let's run the job
 	err = h.runJob(ctx, j, command, cluster, false)
 
-	// before we process the error, we'll make the best effort to record this job in the database;
-	// the record outlives the request, so a client that hangs up mustn't cancel it
-	go h.Store.Jobs.Insert(context.WithoutCancel(ctx), j, command.ID, cluster.ID)
+	// record it before answering, so the id we return can be looked up straight away, and a record
+	// that can't be written is an error rather than a job with no history; the record outlives the
+	// request, so a client that hangs up mustn't cancel it
+	if insertErr := h.Store.Jobs.Insert(context.WithoutCancel(ctx), j, command.ID, cluster.ID); insertErr != nil {
+		return j, errors.Join(err, fmt.Errorf("record sync job: %w", insertErr))
+	}
 
 	return j, err
 

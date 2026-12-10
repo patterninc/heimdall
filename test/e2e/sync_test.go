@@ -1,6 +1,7 @@
 package e2e
 
 import (
+	"net/http"
 	"testing"
 )
 
@@ -13,8 +14,8 @@ func TestSyncJob(t *testing.T) {
 		t.Fatalf("sync submit returned status %s (%s), want SUCCEEDED", done.Status, done.Error)
 	}
 
-	// the sync path records the job in the background, so give the insert a moment
-	data := c.getWithRetry(t, `/job/`+done.ID)
+	// the job is recorded before submit returns, so it can be read straight away
+	data := c.mustDo(t, http.MethodGet, `/job/`+done.ID, nil, http.StatusOK)
 	if j := decode[jobResponse](t, data); j.Status != `SUCCEEDED` || j.User != testUser {
 		t.Errorf("GET /job/%s = %+v, want status SUCCEEDED, user %s", done.ID, j, testUser)
 	}
