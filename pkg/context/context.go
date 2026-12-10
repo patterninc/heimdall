@@ -4,17 +4,35 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"sync"
+	"sync/atomic"
 )
 
 const redactedValue = `REDACTED`
 
-// sensitiveKeys are context field names whose values must never leave the
-// process via JSON APIs or YAML output (heimdall print). Matching is
-// case-insensitive. Values are retained in-memory and when persisting via String().
-var sensitiveKeys = map[string]struct{}{
-	`password`:    {},
-	`private_key`: {},
-	`token`:       {},
+// defaultSensitiveKeys are context field names whose values must never leave the process via JSON
+// APIs or YAML output (heimdall print). Matching is case-insensitive. Values are retained in-memory
+// and when persisting via String().
+var defaultSensitiveKeys = []string{`password`, `private_key`, `secret`, `token`}
+
+// sensitiveSuffixes redact a key that ends in one of them (`db_password`, `api_key`), so common
+// secret names are hidden without listing each one in sensitive_context_keys.
+var sensitiveSuffixes = []string{`_password`, `_token`, `_secret`, `_key`}
+
+// sensitiveKeys is the set of exact names. Readers (every API response) load it without a lock;
+// AddSensitiveKeys replaces it with an extended copy, under addSensitiveKeysMu so two adds can't
+// drop each other's keys.
+var (
+	sensitiveKeys      atomic.Pointer[map[string]struct{}]
+	addSensitiveKeysMu sync.Mutex
+)
+
+func init() {
+	keys := make(map[string]struct{}, len(defaultSensitiveKeys))
+	for _, key := range defaultSensitiveKeys {
+		keys[key] = struct{}{}
+	}
+	sensitiveKeys.Store(&keys)
 }
 
 type Context map[string]any
@@ -53,13 +71,23 @@ func marshalRaw(v any) ([]byte, error) {
 
 // AddSensitiveKeys registers additional context keys that should be redacted
 // from JSON responses. Keys are matched case-insensitively.
+// It's safe to call while responses are being written.
 func AddSensitiveKeys(keys []string) {
+	addSensitiveKeysMu.Lock()
+	defer addSensitiveKeysMu.Unlock()
+
+	current := *sensitiveKeys.Load()
+	extended := make(map[string]struct{}, len(current)+len(keys))
+	for key := range current {
+		extended[key] = struct{}{}
+	}
 	for _, key := range keys {
 		key = strings.ToLower(strings.TrimSpace(key))
 		if key != `` {
-			sensitiveKeys[key] = struct{}{}
+			extended[key] = struct{}{}
 		}
 	}
+	sensitiveKeys.Store(&extended)
 }
 
 // UnmarshalYAML turns every key into a string, at any depth. YAML allows keys that aren't strings
@@ -188,8 +216,16 @@ func (c *Context) String() string {
 }
 
 func isSensitiveKey(key string) bool {
-	_, ok := sensitiveKeys[strings.ToLower(key)]
-	return ok
+	key = strings.ToLower(key)
+	if _, ok := (*sensitiveKeys.Load())[key]; ok {
+		return true
+	}
+	for _, suffix := range sensitiveSuffixes {
+		if strings.HasSuffix(key, suffix) {
+			return true
+		}
+	}
+	return false
 }
 
 func redactMap(m map[string]any) map[string]any {
