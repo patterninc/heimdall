@@ -36,6 +36,33 @@ commands:
       - type:ping
     cluster_tags:
       - type:localhost
+  # e2e fixture (test/e2e): async, runs `sleep <job context arguments>` so tests can cancel it
+  - name: sleep-0.0.1
+    status: active
+    plugin: shell
+    version: 0.0.1
+    description: Sleep for N seconds (job context arguments); e2e fixture for cancel
+    context:
+      command:
+        - sleep
+    tags:
+      - type:sleep
+    cluster_tags:
+      - type:localhost
+  # e2e fixture (test/e2e): sync, runs `echo <job context arguments>` inside the request
+  - name: echo-sync-0.0.1
+    status: active
+    plugin: shell
+    version: 0.0.1
+    is_sync: true
+    description: Echo job context arguments synchronously; e2e fixture for sync jobs
+    context:
+      command:
+        - echo
+    tags:
+      - type:echo-sync
+    cluster_tags:
+      - type:localhost
 
 # supported clusters
 clusters:

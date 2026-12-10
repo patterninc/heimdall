@@ -1,0 +1,145 @@
+package heimdall
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+
+	"github.com/gorilla/mux"
+
+	"github.com/patterninc/heimdall/pkg/object/job"
+)
+
+// queryPayload stands in for the request types payloadHandler decodes into.
+type queryPayload struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	User string `json:"user"`
+	Keep string `json:"keep"`
+}
+
+// newQueryRequest builds a request as the router hands it to applyQuery: path vars set by mux,
+// and the caller (if any) put on the context by the auth middleware.
+func newQueryRequest(method, target string, vars map[string]string, user string) *http.Request {
+	r := httptest.NewRequest(method, target, nil)
+	if vars == nil {
+		vars = map[string]string{}
+	}
+	r = mux.SetURLVars(r, vars)
+	if user != `` {
+		r = r.WithContext(context.WithValue(r.Context(), userNameKey, user))
+	}
+	return r
+}
+
+func TestApplyQuery(t *testing.T) {
+	tests := []struct {
+		name    string
+		method  string
+		target  string
+		vars    map[string]string
+		user    string
+		body    queryPayload // what the JSON body already decoded to
+		want    queryPayload
+		wantErr error
+	}{
+		{
+			name:   `path vars land in the payload`,
+			method: http.MethodGet, target: `/api/v1/command/a`,
+			vars: map[string]string{`id`: `a`},
+			want: queryPayload{ID: `a`},
+		},
+		{
+			name:   `query lands in the payload`,
+			method: http.MethodGet, target: `/api/v1/jobs?name=j1`,
+			want: queryPayload{Name: `j1`},
+		},
+		{
+			name:   `fields not in vars or query survive`,
+			method: http.MethodPut, target: `/api/v1/command/a`,
+			vars: map[string]string{`id`: `a`}, user: testUser,
+			body: queryPayload{Keep: `from body`},
+			want: queryPayload{ID: `a`, User: testUser, Keep: `from body`},
+		},
+		{
+			name:   `user comes from auth, not the body`,
+			method: http.MethodPost, target: `/api/v1/job`,
+			user: testUser,
+			body: queryPayload{User: `mallory@heimdall`},
+			want: queryPayload{User: testUser},
+		},
+		{
+			name:   `user comes from auth, not the query`,
+			method: http.MethodPost, target: `/api/v1/job?user=mallory@heimdall`,
+			user: testUser,
+			want: queryPayload{User: testUser},
+		},
+		{
+			name:   `writes ignore the query, keep the body`,
+			method: http.MethodPut, target: `/api/v1/command/a?id=b&name=from-query`,
+			vars: map[string]string{`id`: `a`}, user: testUser,
+			body: queryPayload{Name: `from body`},
+			want: queryPayload{ID: `a`, Name: `from body`, User: testUser},
+		},
+		{
+			name:   `path wins over the query on reads`,
+			method: http.MethodGet, target: `/api/v1/command/a?id=b&name=n1`,
+			vars: map[string]string{`id`: `a`},
+			want: queryPayload{ID: `a`, Name: `n1`},
+		},
+		{
+			name:   `read without a caller`,
+			method: http.MethodGet, target: `/api/v1/jobs`,
+			body: queryPayload{User: `mallory@heimdall`},
+			want: queryPayload{User: ``},
+		},
+		{
+			name:   `write without a caller`,
+			method: http.MethodPost, target: `/api/v1/job`,
+			wantErr: ErrNoCaller,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := tt.body
+			err := applyQuery(&got, newQueryRequest(tt.method, tt.target, tt.vars, tt.user))
+			if !errors.Is(err, tt.wantErr) {
+				t.Fatalf("err = %v, want %v", err, tt.wantErr)
+			}
+			if tt.wantErr == nil && got != tt.want {
+				t.Errorf("payload = %+v, want %+v", got, tt.want)
+			}
+		})
+	}
+}
+
+// The path always names the object. The query used to be applied on top of the path vars, so
+// GET /api/v1/job/a?id=b read job b, and anything trusting the path (access logs, a proxy rule,
+// per-object authorization) saw one object while another was used.
+func TestPathVariablesWinOverQuery(t *testing.T) {
+	var got queryPayload
+	r := newQueryRequest(http.MethodGet, `/api/v1/job/a?id=b`, map[string]string{`id`: `a`}, testUser)
+	if err := applyQuery(&got, r); err != nil {
+		t.Fatalf("applyQuery: %v", err)
+	}
+	if got.ID != `a` {
+		t.Errorf("GET /job/a?id=b targets %q, want a", got.ID)
+	}
+}
+
+// Writes take their fields from the JSON body, the path and the caller, never the query: any field
+// used to be settable through the URL (POST /api/v1/job?canceled_by=x&error=y stored both, and
+// PUT /api/v1/command/a?id=b wrote command b).
+func TestWritesIgnoreQueryParameters(t *testing.T) {
+	var got job.Job
+	r := newQueryRequest(http.MethodPost, `/api/v1/job?canceled_by=mallory&error=fake`, nil, testUser)
+	if err := applyQuery(&got, r); err != nil {
+		t.Fatalf("applyQuery: %v", err)
+	}
+	if got.CanceledBy != `` || got.Error != `` {
+		t.Errorf("POST /job?canceled_by=mallory&error=fake set canceled_by=%q error=%q, want both empty", got.CanceledBy, got.Error)
+	}
+}
