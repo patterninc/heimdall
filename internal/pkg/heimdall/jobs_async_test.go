@@ -109,6 +109,28 @@ func TestRunAsyncJobNotRunnable(t *testing.T) {
 
 }
 
+// An agent that lost its claim before starting the job (the janitor took it, or released it to
+// another agent) neither runs it nor finishes it: the job's outcome belongs to its new holder.
+func TestRunAsyncJobLeaseLost(t *testing.T) {
+
+	h, jobs := newFakeJobs()
+	h.agentName = `agent-1`
+	jobs.runErr = fmt.Errorf("set job 1 running: %w", plugin.ErrLeaseLost)
+	h.Commands = command.Commands{`c1`: newCommand(`c1`, status.Active, `alice`, `shell`)}
+	j := &job.Job{Object: object.Object{ID: `j1`}, CommandID: `c1`, ClusterID: `cl1`, Status: jobStatus.Accepted}
+
+	if err := h.runAsyncJob(context.Background(), j); err != nil {
+		t.Errorf("error %v, want none: the job is someone else's now", err)
+	}
+	if want := []string{`SetRunning`}; !reflect.DeepEqual(jobs.calls, want) {
+		t.Errorf("store calls %v, want %v: no Finish", jobs.calls, want)
+	}
+	if jobs.runAgent != `agent-1` {
+		t.Errorf("SetRunning for agent %q, want agent-1", jobs.runAgent)
+	}
+
+}
+
 // A job whose runtime can't be set up fails, with the reason, instead of keeping the status it had:
 // an async job is taken off the queue after runJob, and a sync job is recorded.
 func TestRunJobFailsWhenItCantStart(t *testing.T) {

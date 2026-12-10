@@ -89,9 +89,9 @@ func (q *queueChecked) Claim(ctx context.Context, agent string, limit int) ([]*j
 	return q.JobStore.Claim(ctx, agent, limit)
 }
 
-func (q *queueChecked) SetRunning(ctx context.Context, j *job.Job) error {
+func (q *queueChecked) SetRunning(ctx context.Context, agent string, j *job.Job) error {
 	defer q.check(`SetRunning`)
-	return q.JobStore.SetRunning(ctx, j)
+	return q.JobStore.SetRunning(ctx, agent, j)
 }
 
 func (q *queueChecked) Finish(ctx context.Context, agent string, j *job.Job) error {
@@ -199,7 +199,7 @@ func queueOps() []queueOp {
 		}
 	}
 	ops := []queueOp{
-		{`SetRunning`, func(f *jobFixture, j *job.Job) error { return f.jobs.SetRunning(ctx, j) }},
+		{`SetRunning`, func(f *jobFixture, j *job.Job) error { return f.jobs.SetRunning(ctx, `agent-a`, j) }},
 		{`Cancel`, func(f *jobFixture, j *job.Job) error { _, err := f.jobs.Cancel(ctx, j.ID, `bob`); return err }},
 		{`Claim`, func(f *jobFixture, j *job.Job) error { _, err := f.jobs.Claim(ctx, `agent-b`, 10_000); return err }},
 		{`Keepalive`, func(f *jobFixture, j *job.Job) error { return f.jobs.Keepalive(ctx, j.SystemID, `agent-a`) }},
@@ -291,7 +291,7 @@ func (st *suite) testJobEndedByJanitor(t *testing.T) {
 
 	t.Run(`SetRunning`, func(t *testing.T) {
 		j := ended(t, jobStatus.Accepted)
-		if err := f.jobs.SetRunning(ctx, j); !errors.Is(err, plugin.ErrJobNotRunnable) {
+		if err := f.jobs.SetRunning(ctx, `agent-a`, j); !errors.Is(err, plugin.ErrJobNotRunnable) {
 			t.Errorf("SetRunning: %v, want ErrJobNotRunnable", err)
 		}
 		if got := f.get(t, j.ID).Status; got != jobStatus.Failed {
@@ -323,7 +323,7 @@ func (st *suite) testJobCanceledBeforeRunning(t *testing.T) {
 		t.Fatalf("Cancel: %v, %v", ok, err)
 	}
 
-	if err := f.jobs.SetRunning(ctx, j); !errors.Is(err, plugin.ErrJobNotRunnable) {
+	if err := f.jobs.SetRunning(ctx, `agent-a`, j); !errors.Is(err, plugin.ErrJobNotRunnable) {
 		t.Errorf("SetRunning: %v, want ErrJobNotRunnable", err)
 	}
 	if got := f.get(t, j.ID).Status; got != jobStatus.Canceling {
