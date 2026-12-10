@@ -58,3 +58,11 @@ func TestListJobs(t *testing.T) {
 		}
 	})
 }
+
+// A malformed /jobs cursor returns 400. It used to return 500: a stale or hand-edited cursor is the
+// client's mistake, and as a server error it hid real ones and pointed the client at the wrong fix.
+func TestBadCursorReturns400(t *testing.T) {
+	c := newClient(t)
+
+	c.mustDo(t, http.MethodGet, `/jobs?cursor=not-a-cursor`, nil, http.StatusBadRequest)
+}

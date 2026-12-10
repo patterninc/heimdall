@@ -92,6 +92,10 @@ var (
 
 func (h *Heimdall) submitCommand(ctx context.Context, c *command.Command) (any, error) {
 
+	if err := c.ValidateRouting(); err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrBadRequest, err)
+	}
+
 	if err := h.commandUpsert(c); err != nil {
 		return nil, err
 	}

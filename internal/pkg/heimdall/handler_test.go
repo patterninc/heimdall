@@ -3,6 +3,7 @@ package heimdall
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -141,5 +142,40 @@ func TestWritesIgnoreQueryParameters(t *testing.T) {
 	}
 	if got.CanceledBy != `` || got.Error != `` {
 		t.Errorf("POST /job?canceled_by=mallory&error=fake set canceled_by=%q error=%q, want both empty", got.CanceledBy, got.Error)
+	}
+}
+
+// statusForError maps each error to the status a client should act on; only errors the client
+// can't fix are 500s. Errors keep their status when wrapped with context.
+func TestStatusForError(t *testing.T) {
+	tests := []struct {
+		err  error
+		want int
+	}{
+		{ErrBadRequest, http.StatusBadRequest},
+		{ErrInvalidCursor, http.StatusBadRequest},
+		{ErrCommandClusterPairNotFound, http.StatusBadRequest},
+		{ErrHealthCheckDisabled, http.StatusBadRequest},
+		{ErrNoCaller, http.StatusUnauthorized},
+		{ErrCallerNotAllowed, http.StatusForbidden},
+		{ErrUnknownEndpoint, http.StatusNotFound},
+		{ErrUnknownJobID, http.StatusNotFound},
+		{ErrUnknownCommandID, http.StatusNotFound},
+		{ErrUnknownClusterID, http.StatusNotFound},
+		{ErrFileNotFound, http.StatusNotFound},
+		{ErrResultNotReady, http.StatusNotFound},
+		{ErrJobCancelFailed, http.StatusConflict},
+		{&http.MaxBytesError{Limit: 1}, http.StatusRequestEntityTooLarge},
+		{errors.New(`database is down`), http.StatusInternalServerError},
+	}
+	for _, tt := range tests {
+		t.Run(tt.err.Error(), func(t *testing.T) {
+			if got := statusForError(tt.err); got != tt.want {
+				t.Errorf("statusForError(%v) = %d, want %d", tt.err, got, tt.want)
+			}
+			if got := statusForError(fmt.Errorf("context: %w", tt.err)); got != tt.want {
+				t.Errorf("wrapped: statusForError = %d, want %d", got, tt.want)
+			}
+		})
 	}
 }

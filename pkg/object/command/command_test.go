@@ -1,15 +1,17 @@
 package command
 
 import (
+	"errors"
 	"testing"
 
 	"github.com/babourine/x/pkg/set"
+
+	"github.com/patterninc/heimdall/pkg/object"
 )
 
 func newCommand(t *testing.T, patterns ...string) *Command {
 	t.Helper()
-	c := &Command{}
-	c.Name = `cmd-0.0.1`
+	c := routedCommand()
 	if patterns != nil {
 		c.AllowedCallers = set.New(patterns)
 	}
@@ -81,11 +83,44 @@ func TestIsCallerAllowed(t *testing.T) {
 func TestInitRejectsBadPatterns(t *testing.T) {
 	for name, pattern := range map[string]string{`empty`: ``, `blank`: `   `, `invalid regex`: `alice(`} {
 		t.Run(name, func(t *testing.T) {
-			c := &Command{AllowedCallers: set.New([]string{`ok`, pattern})}
-			c.Name = `cmd-0.0.1`
+			c := routedCommand()
+			c.AllowedCallers = set.New([]string{`ok`, pattern})
 			if err := c.Init(); err == nil {
 				t.Errorf("Init with allowed_callers %q: no error", pattern)
 			}
 		})
+	}
+}
+
+// routedCommand is a command with the routing tags Init requires.
+func routedCommand() *Command {
+	c := &Command{ClusterTags: set.New([]string{`type:local`})}
+	c.Name, c.Tags = `cmd-0.0.1`, set.New([]string{`type:test`})
+	return c
+}
+
+// Init rejects a command without tags or cluster_tags, so a bad config fails at startup.
+func TestInitRequiresRoutingTags(t *testing.T) {
+	tests := []struct {
+		name  string
+		setup func(c *Command)
+	}{
+		{`missing tags`, func(c *Command) { c.Tags = nil }},
+		{`empty tags`, func(c *Command) { c.Tags = set.New([]string{}) }},
+		{`missing cluster_tags`, func(c *Command) { c.ClusterTags = nil }},
+		{`empty cluster_tags`, func(c *Command) { c.ClusterTags = set.New([]string{}) }},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c := routedCommand()
+			tt.setup(c)
+			if err := c.Init(); !errors.Is(err, object.ErrRoutingTagsRequired) {
+				t.Errorf("Init: got error %v, want %v", err, object.ErrRoutingTagsRequired)
+			}
+		})
+	}
+
+	if err := routedCommand().Init(); err != nil {
+		t.Errorf("Init with tags and cluster_tags: %v", err)
 	}
 }

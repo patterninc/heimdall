@@ -80,6 +80,10 @@ var (
 
 func (h *Heimdall) submitCluster(ctx context.Context, c *cluster.Cluster) (any, error) {
 
+	if err := c.ValidateRouting(); err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrBadRequest, err)
+	}
+
 	if err := h.clusterUpsert(c); err != nil {
 		return nil, err
 	}

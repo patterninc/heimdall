@@ -2,15 +2,13 @@ package janitor
 
 import (
 	"fmt"
-	"os"
 	"testing"
 
 	"github.com/patterninc/heimdall/internal/pkg/database"
 	jobStatus "github.com/patterninc/heimdall/pkg/object/job/status"
 	"github.com/patterninc/heimdall/pkg/plugin"
+	"github.com/patterninc/heimdall/test/pkg/testdb"
 )
-
-const testDatabaseEnvVar = `HEIMDALL_TEST_DATABASE`
 
 // lease states of a job's active_jobs row
 const (
@@ -21,15 +19,10 @@ const (
 )
 
 // TestStaleJobs runs the janitor's query, split, release and update steps until nothing is left to act on,
-// inside a transaction that is rolled back. It needs a Postgres with the heimdall schema in HEIMDALL_TEST_DATABASE.
+// inside a transaction that is rolled back. It runs under `make test-integration` (see testdb).
 func TestStaleJobs(t *testing.T) {
 
-	connectionString := os.Getenv(testDatabaseEnvVar)
-	if connectionString == `` {
-		t.Skipf("%s is not set", testDatabaseEnvVar)
-	}
-
-	sess, err := (&database.Database{ConnectionString: connectionString}).NewSession(true)
+	sess, err := testdb.Open(t).NewSession(true)
 	if err != nil {
 		t.Fatal(err)
 	}

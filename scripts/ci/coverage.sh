@@ -6,8 +6,8 @@
 #   coverage.sh baseline <profile> <exclude-regex> <baseline>  write current total to baseline
 #
 # Statement coverage is computed straight from the profile (block = file:pos numStmts count),
-# so packages with tests are weighted by size, and generated code matching <exclude-regex>
-# is left out so it doesn't drown the numbers.
+# so packages with tests are weighted by size. Code matching <exclude-regex> (generated code,
+# test-only helpers) is left out so the numbers measure prod code.
 set -euo pipefail
 
 mode="${1:?mode}"
@@ -62,7 +62,7 @@ case "${mode}" in
       echo "| \`${p}\` | ${c} | ${t} | $(pct "${c}" "${t}")% |"
     done
     read -r _ c t < <(stats | grep '^TOTAL ')
-    echo "| **Total** (excluding generated code) | ${c} | ${t} | **$(pct "${c}" "${t}")%** |"
+    echo "| **Total** (prod code; generated and test-only code excluded) | ${c} | ${t} | **$(pct "${c}" "${t}")%** |"
     ;;
 
   check)

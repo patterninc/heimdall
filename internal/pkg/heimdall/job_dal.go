@@ -57,7 +57,7 @@ var queryJobStatusesSelect string
 
 var (
 	ErrUnknownJobID    = fmt.Errorf(`unknown job_id`)
-	ErrInvalidCursor   = fmt.Errorf(`invalid pagination cursor`)
+	ErrInvalidCursor   = fmt.Errorf(`%w: invalid pagination cursor`, ErrBadRequest)
 	insertJobMethod    = telemetry.NewMethod("db_connection", "insert_job")
 	getJobMethod       = telemetry.NewMethod("db_connection", "get_job")
 	getJobsMethod      = telemetry.NewMethod("db_connection", "get_jobs")

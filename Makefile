@@ -40,8 +40,8 @@ GO_TEST_FLAGS ?= -race
 STATICCHECK_VERSION ?= 2026.2.2
 # ANTLR-generated parser (regenerated from the grammar, never edited by hand)
 GENERATED_PKG := internal/pkg/sql/parser/trino/grammar
-# Generated code excluded from the coverage summary and ratchet
-COVER_EXCLUDE ?= /$(GENERATED_PKG)/
+# Excluded from the coverage summary and ratchet: generated code, and test-only code under test/
+COVER_EXCLUDE ?= /$(GENERATED_PKG)/|/heimdall/test/
 COVER_BASELINE := scripts/ci/coverage-baseline.txt
 
 # Local dev: postgres in docker, heimdall from source
@@ -52,6 +52,10 @@ DEV_CONF    ?= configs/local-cli.yaml
 DB_LIST     := assets/databases/heimdall/build/heimdall.lst
 DEV_API_URL ?= http://localhost:9090
 E2E_BASE_URL ?= http://localhost:9090
+# Throwaway database for `make test-integration`, dropped and recreated on every run.
+# `override`: the name can't come from the command line, so the drop never hits the dev database.
+override TEST_DB := heimdall_test
+TEST_DB_URL := postgres://heimdall:heimdall@localhost:5433/$(TEST_DB)?sslmode=disable
 
 CMD_DIRS    := $(wildcard cmd/*)
 EXES        := $(patsubst cmd/%, $(BIN_DIR)/%, $(CMD_DIRS))
@@ -207,7 +211,7 @@ test-cover: cover
 # ==============================================================================
 ##@ Docker stack
 # ==============================================================================
-.PHONY: docker-up docker-down docker-reset docker-logs docker-ps docker-smoke test-e2e
+.PHONY: docker-up docker-down docker-reset docker-logs docker-ps docker-smoke test-e2e test-integration
 
 docker-up: ## Build and start postgres + heimdall (with UI); waits until healthy
 	$(COMPOSE) up --build -d --wait
@@ -230,6 +234,13 @@ docker-smoke: ## Smoke-test a running stack (BASE_URL to override)
 # -count=1: never cache results from a live stack; no -race: the server runs in another process
 test-e2e: ## e2e API tests against a running stack (make docker-up first; E2E_BASE_URL to override)
 	HEIMDALL_E2E_BASE_URL=$(E2E_BASE_URL) $(GO) test -count=1 -v ./test/e2e/...
+
+# Separate -c flags run outside a transaction, which drop/create database requires.
+test-integration: ## DB tests in a fresh heimdall_test database (make db-up first; PKG to narrow)
+	$(COMPOSE) exec -T $(DB_SERVICE) psql -U heimdall -d heimdall -v ON_ERROR_STOP=1 \
+		-c 'drop database if exists $(TEST_DB) with (force)' -c 'create database $(TEST_DB)'
+	@# METRICS_EMITTER=noop silences go-telemetry's console metrics; drop it with the move to babourine/x telemetry
+	HEIMDALL_TEST_DATABASE='$(TEST_DB_URL)' METRICS_EMITTER=noop $(GO) test -count=1 -race $(PKG)
 
 # ==============================================================================
 ##@ Local dev (postgres in docker, heimdall from source)

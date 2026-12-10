@@ -35,61 +35,6 @@ func TestWantSubmitJobIgnoresClientStatus(t *testing.T) {
 	}
 }
 
-// WHAT: unknown job, command and cluster ids, and job files return 404 (unknown endpoints already
-// do: TestExactRouteMatching). In internal/pkg/heimdall:
-//
-//	// handler.go statusForError
-//	case errors.Is(err, ErrUnknownJobID), errors.Is(err, ErrUnknownCommandID),
-//		errors.Is(err, ErrUnknownClusterID), errors.Is(err, ErrFileNotFound):
-//		return http.StatusNotFound
-//	// job.go getJobFile: fmt.Errorf("%w: %s", ErrFileNotFound, filename)
-//
-// WHY: all of these return 500 today. Clients and alerting can't tell "you asked for
-// something that doesn't exist" from "the server is broken", and 5xx alerts fire on typos.
-func TestWantNotFoundReturns404(t *testing.T) {
-	t.Skip("want: unknown ids and files return 404")
-	c := newClient(t)
-
-	for _, path := range []string{
-		`/job/00000000-0000-0000-0000-000000000000`,
-		`/job/00000000-0000-0000-0000-000000000000/stdout`,
-		`/job/00000000-0000-0000-0000-000000000000/no-such-file`,
-		`/command/no-such-command`,
-		`/command/no-such-command/status`,
-		`/cluster/no-such-cluster`,
-		`/cluster/no-such-cluster/status`,
-		`/cluster/no-such-cluster/health`,
-	} {
-		t.Run(pathName(path), func(t *testing.T) {
-			c.mustDo(t, http.MethodGet, path, nil, http.StatusNotFound)
-		})
-	}
-}
-
-// WHAT: cancelling a job that already finished returns 409 Conflict. In internal/pkg/heimdall:
-//
-//	// handler.go statusForError
-//	case errors.Is(err, ErrJobCancelFailed):
-//		return http.StatusConflict
-//
-// (cancelJob already returns ErrJobCancelFailed when the update matches no row; the unknown-id
-// case should become ErrUnknownJobID first, so it gets a 404 instead.)
-//
-// WHY: it returns 500 today, so a client can't tell "too late, the job already finished" from
-// "the server is broken", and a routine race shows up as a server error.
-func TestWantCancelFinishedJobConflicts(t *testing.T) {
-	t.Skip("want: cancelling a finished job returns 409")
-	c := newClient(t)
-
-	submitted := c.submitPing(t)
-	c.waitForJob(t, submitted.ID)
-
-	status, data := c.do(t, http.MethodPost, `/job/`+submitted.ID+`/cancel`, nil)
-	if status != http.StatusConflict {
-		t.Errorf("cancel of a finished job: status %d, want 409; body: %s", status, data)
-	}
-}
-
 // WHAT: only the job's owner can cancel it. The cancel update must match the user too:
 //
 //	-- queries/job/status_cancel_update.sql
@@ -112,25 +57,6 @@ func TestWantCancelOnlyByOwner(t *testing.T) {
 	if status != http.StatusForbidden {
 		t.Errorf("cancel by another user: status %d, want 403; body: %s", status, data)
 	}
-}
-
-// WHAT: a malformed /jobs cursor is a client error. In internal/pkg/heimdall:
-//
-//	// job_dal.go getJobs
-//	if err != nil {
-//		return nil, fmt.Errorf("%w: %w", ErrBadRequest, err)
-//	}
-//	// handler.go statusForError
-//	case errors.Is(err, ErrBadRequest):
-//		return http.StatusBadRequest
-//
-// WHY: it returns 500 today. A stale or hand-edited cursor is the client's mistake; reporting it
-// as a server error hides real server errors and points the client at the wrong fix.
-func TestWantBadCursorReturns400(t *testing.T) {
-	t.Skip("want: a malformed /jobs cursor returns 400")
-	c := newClient(t)
-
-	c.mustDo(t, http.MethodGet, `/jobs?cursor=not-a-cursor`, nil, http.StatusBadRequest)
 }
 
 // WHAT: a sync job is recorded before submit returns. In internal/pkg/heimdall/job.go submitJob:

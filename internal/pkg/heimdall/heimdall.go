@@ -153,7 +153,7 @@ func (h *Heimdall) Init() error {
 
 		// set defaults for missing properties
 		if err := c.Init(); err != nil {
-			return err
+			return fmt.Errorf("command %s: %w", c.ID, err)
 		}
 
 		// set command handlers
@@ -176,7 +176,7 @@ func (h *Heimdall) Init() error {
 
 		// set defaults for missing properties
 		if err := c.Init(); err != nil {
-			return err
+			return fmt.Errorf("cluster %s: %w", c.ID, err)
 		}
 
 		// set RBACs for the cluster

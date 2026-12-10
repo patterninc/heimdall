@@ -267,6 +267,9 @@ func TestClusterHealth(t *testing.T) {
 	t.Run(`health_check off`, func(t *testing.T) {
 		h := newTestHeimdall(t, testSetup{handler: fakeChecker{}, healthCheck: false})
 		rec := serve(t, h, http.MethodGet, `/api/v1/cluster/`+testClusterID+`/health`, ``)
+		if rec.Code != http.StatusBadRequest {
+			t.Errorf("status %d, want 400: the client asked for a check this cluster doesn't offer", rec.Code)
+		}
 		if msg := apiError(t, rec); !strings.Contains(msg, `not enabled`) {
 			t.Errorf("error %q, want it to say health checks are not enabled", msg)
 		}
@@ -407,23 +410,69 @@ func TestAuthPluginErrorRejected(t *testing.T) {
 	}
 }
 
-// WHAT: a request body that isn't valid JSON returns 400. In internal/pkg/heimdall/handler.go
-// payloadHandler:
-//
-//	if err := json.Unmarshal(data, &payload); err != nil {
-//		writeAPIError(w, fmt.Errorf("%w: %w", ErrBadRequest, err), nil)
-//		return
-//	}
-//	// statusForError: case errors.Is(err, ErrBadRequest): return http.StatusBadRequest
-//
-// WHY: it returns 500 today. A malformed body is the client's mistake; as a 500 it trips
-// server-error alerts and tells the client to retry something that can never work.
-func TestWantMalformedBodyReturns400(t *testing.T) {
-	t.Skip("want: malformed JSON bodies return 400")
-
+// A request body that isn't valid JSON returns 400. It used to return 500: a malformed body is the
+// client's mistake, and as a 500 it tripped server-error alerts and told the client to retry
+// something that can never work.
+func TestMalformedBodyReturns400(t *testing.T) {
 	h := newTestHeimdall(t, testSetup{auth: fakeAuth{user: testUser}})
 	if rec := serve(t, h, http.MethodPost, `/api/v1/job`, `{"name":`); rec.Code != http.StatusBadRequest {
 		t.Errorf("POST with a malformed body: status %d, want 400; body: %s", rec.Code, rec.Body)
+	}
+}
+
+// Routing tags are mandatory: a command needs tags and cluster_tags, a cluster needs tags, and a job
+// needs command_criteria and cluster_criteria. A request without one, or with an empty list, gets
+// 400 before anything is stored. Routing must be intentional: anyone who wants "any cluster" gives
+// every cluster the same tag.
+//
+// Before this check, an empty list made resolveJob match anything (every set contains the empty
+// set), then failed to store with a SQL syntax error (500; a sync job ran and was never recorded),
+// and a missing list panicked on PUT /command and PUT /cluster. The DAL's `len(tagItems) > 0`
+// guard is always true (its args hold the row id), but it can no longer see an empty set.
+func TestMissingRoutingTagsReturn400(t *testing.T) {
+
+	commandBody := func() map[string]any {
+		return map[string]any{`name`: `c`, `version`: `1`, `plugin`: `fake`, `tags`: []string{`type:x`}, `cluster_tags`: []string{`type:local`}}
+	}
+	clusterBody := func() map[string]any {
+		return map[string]any{`name`: `cl`, `version`: `1`, `tags`: []string{`type:x`}}
+	}
+	// matches the harness's command and cluster, so only the missing field stops it
+	jobBody := func() map[string]any {
+		return map[string]any{`name`: `j`, `version`: `1`, `command_criteria`: []string{`type:test`}, `cluster_criteria`: []string{`type:local`}}
+	}
+
+	tests := []struct {
+		method, path string
+		body         func() map[string]any
+		field        string
+	}{
+		{http.MethodPut, `/api/v1/command/c`, commandBody, `tags`},
+		{http.MethodPut, `/api/v1/command/c`, commandBody, `cluster_tags`},
+		{http.MethodPut, `/api/v1/cluster/cl`, clusterBody, `tags`},
+		{http.MethodPost, `/api/v1/job`, jobBody, `command_criteria`},
+		{http.MethodPost, `/api/v1/job`, jobBody, `cluster_criteria`},
+	}
+	for _, tt := range tests {
+		for _, missing := range []string{`missing`, `empty`} {
+			t.Run(tt.method+` `+tt.path+` `+missing+` `+tt.field, func(t *testing.T) {
+				body := tt.body()
+				if missing == `missing` {
+					delete(body, tt.field)
+				} else {
+					body[tt.field] = []string{}
+				}
+				data, err := json.Marshal(body)
+				if err != nil {
+					t.Fatal(err)
+				}
+
+				h := newTestHeimdall(t, testSetup{auth: fakeAuth{user: testUser}})
+				if rec := serve(t, h, tt.method, tt.path, string(data)); rec.Code != http.StatusBadRequest {
+					t.Errorf("status %d, want 400; body: %s", rec.Code, rec.Body)
+				}
+			})
+		}
 	}
 }
 
@@ -505,5 +554,26 @@ func TestWantPayloadLatencyPerRequest(t *testing.T) {
 	got := observedLatencies(t, out, `payload_handler_latency`)
 	if len(got) != 1 || got[0] < 50 {
 		t.Errorf("payload_handler latency observations for one 50ms request = %v (ms), want exactly one >= 50", got)
+	}
+}
+
+// A job whose criteria match no active command and cluster is a 400: the request can't be routed
+// as written, and the message says so. It used to be a 500.
+func TestUnroutableJobReturns400(t *testing.T) {
+	for _, tt := range []struct{ name, command, cluster string }{
+		{`no matching command`, `type:nope`, `type:local`},
+		{`no matching cluster`, `type:test`, `type:nope`},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			h := newTestHeimdall(t, testSetup{auth: fakeAuth{user: testUser}})
+			body := `{"name":"j","version":"1","command_criteria":["` + tt.command + `"],"cluster_criteria":["` + tt.cluster + `"]}`
+			rec := serve(t, h, http.MethodPost, `/api/v1/job`, body)
+			if rec.Code != http.StatusBadRequest {
+				t.Errorf("status %d, want 400; body: %s", rec.Code, rec.Body)
+			}
+			if msg := apiError(t, rec); !strings.Contains(msg, `command-cluster pair is not found`) {
+				t.Errorf("error %q, want it to say no command-cluster pair matched", msg)
+			}
+		})
 	}
 }

@@ -24,8 +24,10 @@ const (
 )
 
 var (
-	ErrNoCaller          = fmt.Errorf(`cannot identify caller -- access denied`)
-	ErrUnknownEndpoint   = fmt.Errorf(`unknown endpoint`)
+	ErrNoCaller        = fmt.Errorf(`cannot identify caller -- access denied`)
+	ErrUnknownEndpoint = fmt.Errorf(`unknown endpoint`)
+	// ErrBadRequest marks a client mistake (malformed body, bad query, invalid cursor): 400, not 500
+	ErrBadRequest        = fmt.Errorf(`bad request`)
 	payloadHandlerMethod = telemetry.NewMethod("payload_handler", "heimdall")
 )
 
@@ -59,8 +61,14 @@ func statusForError(err error) int {
 		return http.StatusForbidden
 	case errors.Is(err, ErrNoCaller):
 		return http.StatusUnauthorized
-	case errors.Is(err, ErrResultNotReady), errors.Is(err, ErrUnknownEndpoint):
+	case errors.Is(err, ErrBadRequest):
+		return http.StatusBadRequest
+	case errors.Is(err, ErrResultNotReady), errors.Is(err, ErrUnknownEndpoint),
+		errors.Is(err, ErrUnknownJobID), errors.Is(err, ErrUnknownCommandID), errors.Is(err, ErrUnknownClusterID),
+		errors.Is(err, ErrFileNotFound):
 		return http.StatusNotFound
+	case errors.Is(err, ErrJobCancelFailed):
+		return http.StatusConflict
 	case errors.As(err, &tooLarge):
 		return http.StatusRequestEntityTooLarge
 	default:
@@ -103,7 +111,7 @@ func payloadHandler[T any](fn func(context.Context, *T) (any, error)) http.Handl
 		var payload T
 		if len(data) > 2 {
 			if err := json.Unmarshal(data, &payload); err != nil {
-				writeAPIError(w, err, nil)
+				writeAPIError(w, fmt.Errorf("%w: %w", ErrBadRequest, err), nil)
 				return
 			}
 		}
@@ -163,7 +171,11 @@ func applyQuery[T any](obj *T, r *http.Request) error {
 		return err
 	}
 
-	// and now we'll unmarshal the json we got into the struct we have
-	return json.Unmarshal(data, obj)
+	// and now we'll unmarshal the json we got into the struct we have; a query value of the wrong
+	// type is the client's mistake
+	if err := json.Unmarshal(data, obj); err != nil {
+		return fmt.Errorf("%w: %w", ErrBadRequest, err)
+	}
+	return nil
 
 }
