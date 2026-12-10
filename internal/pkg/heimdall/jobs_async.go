@@ -37,7 +37,12 @@ func (h *Heimdall) runAsyncJob(ctx context.Context, j *job.Job) error {
 	resume := j.Status == status.Running
 
 	// let's update job status that we're running it...
-	if err := h.Store.Jobs.SetRunning(ctx, j); errors.Is(err, plugin.ErrJobNotRunnable) {
+	err := h.Store.Jobs.SetRunning(ctx, h.agentName, j)
+	if errors.Is(err, plugin.ErrLeaseLost) {
+		// we stalled long enough to lose our claim: the job is its new holder's to run and finish
+		return nil
+	}
+	if errors.Is(err, plugin.ErrJobNotRunnable) {
 		// canceled or ended since we claimed it: don't run it. As CANCELING it stays queued for the
 		// janitor to clean up; one the janitor already ended keeps its status
 		j.Status = status.Canceling

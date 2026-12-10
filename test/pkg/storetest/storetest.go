@@ -123,6 +123,7 @@ func Run(t *testing.T, open Open) {
 		{`JobFinish`, st.testJobFinish},
 		{`JobFinishCanceling`, st.testJobFinishCanceling},
 		{`JobFinishWithoutClaim`, st.testJobFinishWithoutClaim},
+		{`JobSetRunningWithoutClaim`, st.testJobSetRunningWithoutClaim},
 		{`JobKeepalive`, st.testJobKeepalive},
 		{`JobCanceledBeforeRunning`, st.testJobCanceledBeforeRunning},
 		{`JobEndedByJanitor`, st.testJobEndedByJanitor},
