@@ -7,32 +7,39 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/patterninc/heimdall/internal/pkg/identity/header"
+	"github.com/patterninc/heimdall/internal/pkg/object/command/ping"
 	"github.com/patterninc/heimdall/pkg/object"
+	"github.com/patterninc/heimdall/pkg/plugin"
 )
 
 // runValidate writes config to a temp file, with plugin_directory set to an empty directory, and
 // runs `heimdall validate` on it.
 func runValidate(t *testing.T, config string) error {
 	t.Helper()
-	dir := t.TempDir()
-	plugins := filepath.Join(dir, `plugins`)
+	plugins := filepath.Join(t.TempDir(), `plugins`)
 	if err := os.Mkdir(plugins, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	conf := filepath.Join(dir, `heimdall.yaml`)
-	if err := os.WriteFile(conf, []byte(`plugin_directory: `+plugins+"\n"+config), 0o600); err != nil {
+	return runValidateWith(t, `plugin_directory: `+plugins+"\n"+config)
+}
+
+// runValidateWith runs `heimdall validate` on config as written, with the given compiled-in plugins.
+func runValidateWith(t *testing.T, config string, plugins ...plugin.Plugin) error {
+	t.Helper()
+	conf := filepath.Join(t.TempDir(), `heimdall.yaml`)
+	if err := os.WriteFile(conf, []byte(config), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	var runErr error
 	captureStdout(t, func() {
-		runErr = New().Run([]string{`heimdall`, `validate`, `-conf`, conf})
+		runErr = New(plugins...).Run([]string{`heimdall`, `validate`, `-conf`, conf})
 	})
 	return runErr
 }
 
 // `heimdall validate` rejects a catalog without routing tags, naming the object, so a bad config
-// is caught before a deploy. It works because config.LoadYAMLStrict runs the full startup Init;
-// this pins that, should config loading ever change.
+// is caught before a deploy. validate runs the same catalog checks as server startup.
 func TestValidateRejectsUntaggedCatalog(t *testing.T) {
 	tests := []struct {
 		name   string
@@ -74,5 +81,112 @@ clusters:
 	// no commands, so no plugin is needed
 	if err := runValidate(t, "clusters:\n  - name: localhost-0.0.1\n    version: 0.0.1\n    tags: [type:localhost]\n"); err != nil {
 		t.Errorf("validate a tagged cluster: %v", err)
+	}
+}
+
+// validate resolves every plugin the config names, so a typo in a plugin name fails before a
+// deploy, naming the command.
+func TestValidateResolvesPlugins(t *testing.T) {
+	err := runValidate(t, `
+commands:
+  - name: ping-0.0.1
+    version: 0.0.1
+    plugin: no-such-plugin
+    tags: [type:ping]
+    cluster_tags: [type:localhost]
+`)
+	if err == nil || !strings.Contains(err.Error(), `command ping-0.0.1: unknown command plugin "no-such-plugin"`) {
+		t.Errorf("got error %v, want it to name the command and the missing plugin", err)
+	}
+}
+
+// A build with compiled-in plugins needs no plugin_directory, and the config can name a plugin
+// by its bare name or by its full ID.
+func TestValidateCompiledInPlugins(t *testing.T) {
+	for _, ref := range []string{`ping`, `command.ping`} {
+		t.Run(ref, func(t *testing.T) {
+			err := runValidateWith(t, `
+commands:
+  - name: ping-0.0.1
+    version: 0.0.1
+    plugin: `+ref+`
+    tags: [type:ping]
+    cluster_tags: [type:localhost]
+`, ping.Plugin)
+			if err != nil {
+				t.Errorf("validate: %v", err)
+			}
+		})
+	}
+}
+
+// validate doesn't build anything: no plugin constructors, no RBAC Init. Ranger's Init syncs over
+// the network, so an unreachable Ranger must not fail validation.
+func TestValidateDoesNotInitRBAC(t *testing.T) {
+	err := runValidate(t, `
+rbacs:
+  - type: apache_ranger
+    name: ranger
+    service_name: trino
+    client:
+      endpoint: http://127.0.0.1:1
+    parser:
+      type: trino
+      default_catalog: hive
+`)
+	if err != nil {
+		t.Errorf("validate: %v", err)
+	}
+}
+
+// validate decodes every command's settings, so a misspelled or unknown key fails validation rather
+// than the first server start.
+func TestValidateCommandSettings(t *testing.T) {
+	config := func(context string) string {
+		return `
+commands:
+  - name: ping-0.0.1
+    version: 0.0.1
+    plugin: ping
+    tags: [type:ping]
+    cluster_tags: [type:localhost]
+` + context
+	}
+	if err := runValidateWith(t, config(``), ping.Plugin); err != nil {
+		t.Errorf("no settings: %v", err)
+	}
+	err := runValidateWith(t, config("    context:\n      greeting: hi\n"), ping.Plugin)
+	if err == nil || !strings.Contains(err.Error(), `command ping-0.0.1: plugin command.ping: context:`) || !strings.Contains(err.Error(), `field greeting not found`) {
+		t.Errorf("got %v, want an error naming the command, the plugin and the unknown key", err)
+	}
+}
+
+// validate resolves the identity plugin by bare name or full ID, and names the section when it
+// can't. The old `auth:` section is rejected, so a config can't keep it by accident.
+func TestValidateIdentity(t *testing.T) {
+	plugins := []plugin.Plugin{header.Plugin, ping.Plugin}
+	tests := []struct {
+		name    string
+		config  string
+		wantErr string // `` for success
+	}{
+		{`bare name`, "identity:\n  plugin: header\n", ``},
+		{`full ID`, "identity:\n  plugin: identity.header\n", ``},
+		{`unknown plugin`, "identity:\n  plugin: nope\n", `identity: unknown identity plugin "nope"; available: header`},
+		{`plugin of another kind`, "identity:\n  plugin: command.ping\n", `identity: plugin command.ping has kind command, want identity`},
+		{`no plugin`, "identity:\n  context:\n    header: X-Heimdall-User\n", `identity: plugin is required`},
+		{`old auth section`, "auth:\n  plugin: ./header.so\n", `field auth not found`},
+		{`misspelled setting`, "identity:\n  plugin: header\n  context:\n    haeder: X-Heimdall-User\n", `field haeder not found`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := runValidateWith(t, tt.config, plugins...)
+			switch {
+			case tt.wantErr == `` && err != nil:
+				t.Errorf("validate: %v", err)
+			case tt.wantErr != `` && (err == nil || !strings.Contains(err.Error(), tt.wantErr)):
+				t.Errorf("got error %v, want one containing %q", err, tt.wantErr)
+			}
+		})
 	}
 }

@@ -59,7 +59,8 @@ TEST_DB_URL := postgres://heimdall:heimdall@localhost:5433/$(TEST_DB)?sslmode=di
 
 CMD_DIRS    := $(wildcard cmd/*)
 EXES        := $(patsubst cmd/%, $(BIN_DIR)/%, $(CMD_DIRS))
-PLUGIN_DIRS := $(wildcard plugins/*)
+# plugins/<kind>/<name>/ builds $(PLUGIN_DIR)/<kind>/<name>.so
+PLUGIN_DIRS := $(patsubst %/,%,$(wildcard plugins/*/*/))
 PLUGINS     := $(patsubst plugins/%, $(PLUGIN_DIR)/%.so, $(PLUGIN_DIRS))
 
 WEB_DIR     := web
@@ -112,6 +113,10 @@ go-build: go-exe go-plugins ## Build all Go binaries and plugins
 go-exe: $(EXES) ## Build ./cmd/* into dist/bin/
 
 go-plugins: $(PLUGINS) ## Build ./plugins/* into dist/plugins/
+	@# heimdall loads every .so under plugin_directory: drop any no plugins/<kind>/<name>/ builds,
+	@# such as one from an older layout, or it fails (or shadows a compiled-in plugin) at startup
+	@find $(PLUGIN_DIR) -name '*.so' $(foreach p,$(PLUGINS),! -path '$(p)') -printf '[PLUGIN] Removed stale %p\n' -delete
+	@find $(PLUGIN_DIR) -mindepth 1 -type d -empty -delete
 
 # Always hand off to `go build`; its own cache decides what is stale.
 FORCE:

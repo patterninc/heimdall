@@ -20,7 +20,6 @@ import (
 	"github.com/gorilla/mux"
 	"gopkg.in/yaml.v3"
 
-	"github.com/patterninc/heimdall/internal/pkg/auth"
 	"github.com/patterninc/heimdall/internal/pkg/database"
 	"github.com/patterninc/heimdall/internal/pkg/janitor"
 	"github.com/patterninc/heimdall/internal/pkg/pool"
@@ -38,7 +37,6 @@ const (
 	defaultJobsDirectory     = `/tmp/heimdall`
 	defaultArchiveDirectory  = defaultJobsDirectory + `/archive`
 	defaultResultDirectory   = defaultJobsDirectory + `/result`
-	formatErrUnknownPlugin   = "unknown plugin: %s"
 	defaultAPIPrefix         = `/api/v1`
 	methodPOST               = `POST`
 	methodPUT                = `PUT`
@@ -49,15 +47,11 @@ const (
 	webUIVersionHeader       = `X-Heimdall-Version`
 	defaultUsername          = `user@heimdall`
 	defaultAddress           = `0.0.0.0:9090`
-	defaultReadTimeout       = 15   // seconds
-	defaultWriteTimeout      = 15   // seconds
-	defaultIdleTimeout       = 30   // seconds
-	defaultReadHeaderTimeout = 2    // seconds
-	defaultJanitorKeepalive  = 5    // seconds
-	defaultStaleJob          = 45   // seconds
-	defaultAWOLTimeout       = 3600 // seconds
-	defaultCleanInterval     = 60   // seconds
-	defaultShutdownTimeout   = 30   // seconds
+	defaultReadTimeout       = 15 // seconds
+	defaultWriteTimeout      = 15 // seconds
+	defaultIdleTimeout       = 30 // seconds
+	defaultReadHeaderTimeout = 2  // seconds
+	defaultShutdownTimeout   = 30 // seconds
 	shutdownTimeoutEnvVar    = `HEIMDALL_SHUTDOWN_TIMEOUT`
 
 	// API request bodies above this get 413; heimdall's largest expected body is ~100 KiB
@@ -75,18 +69,22 @@ type Heimdall struct {
 	PluginsDirectory     string               `yaml:"plugin_directory,omitempty" json:"plugin_directory,omitempty"`
 	Database             *database.Database   `yaml:"database,omitempty" json:"database,omitempty"`
 	Pool                 *pool.Pool[*job.Job] `yaml:"pool,omitempty" json:"pool,omitempty"`
-	Auth                 *auth.Auth           `yaml:"auth,omitempty" json:"auth,omitempty"`
+	Identity             *plugin.Identity     `yaml:"identity,omitempty" json:"identity,omitempty"`
 	Janitor              *janitor.Janitor     `yaml:"janitor,omitempty" json:"janitor,omitempty"`
 	HealthCheck          *healthCheckConfig   `yaml:"health_check,omitempty" json:"health_check,omitempty"`
 	SensitiveContextKeys []string             `yaml:"sensitive_context_keys,omitempty" json:"sensitive_context_keys,omitempty"`
 	ShutdownTimeout      int                  `yaml:"shutdown_timeout,omitempty" json:"shutdown_timeout,omitempty"`
 	Build                *build.Build         `yaml:"-" json:"-"`
 	agentName            string
+	compiledIn           []plugin.Plugin
 	commandHandlers      map[string]plugin.Handler
 }
 
-func New() *Heimdall {
+// New returns heimdall with its defaults and the given compiled-in plugins. Plugins in
+// plugin_directory are added to them at startup.
+func New(plugins ...plugin.Plugin) *Heimdall {
 	return &Heimdall{
+		compiledIn: plugins,
 		Server: &server.Server{
 			Address:           defaultAddress,
 			ReadTimeout:       defaultReadTimeout,
@@ -95,18 +93,24 @@ func New() *Heimdall {
 			ReadHeaderTimeout: defaultReadHeaderTimeout,
 			MaxRequestBytes:   defaultMaxRequestBytes,
 		},
-		Janitor: &janitor.Janitor{
-			Keepalive:     defaultJanitorKeepalive,
-			StaleJob:      defaultStaleJob,
-			AWOLTimeout:   defaultAWOLTimeout,
-			CleanInterval: defaultCleanInterval,
-		},
+		Janitor:         janitor.New(),
 		ShutdownTimeout: defaultShutdownTimeout,
 		Build:           build.Info(),
 	}
 }
 
-func (h *Heimdall) Init() error {
+// Startup runs in four stages, each doing only its own job:
+//
+//   - parse: config.LoadYAMLStrict decodes the config. Heimdall has no Init method, so the loader
+//     does nothing else.
+//   - validate: defaults and catalog checks, no I/O. `heimdall print` stops here; `heimdall
+//     validate` also resolves plugin references and checks that their settings decode, without
+//     calling any plugin's Init.
+//   - build: builds plugins, runs RBAC Init (Ranger syncs over the network), wires command handlers.
+//   - start: database, janitor, pool and the API.
+
+// validate applies defaults and checks commands and clusters. It does no I/O.
+func (h *Heimdall) validate() error {
 
 	heimdallContext.AddSensitiveKeys(h.SensitiveContextKeys)
 
@@ -125,6 +129,57 @@ func (h *Heimdall) Init() error {
 		h.ResultDirectory = defaultResultDirectory
 	}
 
+	// routing tags, defaults and caller patterns
+	for _, c := range h.Commands {
+		if err := c.Init(); err != nil {
+			return fmt.Errorf("command %s: %w", c.ID, err)
+		}
+	}
+
+	for _, c := range h.Clusters {
+		if err := c.Init(); err != nil {
+			return fmt.Errorf("cluster %s: %w", c.ID, err)
+		}
+	}
+
+	return nil
+
+}
+
+// resolvePlugins registers the compiled-in plugins and those in plugin_directory, and checks that
+// every plugin the config names exists and that its settings decode, without running any Init.
+func (h *Heimdall) resolvePlugins() (*plugin.Registry, error) {
+
+	plugins, err := plugin.NewRegistry(h.compiledIn...)
+	if err != nil {
+		return nil, err
+	}
+
+	if h.PluginsDirectory != `` {
+		if err := plugins.LoadDir(h.PluginsDirectory); err != nil {
+			return nil, fmt.Errorf("plugin_directory: %w", err)
+		}
+	}
+
+	for _, c := range h.Commands {
+		if err := plugins.CheckCommand(c.Plugin, c.Context); err != nil {
+			return nil, fmt.Errorf("command %s: %w", c.ID, err)
+		}
+	}
+
+	if h.Identity != nil {
+		if err := h.Identity.Resolve(plugins); err != nil {
+			return nil, fmt.Errorf("identity: %w", err)
+		}
+	}
+
+	return plugins, nil
+
+}
+
+// build constructs everything the server runs with: plugins, RBACs and command handlers.
+func (h *Heimdall) build() error {
+
 	// let's set the agent name
 	hostname, err := os.Hostname()
 	if err != nil {
@@ -132,10 +187,15 @@ func (h *Heimdall) Init() error {
 	}
 	h.agentName = fmt.Sprintf("%s-%d", strings.ToLower(hostname), time.Now().UnixMicro())
 
-	// let's load all the plugins
-	plugins, err := h.loadPlugins()
+	plugins, err := h.resolvePlugins()
 	if err != nil {
 		return err
+	}
+
+	if h.Identity != nil {
+		if err := h.Identity.Build(plugins); err != nil {
+			return fmt.Errorf("identity: %w", err)
+		}
 	}
 
 	rbacsByName := map[string]rbacI.RBAC{}
@@ -146,50 +206,25 @@ func (h *Heimdall) Init() error {
 		rbacsByName[rbacName] = r
 	}
 
+	// set command handlers (resolvePlugins checked every plugin exists)
 	h.commandHandlers = make(map[string]plugin.Handler)
-
-	// process commands / add default values if missing, write commands to db
 	for _, c := range h.Commands {
-
-		// set defaults for missing properties
-		if err := c.Init(); err != nil {
+		handler, err := plugins.NewCommand(c.Plugin, c.Context)
+		if err != nil {
 			return fmt.Errorf("command %s: %w", c.ID, err)
 		}
-
-		// set command handlers
-		pluginNew, found := plugins[c.Plugin]
-		if !found {
-			return fmt.Errorf(formatErrUnknownPlugin, c.Plugin)
-		}
-
-		handler, err := pluginNew(c.Context)
-		if err != nil {
-			return err
-		}
-
 		h.commandHandlers[c.ID] = handler
-
 	}
 
-	// process commands / add default values if missing, write commands to db
+	// set RBACs for each cluster
 	for _, c := range h.Clusters {
-
-		// set defaults for missing properties
-		if err := c.Init(); err != nil {
-			return fmt.Errorf("cluster %s: %w", c.ID, err)
-		}
-
-		// set RBACs for the cluster
-		if len(c.RBACNames) > 0 {
-			for _, rbacName := range c.RBACNames {
-				r, found := rbacsByName[rbacName]
-				if !found {
-					return fmt.Errorf("failed to find rbac %s for cluster %s", rbacName, c.Name)
-				}
-				c.RBACs = append(c.RBACs, r)
+		for _, rbacName := range c.RBACNames {
+			r, found := rbacsByName[rbacName]
+			if !found {
+				return fmt.Errorf("failed to find rbac %s for cluster %s", rbacName, c.Name)
 			}
+			c.RBACs = append(c.RBACs, r)
 		}
-
 	}
 
 	return nil
@@ -213,8 +248,14 @@ func (h *Heimdall) Run(args []string) error {
 		fs.Parse(args[2:])
 
 		err := config.LoadYAMLStrict(*conf, h)
+		if err == nil {
+			err = h.validate()
+		}
 		switch cmd {
 		case `validate`:
+			if err == nil {
+				_, err = h.resolvePlugins()
+			}
 			checkResult := `ok`
 			if err != nil {
 				checkResult = `check failed`
@@ -233,6 +274,9 @@ func (h *Heimdall) Run(args []string) error {
 			return nil
 		}
 		if err != nil {
+			return err
+		}
+		if err := h.build(); err != nil {
 			return err
 		}
 
@@ -277,7 +321,7 @@ func (h *Heimdall) start(ctx context.Context) error {
 	}
 
 	// start janitor
-	if err := h.Janitor.Start(h.Database, h.commandHandlers, h.Clusters); err != nil {
+	if err := h.Janitor.Start(h.Database, h.commandHandlers, h.Clusters, h.agentName); err != nil {
 		return err
 	}
 

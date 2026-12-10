@@ -92,7 +92,7 @@ GET /api/v1/job/<job_id>/stderr
 `make` compiles the Go binaries + plugins and builds the web UI. It builds **what you ask for** or everything if no parameters are passed:
 
 ```bash
-make exe plugins    # build Go binaries (cmd/*) + plugins (plugins/*.so)
+make exe plugins    # build Go binaries (cmd/*) + plugins (plugins/<kind>/<name> -> dist/plugins/<kind>/<name>.so)
 make web            # build the Next.js web UI
 make test           # run all tests: the Go test suites and the web tests (pnpm test)
 make clean all test # do everything (what CI runs)
@@ -116,18 +116,20 @@ Heimdall supports a growing set of pluggable command types:
 
 | Plugin        | Description                            | Execution Mode |
 | -----------   | -------------------------------------- | -------------- |
-| `ping`        | [Basic plugin used for testing](https://github.com/patterninc/heimdall/blob/main/plugins/ping/README.md)          | Sync or Async  |
-| `shell`       | [Shell command execution](https://github.com/patterninc/heimdall/blob/main/plugins/shell/README.md)                | Sync or Async  |
-| `glue`        | [Pulling Iceberg table metadata](https://github.com/patterninc/heimdall/blob/main/plugins/glue/README.md)         | Sync or Async  |
-| `dynamo`      | [DynamoDB read operation](https://github.com/patterninc/heimdall/blob/main/plugins/dynamo/README.md)                | Sync or Async  |
-| `snowflake`   | [Query execution in Snowflake](https://github.com/patterninc/heimdall/blob/main/plugins/snowflake/README.md)           | Async          |
-| `spark`       | [SparkSQL query execution on EMR on EKS](https://github.com/patterninc/heimdall/blob/main/plugins/spark/README.md) | Async          |
-| `sparkeks`    | [SparkSQL query execution on EKS](https://github.com/patterninc/heimdall/blob/main/plugins/sparkeks/README.md) | Async          |
-| `trino`       | [Query execution in Trino](https://github.com/patterninc/heimdall/blob/main/plugins/trino/README.md) | Async          |
-| `clickhouse`  | [Query execution in Clickhouse](https://github.com/patterninc/heimdall/blob/main/plugins/clickhouse/README.md) | Sync          |
-| `ecs fargate` | [Task Deployment in ECS Fargate](https://github.com/patterninc/heimdall/blob/main/plugins/ecs/README.md) | Async |
-| `postgres`    | [PostgreSQL query execution](https://github.com/patterninc/heimdall/blob/main/plugins/postgres/README.md) | Sync or Async  |
-| `starrocks`    | [Starrocks query execution](https://github.com/patterninc/heimdall/blob/main/plugins/starrocks/README.md) | Sync or Async  |
+| `ping`        | [Basic plugin used for testing](https://github.com/patterninc/heimdall/blob/main/plugins/command/ping/README.md)          | Sync or Async  |
+| `shell`       | [Shell command execution](https://github.com/patterninc/heimdall/blob/main/plugins/command/shell/README.md)                | Sync or Async  |
+| `glue`        | [Pulling Iceberg table metadata](https://github.com/patterninc/heimdall/blob/main/plugins/command/glue/README.md)         | Sync or Async  |
+| `dynamo`      | [DynamoDB read operation](https://github.com/patterninc/heimdall/blob/main/plugins/command/dynamo/README.md)                | Sync or Async  |
+| `snowflake`   | [Query execution in Snowflake](https://github.com/patterninc/heimdall/blob/main/plugins/command/snowflake/README.md)           | Async          |
+| `spark`       | [SparkSQL query execution on EMR on EKS](https://github.com/patterninc/heimdall/blob/main/plugins/command/spark/README.md) | Async          |
+| `sparkeks`    | [SparkSQL query execution on EKS](https://github.com/patterninc/heimdall/blob/main/plugins/command/sparkeks/README.md) | Async          |
+| `trino`       | [Query execution in Trino](https://github.com/patterninc/heimdall/blob/main/plugins/command/trino/README.md) | Async          |
+| `clickhouse`  | [Query execution in Clickhouse](https://github.com/patterninc/heimdall/blob/main/plugins/command/clickhouse/README.md) | Sync          |
+| `ecs fargate` | [Task Deployment in ECS Fargate](https://github.com/patterninc/heimdall/blob/main/plugins/command/ecs/README.md) | Async |
+| `postgres`    | [PostgreSQL query execution](https://github.com/patterninc/heimdall/blob/main/plugins/command/postgres/README.md) | Sync or Async  |
+| `starrocks`    | [Starrocks query execution](https://github.com/patterninc/heimdall/blob/main/plugins/command/starrocks/README.md) | Sync or Async  |
+
+To write your own plugin, or compile plugins into your own heimdall build, see [plugins/README.md](plugins/README.md).
 
 ---
 

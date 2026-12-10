@@ -26,11 +26,11 @@ func (h *Heimdall) auth(next http.Handler) http.Handler {
 		// auth request count
 		authMethod.CountRequest()
 
-		// let's get username from the auth plugin; with no plugin every request is anonymous
+		// let's get username from the identity plugin; with no plugin every request is anonymous
 		username := ``
-		if h.Auth != nil {
+		if h.Identity != nil {
 			var err error
-			if username, err = h.Auth.GetUser(r); err != nil {
+			if username, err = h.Identity.GetUser(r); err != nil {
 				// credentials were present but rejected: fail closed on every route. The plugin's
 				// error stays in our logs; the client only learns it wasn't identified.
 				authMethod.LogAndCountError(err)

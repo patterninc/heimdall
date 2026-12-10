@@ -28,31 +28,32 @@ func TestSplitResumable(t *testing.T) {
 		`resumable`: resumer{},
 	}}
 
-	newJob := func(id int64, command string, status jobStatus.Status) *job.Job {
-		jb := &job.Job{CommandID: command, Status: status}
+	newJob := func(id int64, command string, status jobStatus.Status, awol bool, routine int) *reapJob {
+		jb := &reapJob{Job: &job.Job{CommandID: command, Status: status}, awol: awol, routine: routine}
 		jb.SystemID = id
 		return jb
 	}
 
-	rest, resumable := j.splitResumable([]*job.Job{
-		newJob(1, `resumable`, jobStatus.Running),   // released
-		newJob(2, `resumable`, jobStatus.Accepted),  // released, run again from the start
-		newJob(3, `resumable`, jobStatus.Canceling), // canceled as today
-		newJob(4, `plain`, jobStatus.Running),       // no Resumer, failed as today
-		newJob(5, `unknown`, jobStatus.Running),     // command no longer loaded
-		newJob(6, `resumable`, jobStatus.Running),   // past awol_timeout, failed
-	}, map[int64]bool{6: true})
+	rest, resumable := j.splitResumable([]*reapJob{
+		newJob(1, `resumable`, jobStatus.Running, false, routineRun),     // released
+		newJob(2, `resumable`, jobStatus.Accepted, false, routineRun),    // released, run again from the start
+		newJob(3, `resumable`, jobStatus.Canceling, false, routineRun),   // canceled
+		newJob(4, `plain`, jobStatus.Running, false, routineRun),         // no Resumer, failed
+		newJob(5, `unknown`, jobStatus.Running, false, routineRun),       // command no longer loaded
+		newJob(6, `resumable`, jobStatus.Running, true, routineRun),      // past awol_timeout, failed
+		newJob(7, `resumable`, jobStatus.Running, false, routineCleanup), // cleanup started, never resumed
+	})
 
 	if got := ids(resumable); len(got) != 2 || got[0] != 1 || got[1] != 2 {
 		t.Fatalf("resumable: got %v, want jobs 1 and 2", got)
 	}
-	if got := ids(rest); len(got) != 4 || got[0] != 3 || got[3] != 6 {
-		t.Fatalf("rest: got %v, want jobs 3 to 6", got)
+	if got := ids(rest); len(got) != 5 || got[0] != 3 || got[4] != 7 {
+		t.Fatalf("rest: got %v, want jobs 3 to 7", got)
 	}
 
 }
 
-func ids(jobs []*job.Job) []int64 {
+func ids(jobs []*reapJob) []int64 {
 	out := make([]int64, 0, len(jobs))
 	for _, jb := range jobs {
 		out = append(out, jb.SystemID)

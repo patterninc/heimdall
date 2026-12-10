@@ -16,12 +16,7 @@ var queryActiveJobKeepalive string
 
 func (h *Heimdall) jobKeepalive(done <-chan struct{}, jobID int64, agentName string) {
 
-	keepaliveSeconds := defaultJanitorKeepalive
-	if h.Janitor != nil && h.Janitor.Keepalive > 0 {
-		keepaliveSeconds = h.Janitor.Keepalive
-	}
-
-	ticker := time.NewTicker(time.Duration(keepaliveSeconds) * time.Second)
+	ticker := time.NewTicker(h.Janitor.KeepaliveInterval())
 	defer ticker.Stop()
 
 	// Track DB connection for job keepalive
