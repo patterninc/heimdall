@@ -183,6 +183,7 @@ Every metric is named `heimdall_...`. Latencies are histograms in microseconds; 
 * `heimdall_job_cleanup_*`: the janitor's cleanup of each finished job, by `command` and `cluster`.
 * `heimdall_method_*`: everything else, by `package` and `method`: API requests (errors by HTTP status), caller identification, store queries, rbac checks and Ranger syncs.
 * `heimdall_ranger_users`, `heimdall_ranger_policies` and `heimdall_ranger_last_sync_timestamp_seconds`, by Ranger `service`: alert when the last sync is older than a few sync intervals.
+* `heimdall_ranger_request_*` and `heimdall_ranger_batch_request_*`: calls to Ranger, by `service`. An `INVALID_INPUT_DATA` answer is a success tagged `invalid_input`.
 
 ---
 

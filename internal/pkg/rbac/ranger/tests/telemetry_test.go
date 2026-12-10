@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -17,7 +18,6 @@ const (
 	rangerUsers    = `heimdall_ranger_users`
 	rangerPolicies = `heimdall_ranger_policies`
 	rangerLastSync = `heimdall_ranger_last_sync_timestamp_seconds`
-	methodSuccess  = `heimdall_method_counter_success_total`
 	methodErrors   = `heimdall_method_counter_errors_total`
 )
 
@@ -131,26 +131,32 @@ func TestSyncStateFailureKeepsGauges(t *testing.T) {
 
 }
 
-// Pulling users page by page records the batch's success, not only each page's.
+// Pulling users records the batch's outcome, not only each page's. A server that ignores paging
+// (it answers every request with the same page) ends the pull instead of looping forever.
 func TestGetUsersCountsBatchSuccess(t *testing.T) {
 
 	telemetrytest.Start(t)
 
+	var requests atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.Write([]byte(`{"resultSize":1,"vXUsers":[{"name":"u1"}]}`))
+		requests.Add(1)
+		w.Write([]byte(`{"startIndex":0,"resultSize":1,"vXUsers":[{"name":"u1"}]}`))
 	}))
 	defer srv.Close()
 
-	labels := []string{`method`, `clientExecuteBatchRequest`, `tag`, `ok`}
-	before := telemetrytest.Value(t, methodSuccess, labels...)
+	labels := []string{`service`, `batch`, `tag`, `ok`}
+	before := telemetrytest.Value(t, `heimdall_ranger_batch_request_counter_success_total`, labels...)
 
-	users, err := ranger.NewClient(srv.URL, `heimdall`, `secret`).GetUsers()
+	users, err := ranger.NewClient(`batch`, srv.URL, `test-user`, `test-pass`).GetUsers()
 	if err != nil || len(users) != 1 {
 		t.Fatalf("GetUsers = %v, %v; want one user", users, err)
 	}
+	if n := requests.Load(); n > 2 {
+		t.Errorf("%d requests to a server that ignores paging, want at most 2", n)
+	}
 
-	if got := telemetrytest.Value(t, methodSuccess, labels...) - before; got != 1 {
-		t.Errorf("%s%v went up by %v, want 1", methodSuccess, labels, got)
+	if got := telemetrytest.Value(t, `heimdall_ranger_batch_request_counter_success_total`, labels...) - before; got != 1 {
+		t.Errorf("batch successes went up by %v, want 1", got)
 	}
 
 }
