@@ -68,6 +68,11 @@ func (s *store) use(db *Database) {
 	s.jobs = &jobStore{db: db}
 }
 
+// DB returns the store's connection pool, for plugins' own queries: plugin.SQLStore.
+func (s *store) DB() (*sql.DB, error) {
+	return s.db.conn()
+}
+
 // Deploy runs the scripts listFile names against the store's database: plugin.Deployer.
 func (s *store) Deploy(ctx context.Context, listFile string) error {
 	return s.db.Deploy(ctx, listFile)

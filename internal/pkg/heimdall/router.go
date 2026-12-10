@@ -14,8 +14,9 @@ const (
 	apiPrefix = `/api/v1`
 )
 
-// router builds the HTTP handler: the auth middleware around the API, pprof (ENABLE_DEBUG=true)
-// and the web UI proxy for everything else. Metrics have their own port: see Metrics.
+// router builds the HTTP handler: the auth middleware around the API, the api plugins at their
+// paths, pprof (ENABLE_DEBUG=true) and the web UI proxy for everything else. Metrics have their own
+// port: see Metrics.
 func (h *Heimdall) router() http.Handler {
 
 	router := http.NewServeMux()
@@ -24,6 +25,8 @@ func (h *Heimdall) router() http.Handler {
 		router.HandleFunc(`/debug/pprof/`, pprof.Index)
 	}
 	router.Handle(`/`, http.StripPrefix(`/`, http.HandlerFunc(h.webUI)))
+
+	h.mountExtensions(router)
 
 	return h.auth(router)
 

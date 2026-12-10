@@ -21,6 +21,7 @@ const (
 	KindIdentity Kind = `identity`
 	KindStore    Kind = `store`
 	KindRBAC     Kind = `rbac`
+	KindAPI      Kind = `api`
 )
 
 const idSeparator = `.`
