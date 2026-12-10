@@ -6,8 +6,8 @@ import (
 	awssdk "github.com/aws/aws-sdk-go-v2/aws"
 	awsconfig "github.com/aws/aws-sdk-go-v2/config"
 	"github.com/aws/aws-sdk-go-v2/service/glue"
+
 	"github.com/patterninc/heimdall/internal/pkg/aws"
-	heimdallContext "github.com/patterninc/heimdall/pkg/context"
 	"github.com/patterninc/heimdall/pkg/object/cluster"
 	"github.com/patterninc/heimdall/pkg/object/job"
 	"github.com/patterninc/heimdall/pkg/plugin"
@@ -22,18 +22,12 @@ type jobContext struct {
 	TableName string `yaml:"table_name,omitempty" json:"table_name,omitempty"`
 }
 
-func New(commandCtx *heimdallContext.Context) (plugin.Handler, error) {
+// Plugin registers this plugin as command.glue.
+var Plugin = plugin.CommandPlugin(`glue`, newCommandContext)
 
-	g := &commandContext{}
-
-	if commandCtx != nil {
-		if err := commandCtx.Unmarshal(g); err != nil {
-			return nil, err
-		}
-	}
-
-	return g, nil
-
+// newCommandContext returns the plugin with its defaults; heimdall applies the command's `context:` on top.
+func newCommandContext() *commandContext {
+	return &commandContext{}
 }
 
 // Execute implements the plugin.Handler interface
