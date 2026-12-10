@@ -75,7 +75,7 @@ func TestObservedLatencies(t *testing.T) {
 
 	out := captureStdout(t, func() {
 		payloadHandlerMethod.RecordLatency(time.Now().Add(-52 * time.Millisecond))
-		getJobMethod.RecordLatency(time.Now())
+		runJobMethod.RecordLatency(time.Now())
 	})
 	got := observedLatencies(t, out, `payload_handler_latency`)
 	if len(got) != 1 || got[0] < 52 {

@@ -19,7 +19,6 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/sts"
 	"github.com/babourine/x/pkg/set"
 
-	heimdallContext "github.com/patterninc/heimdall/pkg/context"
 	"github.com/patterninc/heimdall/pkg/object/cluster"
 	"github.com/patterninc/heimdall/pkg/object/job"
 	"github.com/patterninc/heimdall/pkg/plugin"
@@ -75,19 +74,12 @@ var (
 	ErrJobCanceled    = fmt.Errorf(`job canceled`)
 )
 
-// New creates a new Spark plugin handler.
-func New(commandCtx *heimdallContext.Context) (plugin.Handler, error) {
+// Plugin registers this plugin as command.spark.
+var Plugin = plugin.CommandPlugin(`spark`, newCommandContext)
 
-	s := &commandContext{}
-
-	if commandCtx != nil {
-		if err := commandCtx.Unmarshal(s); err != nil {
-			return nil, err
-		}
-	}
-
-	return s, nil
-
+// newCommandContext returns the plugin with its defaults; heimdall applies the command's `context:` on top.
+func newCommandContext() *commandContext {
+	return &commandContext{}
 }
 
 // Execute implements the plugin.Handler interface for Spark job submission.
@@ -399,7 +391,7 @@ func uploadFileToS3(ctx context.Context, fileURI, content string) error {
 	uploader := manager.NewUploader(svc)
 
 	// Upload the string content to S3
-	//lint:ignore SA1019 FIXME in Phase 3 (tracked: <issue link>)
+	//lint:ignore SA1019 FIXME: move off the deprecated S3 upload manager
 	if _, err := uploader.Upload(ctx, &s3.PutObjectInput{
 		Bucket: &s3Parts[0][1],
 		Key:    &s3Parts[0][2],
