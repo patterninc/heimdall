@@ -734,7 +734,7 @@ func runTests(t *testing.T, tests []testCase) {
 				ServiceName:    serviceName,
 			}
 			rbac.SyncState()
-			actualResult, err := rbac.HasAccess(tt.username, tt.query)
+			actualResult, err := rbac.HasAccess(t.Context(), tt.username, tt.query)
 			if err != nil {
 				t.Errorf("error checking access for %q: %v", tt.name, err)
 				return

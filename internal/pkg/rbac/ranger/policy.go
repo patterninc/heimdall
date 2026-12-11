@@ -2,7 +2,7 @@ package ranger
 
 import (
 	"fmt"
-	"log"
+	"log/slog"
 	"strings"
 
 	"github.com/patterninc/heimdall/internal/pkg/sql/parser"
@@ -227,7 +227,7 @@ func (p *PolicyItem) getPermissions() []parser.Action {
 			p.Actions = append(p.Actions, action)
 			continue
 		}
-		log.Println("Unknown action type in ranger policy:", accessType)
+		slog.Warn("ranger: unknown access type in policy, ignored", "access_type", accessType)
 
 	}
 	return p.Actions
