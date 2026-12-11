@@ -19,6 +19,4 @@ where
     (cardinality($5::int[]) = 0 or c.cluster_status_id = any($5))
 order by
     c.system_cluster_id desc
-limit
-    101
 ;

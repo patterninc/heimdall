@@ -3,6 +3,7 @@ package storetest
 import (
 	"context"
 	"errors"
+	"fmt"
 	"reflect"
 	"testing"
 
@@ -288,5 +289,26 @@ func (st *suite) testCommandStatuses(t *testing.T) {
 		if got[id] != want {
 			t.Errorf("%s: status %v, want %v", id, got[id], want)
 		}
+	}
+}
+
+// testCommandListIsComplete: List returns every command that matches, never one page of them. The
+// API has no cursor for commands, so a command past a page would be unreachable.
+func (st *suite) testCommandListIsComplete(t *testing.T) {
+	s := st.store(t).Commands()
+	prefix := uniqueID(`all`)
+
+	configured := make([]*command.Command, catalogListSize)
+	for i := range configured {
+		configured[i] = newCommand(fmt.Sprintf("%s-%03d", prefix, i), status.Active, `alice`, `shell`)
+	}
+	mustReconcileCommands(t, s, configured...)
+
+	got, err := s.List(context.Background(), plugin.CatalogQuery{ID: prefix + `-%`})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != len(configured) {
+		t.Errorf("listed %d commands, want all %d", len(got), len(configured))
 	}
 }

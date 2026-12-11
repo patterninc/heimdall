@@ -22,6 +22,4 @@ where
     (cardinality($6::int[]) = 0 or c.command_status_id = any($6))
 order by
     c.system_command_id desc
-limit
-    101
 ;

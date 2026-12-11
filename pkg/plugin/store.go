@@ -195,7 +195,8 @@ type CatalogStore[T any] interface {
 	// SetStatus sets an object's status, recording who set it. It returns ErrNotFound for an
 	// unknown object and ErrDeleted for a DELETED one, which only Reconcile changes.
 	SetStatus(ctx context.Context, id string, s status.Status, user string) error
-	// List returns the objects that match q, with their context and tags.
+	// List returns every object that matches q, newest first, with their context and tags. It
+	// never pages: the catalog comes from the config, so it stays small.
 	List(ctx context.Context, q CatalogQuery) ([]T, error)
 	// PurgeDeleted deletes, with their tags, the DELETED objects that became DELETED before
 	// `before` and that no job refers to. Jobs that ran on an object keep it, so their history

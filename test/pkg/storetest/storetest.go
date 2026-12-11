@@ -113,6 +113,7 @@ func Run(t *testing.T, open Open) {
 		{`CommandSetStatus`, st.testCommandSetStatus},
 		{`CommandUnknownID`, st.testCommandUnknownID},
 		{`CommandList`, st.testCommandList},
+		{`CommandListIsComplete`, st.testCommandListIsComplete},
 		{`ClusterReconcile`, st.testClusterReconcile},
 		{`ClusterReconcileKeepsStatus`, st.testClusterReconcileKeepsStatus},
 		{`ClusterReconcileMarksDeleted`, st.testClusterReconcileMarksDeleted},
@@ -122,6 +123,7 @@ func Run(t *testing.T, open Open) {
 		{`ClusterSetStatus`, st.testClusterSetStatus},
 		{`ClusterUnknownID`, st.testClusterUnknownID},
 		{`ClusterList`, st.testClusterList},
+		{`ClusterListIsComplete`, st.testClusterListIsComplete},
 
 		// jobs, as the API sees them
 		{`JobInsert`, st.testJobInsert},
@@ -166,6 +168,10 @@ func Run(t *testing.T, open Open) {
 	}
 
 }
+
+// catalogListSize is how many commands or clusters a list test reconciles: more than a page of
+// jobs, so a store that pages its catalog lists fails it.
+const catalogListSize = plugin.MaxJobsPage + 49
 
 var idCounter atomic.Int64
 
