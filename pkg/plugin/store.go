@@ -257,7 +257,9 @@ type JobStore interface {
 
 	// ClaimForCleanup picks up to req.Limit jobs to reap and acts on each as req.Decide says, in
 	// one atomic step per batch. It skips a job that someone else claimed between being picked and
-	// being claimed.
+	// being claimed. The pick locks each picked job, as storetest's LockJob does. It may also lock
+	// the queue entry of a job whose holder went quiet, so the pick sees its latest heartbeat, but
+	// never the entry of a CANCELING job that no agent holds and that isn't AWOL.
 	ClaimForCleanup(ctx context.Context, req CleanupRequest) (*CleanupClaims, error)
 	// HeartbeatCleanup refreshes the agent's cleanup claims on these jobs. A claim another janitor
 	// has taken over is left alone.
