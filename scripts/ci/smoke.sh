@@ -23,7 +23,7 @@ done
 ok "API is up"
 
 # 2. config was loaded and written to the database
-# (filtered by id: lists return the newest 101 rows, and e2e runs leave rows behind)
+# (filtered by id: the check is about these two entries, whatever else the config holds)
 curl -fsS "${API}/commands?id=ping-0.0.1" | jq -e 'tostring | contains("ping-0.0.1")' > /dev/null \
   || fail "ping-0.0.1 command missing from /commands"
 ok "ping command registered"
@@ -73,7 +73,24 @@ ok "stdout served"
 fetch_with_retry "${API}/job/${job_id}/result" || fail "result not served to job owner"
 ok "result served to job owner"
 
-# 6. the web UI is reachable through the Go proxy (Next.js may start a little later)
+# 6. metrics are served on their own port, and count the job that just ran
+METRICS_URL="${METRICS_URL:-http://localhost:9091/metrics}"
+# read the whole scrape first: grep -q in a pipe exits at the first match, and under pipefail
+# curl then fails writing the rest
+metrics="$(curl -fsS "${METRICS_URL}")" || fail "no metrics at ${METRICS_URL}"
+grep -qE '^heimdall_job_duration_microseconds_count\{[^}]*cluster="localhost-0.0.1"[^}]*command="ping-0.0.1"' <<< "${metrics}" \
+  || fail "no ping job counted at ${METRICS_URL}"
+ok "metrics served, ping job counted"
+
+# 7. the api plugins in configs/local.yaml: a health check, and the metrics on the API port
+[[ "$(curl -fsS "${BASE_URL}/health")" == '{"status":"ok"}' ]] || fail "GET /health did not answer {\"status\":\"ok\"}"
+ok "health check answers ok"
+metrics="$(curl -fsS "${BASE_URL}/metrics")" || fail "no metrics at ${BASE_URL}/metrics"
+grep -qE '^heimdall_job_duration_microseconds_count\{[^}]*command="ping-0.0.1"' <<< "${metrics}" \
+  || fail "metrics on the API port don't show the ping job"
+ok "metrics served on the API port"
+
+# 8. the web UI is reachable through the Go proxy (Next.js may start a little later)
 deadline=$((SECONDS + 60))
 until curl -fsS -o /dev/null "${BASE_URL}/jobs"; do
   (( SECONDS < deadline )) || fail "web UI not reachable at ${BASE_URL}/jobs"

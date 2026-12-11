@@ -2,27 +2,27 @@ package trino
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
-	"log"
 	"net/http"
 	"time"
 
-	"github.com/hladush/go-telemetry/pkg/telemetry"
-	heimdallContext "github.com/patterninc/heimdall/pkg/context"
+	"github.com/babourine/x/pkg/telemetry"
+
 	"github.com/patterninc/heimdall/pkg/object/cluster"
 	"github.com/patterninc/heimdall/pkg/object/job"
 	"github.com/patterninc/heimdall/pkg/plugin"
 )
 
 const (
-	trinoPlugin         = `trino`
 	finishedState       = `FINISHED`
 	defaultPollInterval = 150 // ms
 )
 
 var (
-	canBeExecutedMethod = telemetry.NewMethod("canBeExecuted", trinoPlugin)
+	telemetryPackage     = telemetry.NewPackage(`object/command/trino`)
+	telemetryCheckAccess = telemetryPackage.Method(`checkAccess`)
 )
 
 type commandContext struct {
@@ -38,21 +38,14 @@ type jobContext struct {
 	Query string `yaml:"query" json:"query"`
 }
 
-// New creates a new trino plugin handler
-func New(commandCtx *heimdallContext.Context) (plugin.Handler, error) {
+// Plugin registers this plugin as command.trino.
+var Plugin = plugin.CommandPlugin(`trino`, newCommandContext)
 
-	t := &commandContext{
+// newCommandContext returns the plugin with its defaults; heimdall applies the command's `context:` on top.
+func newCommandContext() *commandContext {
+	return &commandContext{
 		PollInterval: defaultPollInterval,
 	}
-
-	if commandCtx != nil {
-		if err := commandCtx.Unmarshal(t); err != nil {
-			return nil, err
-		}
-	}
-
-	return t, nil
-
 }
 
 // Execute implements the plugin.Handler interface
@@ -67,10 +60,10 @@ func (t *commandContext) Execute(ctx context.Context, r *plugin.Runtime, j *job.
 	}
 	jobCtx.Query = normalizeTrinoQuery(jobCtx.Query)
 
-	if !canQueryBeExecuted(jobCtx.Query, j.User, j.ID, c) {
-		log.Printf("user %s is not allowed to run the query", j.User)
-		// this code will be enabled in prod after some testing
+	if err := checkAccess(ctx, r, j, c, jobCtx.Query); err != nil {
+		return err
 	}
+
 	// let's submit our query to trino
 	req, err := newRequest(ctx, r, j, c, jobCtx)
 	if err != nil {
@@ -132,26 +125,31 @@ func (t *commandContext) Cleanup(ctx context.Context, jobID string, c *cluster.C
 	return nil
 }
 
-func canQueryBeExecuted(query, user, id string, c *cluster.Cluster) bool {
-	defer canBeExecutedMethod.RecordLatency(time.Now())
-	if query == `` {
-		return false
+// checkAccess runs the query past the cluster's rbacs. A warning goes to the job's stderr, where its
+// user sees it; a blocking denial is returned, and the query must not run.
+func checkAccess(ctx context.Context, r *plugin.Runtime, j *job.Job, c *cluster.Cluster, query string) error {
+
+	defer telemetryCheckAccess.Latency(time.Now())
+
+	warnings, err := c.CheckQuery(ctx, j.User, query)
+	for _, w := range warnings {
+		fmt.Fprintf(r.Stderr, "warning: %v\n", w)
 	}
 
-	for _, rbac := range c.RBACs {
-		allowed, err := rbac.HasAccess(user, query)
-		if err != nil {
-			err = fmt.Errorf("error checking an access for user %s and jobID %s cause: %w", user, id, err)
-			canBeExecutedMethod.LogAndCountError(err)
-			return false
-		}
-		if !allowed {
-			err = fmt.Errorf("access denied for user %s to run the query in jobID %s", user, id)
-			canBeExecutedMethod.LogAndCountError(err)
-			return false
-		}
+	switch {
+	case errors.Is(err, cluster.ErrQueryDenied):
+		// the check worked, and its answer is no
+		telemetryCheckAccess.Success("denied")
+		return err
+	case err != nil:
+		telemetryCheckAccess.Error("check_query")
+		return err
+	case len(warnings) > 0:
+		telemetryCheckAccess.Success("warned")
+	default:
+		telemetryCheckAccess.Success()
 	}
 
-	canBeExecutedMethod.CountSuccess()
-	return true
+	return nil
+
 }
