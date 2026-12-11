@@ -32,8 +32,8 @@ func (f *jobFixture) setLease(t *testing.T, systemID int64, state LeaseState, ag
 	f.fx.SetLease(t, systemID, Lease{State: state, Agent: agent, Attempts: attempts, HeartbeatAge: time.Duration(heartbeatAge) * time.Second})
 }
 
-// drain ends every job the janitor would pick, so a test starts from an empty batch. Tests in this
-// package share a schema, and earlier tests leave canceling and stale jobs behind.
+// drain ends every job the janitor would pick, so a test starts from an empty batch. The suite's
+// cases take their jobs off the queue when they end, but other tests may share the database.
 func (f *jobFixture) drain(t *testing.T) {
 	t.Helper()
 	for range 100 {

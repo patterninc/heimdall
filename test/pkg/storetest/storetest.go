@@ -13,13 +13,16 @@
 // schema.
 //
 // Stores share one database across a test binary, so the suite uses ids no other test uses, and
-// tests of things that act on every job (claiming, cleanup) only look at their own jobs.
+// tests of things that act on every job (claiming, cleanup) only look at their own jobs. Every job
+// a case inserts leaves the queue when the (sub)test that inserted it ends, so no case finds
+// another's jobs queued, however long the suite runs.
 package storetest
 
 import (
 	"fmt"
 	"slices"
 	"strconv"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -39,9 +42,11 @@ type Open func(t *testing.T) (plugin.Storer, Fixtures)
 type Fixtures interface {
 	// Lease returns a job's queue entry.
 	Lease(t *testing.T, systemJobID int64) Lease
-	// SetLease puts a queued job's entry in l's state. NoLease takes the job off the queue. The
-	// suite also calls it from a CleanupRequest's Decide, as another janitor or agent taking the
-	// job between the pick and the claim, for a CANCELING job no agent holds.
+	// SetLease puts a queued job's entry in l's state. NoLease takes the job off the queue, and
+	// does nothing for a job that isn't queued or no longer exists: the suite takes every job it
+	// inserted off the queue when its test ends, finished or not. The suite also calls it from a
+	// CleanupRequest's Decide, as another janitor or agent taking the job between the pick and the
+	// claim, for a CANCELING job no agent holds.
 	SetLease(t *testing.T, systemJobID int64, l Lease)
 	// LockJob takes the lock a janitor takes on a job before it changes who holds the job, and
 	// returns while holding it. changeLease waits until another caller is blocked on that lock
@@ -79,6 +84,9 @@ type Lease struct {
 // suite runs the tests against one store.
 type suite struct {
 	open Open
+
+	mu       sync.Mutex
+	inserted []int64 // system id of every job a case inserted, for testNothingLeftQueued
 }
 
 func (st *suite) store(t *testing.T) plugin.Storer {
@@ -149,6 +157,9 @@ func Run(t *testing.T, open Open) {
 		{`HeartbeatCleanup`, st.testHeartbeatCleanup},
 		{`FinalizeCleanup`, st.testFinalizeCleanup},
 		{`DeleteFinished`, st.testDeleteFinished},
+
+		// last: checks what every case above left behind
+		{`NothingLeftQueued`, st.testNothingLeftQueued},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, tt.test)
@@ -174,4 +185,27 @@ func sorted(s *set.Set[string]) []string {
 
 func tags(items ...string) *set.Set[string] {
 	return set.New(items)
+}
+
+// testNothingLeftQueued: every job the cases above inserted is off the queue once they've ended,
+// so a case that acts on every queued job never finds another case's.
+func (st *suite) testNothingLeftQueued(t *testing.T) {
+	_, fx := st.open(t)
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	if len(st.inserted) == 0 {
+		t.Fatal("no jobs recorded: nothing to check")
+	}
+	var left int
+	for _, id := range st.inserted {
+		if l := fx.Lease(t, id); l.State != NoLease {
+			left++
+			if left <= 5 {
+				t.Errorf("job %d left %s", id, l.State)
+			}
+		}
+	}
+	if left > 0 {
+		t.Errorf("%d of %d jobs left on the queue", left, len(st.inserted))
+	}
 }

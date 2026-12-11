@@ -48,6 +48,7 @@ func viewJob(j *job.Job) jobView {
 // jobFixture is a store with a command and a cluster for jobs to point at, and the fixtures for
 // what the store has no method for.
 type jobFixture struct {
+	st      *suite
 	jobs    plugin.JobStore // the store under test, checking the queue invariant after every call
 	checked *queueChecked
 	fx      Fixtures
@@ -59,7 +60,7 @@ func (st *suite) newJobFixture(t *testing.T) *jobFixture {
 	t.Helper()
 	s, fx := st.open(t)
 	checked := newQueueChecked(t, s.Jobs(), fx)
-	f := &jobFixture{jobs: checked, checked: checked, fx: fx, command: uniqueID(`cmd`), cluster: uniqueID(`cl`)}
+	f := &jobFixture{st: st, jobs: checked, checked: checked, fx: fx, command: uniqueID(`cmd`), cluster: uniqueID(`cl`)}
 	mustReconcileCommands(t, s.Commands(), newCommand(f.command, status.Active, `alice`, `shell`))
 	mustReconcileClusters(t, s.Clusters(), newCluster(f.cluster, status.Active, `alice`))
 	return f
@@ -79,13 +80,28 @@ func (f *jobFixture) newJob(id string, s jobStatus.Status, user string, jobTags 
 	}
 }
 
-// insert stores j and returns it as Get reads it back.
+// insert stores j and returns it as Get reads it back. j leaves the queue when t ends.
 func (f *jobFixture) insert(t *testing.T, j *job.Job) *job.Job {
 	t.Helper()
 	if err := f.jobs.Insert(context.Background(), j, f.command, f.cluster); err != nil {
 		t.Fatal(err)
 	}
+	f.dequeueAtEnd(t, j)
 	return f.get(t, j.ID)
+}
+
+// dequeueAtEnd takes a stored job off the queue when t ends, so cases that act on every queued
+// job (Claim, ClaimForCleanup) never see another case's. The invariant check stops watching it
+// first: a job taken off the queue before it's final would otherwise fail it.
+func (f *jobFixture) dequeueAtEnd(t *testing.T, j *job.Job) {
+	t.Helper()
+	f.st.mu.Lock()
+	f.st.inserted = append(f.st.inserted, j.SystemID)
+	f.st.mu.Unlock()
+	t.Cleanup(func() {
+		f.checked.forget(j.SystemID)
+		f.fx.SetLease(t, j.SystemID, Lease{State: NoLease})
+	})
 }
 
 func (f *jobFixture) get(t *testing.T, id string) *job.Job {
@@ -126,6 +142,7 @@ func (st *suite) testJobInsert(t *testing.T) {
 			if err := f.jobs.Insert(context.Background(), j, f.command, f.cluster); err != nil {
 				t.Fatal(err)
 			}
+			f.dequeueAtEnd(t, j)
 			got := f.get(t, j.ID)
 			if !reflect.DeepEqual(viewJob(got), f.want(j)) {
 				t.Errorf("got %+v, want %+v", viewJob(got), f.want(j))
@@ -367,6 +384,7 @@ func (st *suite) testJobListLimit(t *testing.T) {
 		if err := f.jobs.Insert(context.Background(), j, f.command, f.cluster); err != nil {
 			t.Fatal(err)
 		}
+		f.dequeueAtEnd(t, j)
 	}
 
 	ids, page := listJobIDs(t, f.jobs, prefix, plugin.JobsQuery{Limit: 2})
@@ -385,6 +403,7 @@ func (st *suite) testJobListCapsThePage(t *testing.T) {
 		if err := f.jobs.Insert(context.Background(), j, f.command, f.cluster); err != nil {
 			t.Fatal(err)
 		}
+		f.dequeueAtEnd(t, j)
 	}
 
 	for _, limit := range []int{0, -1, plugin.MaxJobsPage + 50} {
