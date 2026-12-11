@@ -9,7 +9,8 @@
 //	}
 //
 // Fixtures is what the suite needs and the interface doesn't offer: reading and setting a job's
-// queue entry and timestamps. Each store implements it against its own schema.
+// queue entry and timestamps, and holding a job's lock. Each store implements it against its own
+// schema.
 //
 // Stores share one database across a test binary, so the suite uses ids no other test uses, and
 // tests of things that act on every job (claiming, cleanup) only look at their own jobs.
@@ -38,8 +39,16 @@ type Open func(t *testing.T) (plugin.Storer, Fixtures)
 type Fixtures interface {
 	// Lease returns a job's queue entry.
 	Lease(t *testing.T, systemJobID int64) Lease
-	// SetLease puts a queued job's entry in l's state. NoLease takes the job off the queue.
+	// SetLease puts a queued job's entry in l's state. NoLease takes the job off the queue. The
+	// suite also calls it from a CleanupRequest's Decide, as another janitor or agent taking the
+	// job between the pick and the claim, for a CANCELING job no agent holds.
 	SetLease(t *testing.T, systemJobID int64, l Lease)
+	// LockJob takes the lock a janitor takes on a job before it changes who holds the job, and
+	// returns while holding it. changeLease waits until another caller is blocked on that lock
+	// (failing t if none is, within a few seconds), puts the job's entry in l's state, as SetLease
+	// does, and releases the lock. If changeLease is never called, the lock is released when the
+	// test ends.
+	LockJob(t *testing.T, systemJobID int64) (changeLease func(l Lease))
 	// SetCreatedAt changes when a job was submitted.
 	SetCreatedAt(t *testing.T, systemJobID int64, at time.Time)
 	// SetUpdated changes a job's status and when it last changed.
@@ -114,7 +123,9 @@ func Run(t *testing.T, open Open) {
 		{`JobList`, st.testJobList},
 		{`JobListPaging`, st.testJobListPaging},
 		{`JobListLimit`, st.testJobListLimit},
+		{`JobListCapsThePage`, st.testJobListCapsThePage},
 		{`JobListInvalidCursor`, st.testJobListInvalidCursor},
+		{`JobErrorCut`, st.testJobErrorCut},
 
 		// the queue
 		{`JobClaim`, st.testJobClaim},
@@ -129,10 +140,12 @@ func Run(t *testing.T, open Open) {
 		{`JobEndedByJanitor`, st.testJobEndedByJanitor},
 		{`SyncJobInsertedOnlyWhenFinal`, st.testSyncJobInsertedOnlyWhenFinal},
 		{`QueueInvariant`, st.testQueueInvariant},
+		{`LeaseChecksSeeTheJanitorsChange`, st.testLeaseChecksSeeTheJanitorsChange},
 
 		// the janitor
 		{`ClaimForCleanup`, st.testClaimForCleanup},
 		{`ClaimForCleanupFindsNothing`, st.testClaimForCleanupFindsNothing},
+		{`ClaimForCleanupSkipsJobsTakenMeanwhile`, st.testClaimForCleanupSkipsJobsTakenMeanwhile},
 		{`HeartbeatCleanup`, st.testHeartbeatCleanup},
 		{`FinalizeCleanup`, st.testFinalizeCleanup},
 		{`DeleteFinished`, st.testDeleteFinished},

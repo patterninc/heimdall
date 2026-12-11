@@ -3,7 +3,6 @@ package postgres
 import (
 	"context"
 	"fmt"
-	"strings"
 	"testing"
 	"time"
 
@@ -20,7 +19,7 @@ import (
 )
 
 // The store's behaviour is tested by the conformance suite (conformance_test.go). These tests
-// cover what is Postgres's own: column limits, the page cap, and the tag tables.
+// cover what is Postgres's own: the tag tables.
 
 // jobFixture is a store with a command and a cluster for jobs to point at. db is the store's
 // database, for checks the store has no method for.
@@ -64,19 +63,6 @@ func (f *jobFixture) insert(t *testing.T, id string) *job.Job {
 	return j
 }
 
-// hold makes agent the holder of a queued job's run claim, as Claim would.
-func (f *jobFixture) hold(t *testing.T, systemID int64, agent string) {
-	t.Helper()
-	sess, err := f.db.NewSession(false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer sess.Close()
-	if _, err := sess.Exec(`update active_jobs set agent_name = $2, last_heartbeat = extract(epoch from now())::int, routine_type_id = 1 where system_job_id = $1`, systemID, agent); err != nil {
-		t.Fatal(err)
-	}
-}
-
 // count returns a job's rows in table.
 func (f *jobFixture) count(t *testing.T, table string, systemID int64) int {
 	t.Helper()
@@ -94,42 +80,6 @@ func (f *jobFixture) count(t *testing.T, table string, systemID int64) int {
 		t.Fatal(err)
 	}
 	return n
-}
-
-// Finish cuts a job's error to the column's 1024 characters rather than failing.
-func TestJobFinishCutsLongErrors(t *testing.T) {
-	f := newJobFixture(t)
-	j := f.insert(t, uniqueID(`job`))
-	f.hold(t, j.SystemID, `agent-a`)
-	j.Status, j.Error = jobStatus.Failed, strings.Repeat(`e`, 2000)
-	if err := f.jobs.Finish(context.Background(), `agent-a`, j); err != nil {
-		t.Fatal(err)
-	}
-	got, err := f.jobs.Get(context.Background(), j.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got.Error != strings.Repeat(`e`, 1024) {
-		t.Errorf("error of %d chars, want 1024", len(got.Error))
-	}
-}
-
-// A page holds at most maxJobsPage jobs, whatever the query asks for.
-func TestJobListCapsThePage(t *testing.T) {
-	f := newJobFixture(t)
-	prefix := uniqueID(`cap`)
-	for i := range maxJobsPage + 1 {
-		f.insert(t, fmt.Sprintf("%s-%03d", prefix, i))
-	}
-	for _, limit := range []int{0, -1, maxJobsPage + 50} {
-		page, err := f.jobs.List(context.Background(), plugin.JobsQuery{Name: prefix + `-%`, Limit: limit})
-		if err != nil {
-			t.Fatal(err)
-		}
-		if len(page.Jobs) != maxJobsPage || page.Next == `` {
-			t.Errorf("limit %d: %d jobs, next %q; want %d and a cursor", limit, len(page.Jobs), page.Next, maxJobsPage)
-		}
-	}
 }
 
 // DeleteFinished deletes a job's tags and criteria with it.

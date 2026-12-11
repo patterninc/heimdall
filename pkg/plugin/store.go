@@ -37,6 +37,16 @@ var (
 	ErrLeaseLost = errors.New(`agent no longer holds the job`)
 )
 
+// Limits every store keeps to, so clients see the same behaviour whatever the store.
+const (
+	// MaxJobErrorLength is the most characters of a job's error a store keeps: Insert and Finish
+	// cut a longer one to this length rather than fail.
+	MaxJobErrorLength = 1024
+	// MaxJobsPage is the most jobs JobStore.List returns in one page, and the page size when the
+	// query asks for none.
+	MaxJobsPage = 101
+)
+
 // Storer is everything heimdall keeps: what a store plugin implements. It hands out one store per
 // kind of object heimdall has: commands, clusters and jobs.
 //
@@ -209,6 +219,7 @@ type JobStore interface {
 	// Insert records a job that runs the command and cluster with these IDs, with its tags and
 	// criteria, and sets j.SystemID. An async job (!j.IsSync) is also queued for an agent to claim.
 	// A sync job is never queued, so Insert refuses one that hasn't ended and stores nothing.
+	// j.Error is cut to MaxJobErrorLength characters.
 	Insert(ctx context.Context, j *job.Job, commandID, clusterID string) error
 	// Get returns a job by ID, with its context, tags, criteria and attributes, or ErrNotFound.
 	Get(ctx context.Context, id string) (*job.Job, error)
@@ -236,7 +247,8 @@ type JobStore interface {
 	// to clean up and end. Any other status is an error and changes nothing: a job that isn't
 	// final never leaves the queue. Finish acts only while the agent still holds its run claim,
 	// checked in the same step that gives the claim up; otherwise it changes nothing and returns
-	// ErrLeaseLost, since the janitor or another agent now owns the job's outcome.
+	// ErrLeaseLost, since the janitor or another agent now owns the job's outcome. j.Error is cut
+	// to MaxJobErrorLength characters.
 	Finish(ctx context.Context, agent string, j *job.Job) error
 	// Keepalive refreshes the agent's claim on a job it runs. It never touches a claim the agent
 	// doesn't hold, including the janitor's claim under the same agent name.
@@ -276,7 +288,7 @@ type JobsQuery struct {
 	OrderBy   JobsOrder
 	Ascending bool   // newest first when false
 	Cursor    string // JobsPage.Next of the previous page; empty for the first page
-	Limit     int    // the page size; the store may cap it
+	Limit     int    // the page size: at most MaxJobsPage, and MaxJobsPage when zero or less
 }
 
 // JobsOrder is the field a job list is sorted by. Jobs that tie are ordered by when they were

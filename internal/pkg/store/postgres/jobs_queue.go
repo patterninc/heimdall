@@ -218,7 +218,7 @@ func finish(sess *Session, agent string, j *job.Job) error {
 		if deleted == 0 {
 			return fmt.Errorf("finish job %d: %w", j.SystemID, plugin.ErrLeaseLost)
 		}
-		if _, err := sess.Exec(queryJobStatusUpdate, j.Status, j.Error, attributesJSON(j), j.SystemID); err != nil {
+		if _, err := sess.Exec(queryJobStatusUpdate, j.Status, jobError(j), attributesJSON(j), j.SystemID); err != nil {
 			return fmt.Errorf("status_update: %w", err)
 		}
 		return nil
@@ -231,7 +231,7 @@ func finish(sess *Session, agent string, j *job.Job) error {
 	if released == 0 {
 		return fmt.Errorf("finish job %d: %w", j.SystemID, plugin.ErrLeaseLost)
 	}
-	if _, err := sess.Exec(queryJobCancelingUpdate, j.Error, attributesJSON(j), j.SystemID); err != nil {
+	if _, err := sess.Exec(queryJobCancelingUpdate, jobError(j), attributesJSON(j), j.SystemID); err != nil {
 		return fmt.Errorf("canceling_update: %w", err)
 	}
 	return nil
@@ -264,6 +264,18 @@ func (s *jobStore) Keepalive(ctx context.Context, systemJobID int64, agent strin
 	_, err = sess.Exec(queryActiveJobKeepalive, systemJobID, agent)
 	return err
 
+}
+
+// jobError is j's error cut to plugin.MaxJobErrorLength characters, as the store keeps it.
+func jobError(j *job.Job) string {
+	n := 0
+	for i := range j.Error {
+		if n == plugin.MaxJobErrorLength {
+			return j.Error[:i]
+		}
+		n++
+	}
+	return j.Error
 }
 
 // attributesJSON is j's attributes for the status update: empty keeps the ones already stored.

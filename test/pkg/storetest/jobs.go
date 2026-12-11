@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	heimdallContext "github.com/patterninc/heimdall/pkg/context"
 	"github.com/patterninc/heimdall/pkg/object"
@@ -358,7 +359,6 @@ func (st *suite) testJobListPaging(t *testing.T) {
 }
 
 // testJobListLimit: a page holds no more jobs than the query's limit, and says there's more.
-// (A store may also cap the page size; that cap is the store's own to test.)
 func (st *suite) testJobListLimit(t *testing.T) {
 	f := st.newJobFixture(t)
 	prefix := uniqueID(`lim`)
@@ -375,10 +375,85 @@ func (st *suite) testJobListLimit(t *testing.T) {
 	}
 }
 
+// testJobListCapsThePage: a page holds at most plugin.MaxJobsPage jobs, whatever the query's limit,
+// and that many when it names none.
+func (st *suite) testJobListCapsThePage(t *testing.T) {
+	f := st.newJobFixture(t)
+	prefix := uniqueID(`cap`)
+	for i := range plugin.MaxJobsPage + 1 {
+		j := f.newJob(fmt.Sprintf("%s-%03d", prefix, i), jobStatus.New, `alice`)
+		if err := f.jobs.Insert(context.Background(), j, f.command, f.cluster); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	for _, limit := range []int{0, -1, plugin.MaxJobsPage + 50} {
+		ids, page := listJobIDs(t, f.jobs, prefix, plugin.JobsQuery{Limit: limit})
+		if len(ids) != plugin.MaxJobsPage || page.Next == `` {
+			t.Errorf("limit %d: %d jobs, next %q; want %d and a cursor", limit, len(ids), page.Next, plugin.MaxJobsPage)
+		}
+	}
+}
+
 func (st *suite) testJobListInvalidCursor(t *testing.T) {
 	s := st.store(t).Jobs()
 	_, err := s.List(context.Background(), plugin.JobsQuery{Cursor: `not a cursor`})
 	if !errors.Is(err, plugin.ErrInvalidCursor) {
 		t.Errorf("got error %v, want %v", err, plugin.ErrInvalidCursor)
 	}
+}
+
+// testJobErrorCut: every write that stores a job's error cuts it to plugin.MaxJobErrorLength
+// characters rather than fail. The cut counts characters, not bytes.
+func (st *suite) testJobErrorCut(t *testing.T) {
+	f := st.newJobFixture(t)
+	ctx := context.Background()
+
+	// the cut falls right after a two-byte character
+	long := strings.Repeat(`e`, plugin.MaxJobErrorLength-1) + strings.Repeat(`é`, 500)
+	want := strings.Repeat(`e`, plugin.MaxJobErrorLength-1) + `é`
+
+	tests := []struct {
+		name  string
+		write func(t *testing.T) *job.Job // stores a job with the long error and returns it
+	}{
+		{`Insert of an ended sync job`, func(t *testing.T) *job.Job {
+			j := f.newJob(uniqueID(`job`), jobStatus.Failed, `alice`)
+			j.IsSync, j.Error = true, long
+			return f.insert(t, j)
+		}},
+		{`Finish with a final status`, func(t *testing.T) *job.Job {
+			j := f.insert(t, f.newJob(uniqueID(`job`), jobStatus.Running, `alice`))
+			f.setLease(t, j.SystemID, Claimed, `agent-a`, 5, 0)
+			j.Status, j.Error = jobStatus.Failed, long
+			if err := f.jobs.Finish(ctx, `agent-a`, j); err != nil {
+				t.Fatal(err)
+			}
+			return j
+		}},
+		{`Finish as CANCELING`, func(t *testing.T) *job.Job {
+			j := f.insert(t, f.newJob(uniqueID(`job`), jobStatus.Running, `alice`))
+			f.setLease(t, j.SystemID, Claimed, `agent-a`, 5, 0)
+			j.Status, j.Error = jobStatus.Canceling, long
+			if err := f.jobs.Finish(ctx, `agent-a`, j); err != nil {
+				t.Fatal(err)
+			}
+			return j
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			j := tt.write(t)
+			if got := f.get(t, j.ID).Error; got != want {
+				t.Errorf("error of %d characters ending %q, want %d ending %q",
+					utf8.RuneCountInString(got), lastRunes(got, 2), plugin.MaxJobErrorLength, lastRunes(want, 2))
+			}
+		})
+	}
+}
+
+// lastRunes returns the last n characters of s.
+func lastRunes(s string, n int) string {
+	r := []rune(s)
+	return string(r[max(0, len(r)-n):])
 }

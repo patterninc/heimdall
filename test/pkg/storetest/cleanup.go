@@ -189,6 +189,86 @@ func (st *suite) testClaimForCleanupFindsNothing(t *testing.T) {
 	}
 }
 
+// testClaimForCleanupSkipsJobsTakenMeanwhile: two janitors can pick the same job when one claims
+// it between the other's pick and its claim. The second must then leave the job alone rather than
+// take over a fresh claim, or both run Cleanup and use up an attempt; and it must not end a job
+// someone else now holds. Decide runs in that window, so each job's holder changes there.
+func (st *suite) testClaimForCleanupSkipsJobsTakenMeanwhile(t *testing.T) {
+	f := st.newJobFixture(t)
+	f.drain(t)
+
+	tests := []struct {
+		name        string
+		meanwhile   Lease // the job's entry once it has been picked
+		decision    plugin.CleanupDecision
+		wantClaimed bool
+		wantLease   Lease // State, Agent and Attempts
+	}{
+		{`another janitor claimed it`, Lease{State: Cleaning, Agent: otherJanitor, Attempts: 1}, plugin.Claim,
+			false, Lease{State: Cleaning, Agent: otherJanitor, Attempts: 1}},
+		{`another janitor claimed it, ending`, Lease{State: Cleaning, Agent: otherJanitor, Attempts: 1}, plugin.End,
+			false, Lease{State: Cleaning, Agent: otherJanitor, Attempts: 1}},
+		{`an agent claimed it`, Lease{State: Claimed, Agent: `agent-a`}, plugin.Claim,
+			false, Lease{State: Claimed, Agent: `agent-a`}},
+		{`its queue entry is gone`, Lease{State: NoLease}, plugin.Claim,
+			true, Lease{State: Cleaning, Agent: thisJanitor, Attempts: 1}},
+	}
+
+	jobs := make([]*job.Job, len(tests))
+	byID := map[int64]int{}
+	for i := range tests {
+		// CANCELING and released by its agent: the janitor picks it
+		jobs[i] = f.insert(t, f.newJob(uniqueID(`meanwhile`), jobStatus.Canceling, `alice`))
+		f.setLease(t, jobs[i].SystemID, Released, ``, 60, 0)
+		byID[jobs[i].SystemID] = i
+	}
+
+	picked := map[int]bool{}
+	claims, err := f.jobs.ClaimForCleanup(context.Background(), plugin.CleanupRequest{
+		Agent: thisJanitor, Limit: 100, StaleAfter: staleAfter, AWOLAfter: awolAfter,
+		Decide: func(c plugin.CleanupCandidate) plugin.CleanupDecision {
+			i, ours := byID[c.Job.SystemID]
+			if !ours {
+				t.Errorf("picked job %s, which isn't this test's", c.Job.ID)
+				return plugin.Release
+			}
+			picked[i] = true
+			f.fx.SetLease(t, c.Job.SystemID, tests[i].meanwhile)
+			return tests[i].decision
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var wantClaimed []string
+	for i, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if !picked[i] {
+				t.Fatal("not picked")
+			}
+			if s := f.get(t, jobs[i].ID).Status; s != jobStatus.Canceling {
+				t.Errorf("status %v, want it left %v", s, jobStatus.Canceling)
+			}
+			l := f.fx.Lease(t, jobs[i].SystemID)
+			if l.State != tt.wantLease.State || l.Agent != tt.wantLease.Agent || l.Attempts != tt.wantLease.Attempts {
+				t.Errorf("lease %s held by %q with %d attempts, want %s by %q with %d",
+					l.State, l.Agent, l.Attempts, tt.wantLease.State, tt.wantLease.Agent, tt.wantLease.Attempts)
+			}
+		})
+		if tt.wantClaimed {
+			wantClaimed = append(wantClaimed, jobs[i].ID)
+		}
+	}
+
+	if got := jobIDs(claims.Claimed); !reflect.DeepEqual(got, wantClaimed) {
+		t.Errorf("Claimed %v, want %v", got, wantClaimed)
+	}
+	if len(claims.Ended) > 0 {
+		t.Errorf("ended %v, want none: each job was taken after it was picked", jobIDs(claims.Ended))
+	}
+}
+
 func jobIDs(jobs []*job.Job) []string {
 	var ids []string
 	for _, j := range jobs {

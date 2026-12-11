@@ -81,7 +81,7 @@ func (s *jobStore) Insert(ctx context.Context, j *job.Job, commandID, clusterID 
 	defer sess.Close()
 
 	systemID, err := sess.InsertRow(queryJobInsert, clusterID, commandID, j.Status, j.ID, j.Name, j.Version, j.Description,
-		j.Context.String(), j.Error, j.User, j.IsSync, j.StoreResultSync, j.CanceledBy)
+		j.Context.String(), jobError(j), j.User, j.IsSync, j.StoreResultSync, j.CanceledBy)
 	if err != nil {
 		telemetryJobStoreInsert.Error("insert")
 		return err
@@ -230,8 +230,8 @@ func (s *jobStore) List(ctx context.Context, q plugin.JobsQuery) (*plugin.JobsPa
 	}
 
 	limit := q.Limit
-	if limit <= 0 || limit > maxJobsPage {
-		limit = maxJobsPage
+	if limit <= 0 || limit > plugin.MaxJobsPage {
+		limit = plugin.MaxJobsPage
 	}
 
 	sess, err := s.db.NewSessionContext(ctx, false)
