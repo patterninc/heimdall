@@ -40,8 +40,10 @@ api:
 
 ## 🔀 proxy
 
-The `proxy` api plugin passes the requests under its path to another HTTP server. Its first use is
-putting heimdall's metrics on the API port, for setups that can only scrape one port.
+The `proxy` api plugin passes the requests under its path to another HTTP server. It puts
+heimdall's metrics on the API port, for setups that can only scrape one port, and serves the web
+UI: an entry at `path: /` with `target: http://127.0.0.1:3000` gets every request no other route
+takes and passes it to the Next.js server.
 
 ### ⚙️ Configuration
 
@@ -59,8 +61,10 @@ api:
 - A request keeps its method, path, query and body: `GET /metrics?x=1` goes to
   `http://localhost:9091/metrics?x=1`. A target with a path prefixes it: `target: http://host/base`
   sends `/metrics` to `/base/metrics`.
-- `X-Forwarded-For`, `-Host` and `-Proto` are set; every other header, credentials included, is
-  passed as the client sent it. Point it only at servers you trust with them.
+- `X-Forwarded-For`, `-Host` and `-Proto` are set, and heimdall sets `X-Heimdall-User`, `-Groups`
+  and `-Version` to the caller it identified (see [plugins/README.md](../README.md)); every other
+  header, credentials included, is passed as the client sent it. Point it only at servers you
+  trust with them.
 - Heimdall's rules apply before the proxy sees a request: anonymous callers may only `GET` and
   `HEAD`, and the request is measured as `heimdall_api_extension_*{name="metrics"}`.
 - A target that is down answers 502.

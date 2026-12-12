@@ -20,8 +20,11 @@ var (
 //
 // Heimdall applies its own rules before the handler sees a request: the identity plugin identifies
 // the caller (rejected credentials get 401), anonymous callers may only GET and HEAD, the request
-// body is limited, and every request is measured. The handler decides everything else, including
-// which methods it serves and who may use them (Host.IsAdmin).
+// body is limited, and every request is measured. The request carries the caller as headers, set by
+// heimdall and never by the client, for a plugin that forwards it: X-Heimdall-User,
+// X-Heimdall-Groups (sorted, comma-separated, each group percent-encoded) and X-Heimdall-Version.
+// An anonymous caller has no user or groups. The handler decides everything else, including which
+// methods it serves and who may use them (Host.IsAdmin).
 type Extension interface {
 	// Handler returns the handler to mount. Heimdall calls it once, after building the store, so an
 	// error here stops startup.
@@ -49,7 +52,8 @@ func APIPlugin[T Extension](name string, newFunc func() T) Plugin {
 }
 
 // API is one entry of the `api:` config list: an api plugin and where heimdall mounts it. A path
-// that ends in / mounts the plugin on that whole subtree.
+// that ends in / mounts the plugin on that whole subtree. A plugin at path / gets every request no
+// other route takes; the web UI is served that way.
 //
 //	api:
 //	  - name: metrics

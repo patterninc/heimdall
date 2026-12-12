@@ -39,13 +39,17 @@ clusters:
 
 An api plugin implements `plugin.Extension` (`Handler(host)`) and registers with `plugin.APIPlugin`.
 Heimdall calls `Handler` once at startup, after building the store, and mounts the handler at the
-entry's `path`; a path that ends in `/` mounts the whole subtree. `host` gives the plugin the store
-(`host.Store`, and `host.Store.DB()` for a SQL store's `*sql.DB`), the request's caller
-(`host.Caller(r)`) and whether a caller is an admin (`host.IsAdmin`). Heimdall's rules apply before
-the handler sees a request: the identity plugin identifies the caller, anonymous callers may only
-`GET` and `HEAD`, the body is limited and every request is measured. A path that conflicts with a
-built-in route or another entry fails `heimdall validate`. Api plugins run in heimdall's process,
-with its access to the store: install only ones you trust.
+entry's `path`; a path that ends in `/` mounts the whole subtree. A plugin at path `/` gets every
+request no other route takes; the web UI is served that way. `host` gives
+the plugin the store (`host.Store`, and `host.Store.DB()` for a SQL store's `*sql.DB`), the
+request's caller (`host.Caller(r)`) and whether a caller is an admin (`host.IsAdmin`). Heimdall's
+rules apply before the handler sees a request: the identity plugin identifies the caller, anonymous
+callers may only `GET` and `HEAD`, the body is limited and every request is measured. The request
+arrives with `X-Heimdall-User`, `X-Heimdall-Groups` (sorted, comma-separated, each group
+percent-encoded) and `X-Heimdall-Version` set by heimdall, never by the client, so a plugin or the
+server it forwards to can trust them; an anonymous caller has no user or groups. A path that
+conflicts with a built-in route or another entry fails `heimdall validate`. Api plugins run in
+heimdall's process, with its access to the store: install only ones you trust.
 
 ```yaml
 api:

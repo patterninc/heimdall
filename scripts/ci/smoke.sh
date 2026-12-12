@@ -90,7 +90,7 @@ grep -qE '^heimdall_job_duration_microseconds_count\{[^}]*command="ping-0.0.1"' 
   || fail "metrics on the API port don't show the ping job"
 ok "metrics served on the API port"
 
-# 8. the web UI is reachable through the Go proxy (Next.js may start a little later)
+# 8. the web UI is reachable through its api entry at / (Next.js may start a little later)
 deadline=$((SECONDS + 60))
 until curl -fsS -o /dev/null "${BASE_URL}/jobs"; do
   (( SECONDS < deadline )) || fail "web UI not reachable at ${BASE_URL}/jobs"
