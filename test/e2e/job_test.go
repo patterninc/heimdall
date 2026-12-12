@@ -52,3 +52,18 @@ func TestAsyncJobLifecycle(t *testing.T) {
 		c.as(`someone-else@heimdall`).mustDo(t, http.MethodGet, `/job/`+submitted.ID+`/result`, nil, http.StatusForbidden)
 	})
 }
+
+// TestSubmitJobIgnoresClientStatus checks that the server owns a new job's status and timestamps: a
+// body that claims the job already SUCCEEDED gets a NEW job.
+func TestSubmitJobIgnoresClientStatus(t *testing.T) {
+	c := newClient(t)
+
+	body := pingJob(uniqueName(t))
+	body[`status`] = 6 // SUCCEEDED
+	body[`created_at`] = 1
+
+	j := decode[jobResponse](t, c.mustDo(t, http.MethodPost, `/job`, body, http.StatusOK))
+	if j.Status != `NEW` {
+		t.Errorf("submit with status SUCCEEDED returned status %s, want NEW", j.Status)
+	}
+}

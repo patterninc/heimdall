@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/patterninc/heimdall/pkg/object/cluster"
-	"github.com/patterninc/heimdall/pkg/object/status"
 	"github.com/patterninc/heimdall/pkg/plugin"
 )
 
@@ -110,11 +109,11 @@ func (h *Heimdall) getClusterHealth(ctx context.Context, req *clusterHealthReque
 }
 
 func (h *Heimdall) resolveProbeForCluster(cl *cluster.Cluster) *clusterProbe {
-	if cl.Status != status.Active || !cl.HealthCheck {
+	if !h.clusterActive(cl) || !cl.HealthCheck {
 		return nil
 	}
 	for _, cmd := range h.Commands {
-		if cmd.Status != status.Active {
+		if !h.commandActive(cmd) {
 			continue
 		}
 		if cl.Tags.Contains(cmd.ClusterTags) {
@@ -131,11 +130,11 @@ func (h *Heimdall) resolveProbeForCluster(cl *cluster.Cluster) *clusterProbe {
 func (h *Heimdall) resolveClusterProbes() []*clusterProbe {
 	var probes []*clusterProbe
 	for _, cl := range h.Clusters {
-		if cl.Status != status.Active || !cl.HealthCheck {
+		if !h.clusterActive(cl) || !cl.HealthCheck {
 			continue
 		}
 		for _, cmd := range h.Commands {
-			if cmd.Status != status.Active {
+			if !h.commandActive(cmd) {
 				continue
 			}
 			if cl.Tags.Contains(cmd.ClusterTags) {

@@ -8,10 +8,8 @@ import (
 	"io"
 	"maps"
 	"net/http"
+	"strconv"
 	"time"
-
-	"github.com/gorilla/mux"
-	"github.com/hladush/go-telemetry/pkg/telemetry"
 )
 
 const (
@@ -26,9 +24,15 @@ const (
 var (
 	ErrNoCaller        = fmt.Errorf(`cannot identify caller -- access denied`)
 	ErrUnknownEndpoint = fmt.Errorf(`unknown endpoint`)
+	// ErrMethodNotAllowed: the path exists, but not for this method (405, with Allow)
+	ErrMethodNotAllowed = fmt.Errorf(`method not allowed`)
 	// ErrBadRequest marks a client mistake (malformed body, bad query, invalid cursor): 400, not 500
-	ErrBadRequest        = fmt.Errorf(`bad request`)
-	payloadHandlerMethod = telemetry.NewMethod("payload_handler", "heimdall")
+	ErrBadRequest = fmt.Errorf(`bad request`)
+)
+
+var (
+	telemetryPayloadHandler = telemetryPackage.Method(`payloadHandler`)
+	telemetryWriteAPIError  = telemetryPackage.Method(`writeAPIError`)
 )
 
 type hasID interface {
@@ -36,8 +40,8 @@ type hasID interface {
 }
 
 func writeAPIError(w http.ResponseWriter, err error, obj any) {
-	// API request error count
-	payloadHandlerMethod.LogAndCountError(err)
+
+	defer telemetryWriteAPIError.Latency(time.Now())
 
 	response := map[string]string{
 		errorKey: err.Error(),
@@ -49,15 +53,20 @@ func writeAPIError(w http.ResponseWriter, err error, obj any) {
 
 	responseJSON, _ := json.Marshal(response)
 
+	status := statusForError(err)
 	w.Header().Add(contentTypeKey, contentTypeJSON)
-	w.WriteHeader(statusForError(err))
+	w.WriteHeader(status)
 	w.Write(responseJSON)
+
+	// tagged with the status, so every API error response is counted by kind, whoever wrote it
+	telemetryWriteAPIError.Success(strconv.Itoa(status))
+
 }
 
 func statusForError(err error) int {
 	var tooLarge *http.MaxBytesError
 	switch {
-	case errors.Is(err, ErrCallerNotAllowed):
+	case errors.Is(err, ErrCallerNotAllowed), errors.Is(err, ErrNotJobOwner), errors.Is(err, ErrAdminOnly):
 		return http.StatusForbidden
 	case errors.Is(err, ErrNoCaller):
 		return http.StatusUnauthorized
@@ -67,7 +76,9 @@ func statusForError(err error) int {
 		errors.Is(err, ErrUnknownJobID), errors.Is(err, ErrUnknownCommandID), errors.Is(err, ErrUnknownClusterID),
 		errors.Is(err, ErrFileNotFound):
 		return http.StatusNotFound
-	case errors.Is(err, ErrJobCancelFailed):
+	case errors.Is(err, ErrMethodNotAllowed):
+		return http.StatusMethodNotAllowed
+	case errors.Is(err, ErrJobCancelFailed), errors.Is(err, ErrCatalogEntryDeleted):
 		return http.StatusConflict
 	case errors.As(err, &tooLarge):
 		return http.StatusRequestEntityTooLarge
@@ -91,18 +102,16 @@ func (h *Heimdall) limitRequestBody(next http.Handler) http.Handler {
 }
 
 func payloadHandler[T any](fn func(context.Context, *T) (any, error)) http.HandlerFunc {
-	// start latency timer
-	defer payloadHandlerMethod.RecordLatency(time.Now())
-
 	return func(w http.ResponseWriter, r *http.Request) {
+
+		defer telemetryPayloadHandler.Latency(time.Now())
+
 		// let's read the request payload
 		defer r.Body.Close()
 
-		// API request count
-		payloadHandlerMethod.CountRequest()
-
 		data, err := io.ReadAll(r.Body)
 		if err != nil {
+			telemetryPayloadHandler.Error("read_all")
 			writeAPIError(w, err, nil)
 			return
 		}
@@ -111,6 +120,7 @@ func payloadHandler[T any](fn func(context.Context, *T) (any, error)) http.Handl
 		var payload T
 		if len(data) > 2 {
 			if err := json.Unmarshal(data, &payload); err != nil {
+				telemetryPayloadHandler.Error("unmarshal")
 				writeAPIError(w, fmt.Errorf("%w: %w", ErrBadRequest, err), nil)
 				return
 			}
@@ -118,6 +128,7 @@ func payloadHandler[T any](fn func(context.Context, *T) (any, error)) http.Handl
 
 		// URL params and query override the JSON Payload
 		if err := applyQuery(&payload, r); err != nil {
+			telemetryPayloadHandler.Error("apply_query")
 			writeAPIError(w, err, nil)
 			return
 		}
@@ -125,6 +136,8 @@ func payloadHandler[T any](fn func(context.Context, *T) (any, error)) http.Handl
 		// execute request
 		result, err := fn(r.Context(), &payload)
 		if err != nil {
+			// marked with the status, so client mistakes (4xx) and our failures (5xx) stay apart
+			telemetryPayloadHandler.Error(strconv.Itoa(statusForError(err)))
 			writeAPIError(w, err, result)
 			return
 		}
@@ -132,13 +145,14 @@ func payloadHandler[T any](fn func(context.Context, *T) (any, error)) http.Handl
 		w.Header().Add(contentTypeKey, contentTypeJSON)
 		w.WriteHeader(http.StatusOK)
 		if err := json.NewEncoder(w).Encode(result); err != nil {
-			writeAPIError(w, err, result)
-			payloadHandlerMethod.LogAndCountError(err)
+			// the 200 header is out, so the response can't become an error: record it and stop
+			telemetryPayloadHandler.Error("encode")
 			return
 		}
 
 		// API request success count
-		payloadHandlerMethod.CountSuccess()
+		telemetryPayloadHandler.Success()
+
 	}
 
 }
@@ -155,7 +169,7 @@ func applyQuery[T any](obj *T, r *http.Request) error {
 			}
 		}
 	}
-	maps.Copy(vars, mux.Vars(r))
+	maps.Copy(vars, pathValues(r))
 
 	// inject caller's username
 	// we want this to be the last assignment to overwrite anything user passes

@@ -7,7 +7,6 @@ import (
 	"os/exec"
 	"path"
 
-	heimdallContext "github.com/patterninc/heimdall/pkg/context"
 	"github.com/patterninc/heimdall/pkg/object/cluster"
 	"github.com/patterninc/heimdall/pkg/object/job"
 	"github.com/patterninc/heimdall/pkg/plugin"
@@ -34,18 +33,12 @@ type runtimeContext struct {
 	Runtime *plugin.Runtime  `yaml:"runtime,omitempty" json:"runtime,omitempty"`
 }
 
-func New(commandCtx *heimdallContext.Context) (plugin.Handler, error) {
+// Plugin registers this plugin as command.shell.
+var Plugin = plugin.CommandPlugin(`shell`, newCommandContext)
 
-	s := &commandContext{}
-
-	if commandCtx != nil {
-		if err := commandCtx.Unmarshal(s); err != nil {
-			return nil, err
-		}
-	}
-
-	return s, nil
-
+// newCommandContext returns the plugin with its defaults; heimdall applies the command's `context:` on top.
+func newCommandContext() *commandContext {
+	return &commandContext{}
 }
 
 // Execute implements the plugin.Handler interface

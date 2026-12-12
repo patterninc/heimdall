@@ -49,7 +49,7 @@ COMPOSE     := BUILD_VERSION=$(VERSION) BUILD_COMMIT=$(COMMIT) docker compose
 DB_SERVICE  := postgres
 SVC_SERVICE := heimdall
 DEV_CONF    ?= configs/local-cli.yaml
-DB_LIST     := assets/databases/heimdall/build/heimdall.lst
+DB_LIST     := assets/databases/postgres/heimdall/build/heimdall.lst
 DEV_API_URL ?= http://localhost:9090
 E2E_BASE_URL ?= http://localhost:9090
 # Throwaway database for `make test-integration`, dropped and recreated on every run.
@@ -59,7 +59,8 @@ TEST_DB_URL := postgres://heimdall:heimdall@localhost:5433/$(TEST_DB)?sslmode=di
 
 CMD_DIRS    := $(wildcard cmd/*)
 EXES        := $(patsubst cmd/%, $(BIN_DIR)/%, $(CMD_DIRS))
-PLUGIN_DIRS := $(wildcard plugins/*)
+# plugins/<kind>/<name>/ builds $(PLUGIN_DIR)/<kind>/<name>.so
+PLUGIN_DIRS := $(patsubst %/,%,$(wildcard plugins/*/*/))
 PLUGINS     := $(patsubst plugins/%, $(PLUGIN_DIR)/%.so, $(PLUGIN_DIRS))
 
 WEB_DIR     := web
@@ -112,6 +113,10 @@ go-build: go-exe go-plugins ## Build all Go binaries and plugins
 go-exe: $(EXES) ## Build ./cmd/* into dist/bin/
 
 go-plugins: $(PLUGINS) ## Build ./plugins/* into dist/plugins/
+	@# heimdall loads every .so under plugin_directory: drop any no plugins/<kind>/<name>/ builds,
+	@# such as one from an older layout, or it fails (or shadows a compiled-in plugin) at startup
+	@find $(PLUGIN_DIR) -name '*.so' $(foreach p,$(PLUGINS),! -path '$(p)') -printf '[PLUGIN] Removed stale %p\n' -delete
+	@find $(PLUGIN_DIR) -mindepth 1 -type d -empty -delete
 
 # Always hand off to `go build`; its own cache decides what is stale.
 FORCE:
@@ -239,8 +244,7 @@ test-e2e: ## e2e API tests against a running stack (make docker-up first; E2E_BA
 test-integration: ## DB tests in a fresh heimdall_test database (make db-up first; PKG to narrow)
 	$(COMPOSE) exec -T $(DB_SERVICE) psql -U heimdall -d heimdall -v ON_ERROR_STOP=1 \
 		-c 'drop database if exists $(TEST_DB) with (force)' -c 'create database $(TEST_DB)'
-	@# METRICS_EMITTER=noop silences go-telemetry's console metrics; drop it with the move to babourine/x telemetry
-	HEIMDALL_TEST_DATABASE='$(TEST_DB_URL)' METRICS_EMITTER=noop $(GO) test -count=1 -race $(PKG)
+	HEIMDALL_TEST_DATABASE='$(TEST_DB_URL)' $(GO) test -count=1 -race $(PKG)
 
 # ==============================================================================
 ##@ Local dev (postgres in docker, heimdall from source)
