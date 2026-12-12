@@ -3,9 +3,7 @@ package heimdall
 import (
 	"fmt"
 	"net/http"
-	"net/http/httputil"
 	"net/http/pprof"
-	"net/url"
 	"os"
 	"strings"
 )
@@ -15,7 +13,8 @@ const (
 )
 
 // router builds the HTTP handler: the auth middleware around the API, the api plugins at their
-// paths, pprof (ENABLE_DEBUG=true) and the web UI proxy for everything else. Metrics have their own
+// paths and pprof (ENABLE_DEBUG=true). An api entry at `/` gets every request nothing else takes;
+// the web UI is mounted that way. Without one, such a request gets 404. Metrics have their own
 // port: see Metrics.
 func (h *Heimdall) router() http.Handler {
 
@@ -24,8 +23,6 @@ func (h *Heimdall) router() http.Handler {
 	if os.Getenv("ENABLE_DEBUG") == "true" {
 		router.HandleFunc(`/debug/pprof/`, pprof.Index)
 	}
-	router.Handle(`/`, http.StripPrefix(`/`, http.HandlerFunc(h.webUI)))
-
 	h.mountExtensions(router)
 
 	return h.auth(router)
@@ -138,26 +135,4 @@ func pathValues(r *http.Request) map[string]string {
 		}
 	}
 	return values
-}
-
-// webUI passes the request to the Next.js web UI, with the caller's user name and heimdall's
-// version.
-func (h *Heimdall) webUI(w http.ResponseWriter, r *http.Request) {
-
-	proxy := httputil.NewSingleHostReverseProxy(&url.URL{
-		Scheme: webUIProxyScheme,
-		Host:   webUIProxyHost,
-	})
-
-	// pass the username to web UI
-	username := defaultUsername
-	if u := getUsername(r); u != `` {
-		username = u
-	}
-
-	r.Header.Set(webUIUsernameHeader, username)
-	r.Header.Set(webUIVersionHeader, h.Build.Version)
-
-	proxy.ServeHTTP(w, r)
-
 }

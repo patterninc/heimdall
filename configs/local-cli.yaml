@@ -29,8 +29,9 @@ identity:
     user_header: X-Heimdall-User
     groups_header: X-Heimdall-Groups
 
-# endpoints added by api plugins (compiled into heimdall): a health check for load balancers, and
-# the metrics, which heimdall serves on their own port (metrics.address), also on the API port
+# endpoints added by api plugins (compiled into heimdall): a health check for load balancers, the
+# metrics, which heimdall serves on their own port (metrics.address), also on the API port, and the
+# web UI at /, which gets every request no other route takes (make web-start serves it on :3000)
 api:
   - name: health
     path: /health
@@ -39,7 +40,12 @@ api:
     path: /metrics
     plugin: proxy
     context:
-      target: http://localhost:9091
+      target: http://127.0.0.1:9091
+  - name: web
+    path: /
+    plugin: proxy
+    context:
+      target: http://127.0.0.1:3000
 
 # who may cancel anyone's job and set command and cluster status: by user name or by group
 admins:

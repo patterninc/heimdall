@@ -4,7 +4,10 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
+	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/babourine/x/pkg/telemetry"
@@ -24,11 +27,12 @@ var (
 
 // validateAPI checks the `api:` entries: each has a unique name, and a path that conflicts with
 // neither a built-in route nor another entry's. ServeMux decides what conflicts, so the rules are
-// exactly the ones the server routes by.
+// exactly the ones the server routes by. `/` isn't built in: an entry there gets every request no
+// other route takes.
 func (h *Heimdall) validateAPI() error {
 
 	routes := h.apiMux()
-	for _, pattern := range []string{apiPrefix + `/`, `/debug/pprof/`, `/`} {
+	for _, pattern := range []string{apiPrefix + `/`, `/debug/pprof/`} {
 		routes.Handle(pattern, http.NotFoundHandler())
 	}
 
@@ -92,15 +96,16 @@ func (h *Heimdall) buildExtensions() error {
 func (h *Heimdall) mountExtensions(router *http.ServeMux) {
 	for _, a := range h.API {
 		if handler, built := h.extensions[a.Name]; built {
-			router.Handle(a.Path, h.limitRequestBody(extension(a.Name, handler)))
+			router.Handle(a.Path, h.limitRequestBody(extension(a.Name, h.Build.Version, handler)))
 		}
 	}
 }
 
 // extension applies the API's rules to an api plugin's handler, which it can't opt out of: an
 // over-encoded path is refused (see apiHandler), an anonymous caller may only read, and every
-// request is measured, tagged with its status.
-func extension(name string, next http.Handler) http.Handler {
+// request is measured, tagged with its status. The request reaches the plugin with the caller
+// headers set (see setCallerHeaders).
+func extension(name, version string, next http.Handler) http.Handler {
 
 	m := telemetryHeimdallExtension.With(name)
 
@@ -126,9 +131,39 @@ func extension(name string, next http.Handler) http.Handler {
 			return
 		}
 
+		setCallerHeaders(r, version)
 		next.ServeHTTP(recorder, r)
 
 	})
+
+}
+
+// setCallerHeaders tells an api plugin, and any server it forwards the request to, who the caller
+// is and which heimdall is calling: X-Heimdall-User, X-Heimdall-Groups and X-Heimdall-Version. It
+// replaces whatever the client sent in them, so they can be trusted. An anonymous caller gets no
+// user or groups header. Groups are sorted and comma-separated, each percent-encoded (a comma in a
+// group name becomes %2C).
+func setCallerHeaders(r *http.Request, version string) {
+
+	r.Header.Del(callerUserHeader)
+	r.Header.Del(callerGroupsHeader)
+	r.Header.Set(versionHeader, version)
+
+	caller := getCaller(r.Context())
+	if caller.User == `` {
+		return
+	}
+	r.Header.Set(callerUserHeader, caller.User)
+
+	if len(caller.Groups) == 0 {
+		return
+	}
+	groups := caller.Groups.Slice()
+	slices.Sort(groups)
+	for i, group := range groups {
+		groups[i] = url.PathEscape(group)
+	}
+	r.Header.Set(callerGroupsHeader, strings.Join(groups, `,`))
 
 }
 

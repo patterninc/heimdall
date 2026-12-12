@@ -134,7 +134,7 @@ Api plugins add HTTP endpoints to heimdall's server, each mounted at the path it
 | Plugin   | Description |
 | -------- | ----------- |
 | `health` | [Health check for load balancers: heimdall is up and its database answers](plugins/api/README.md#-health) |
-| `proxy`  | [Passes requests to another server, e.g. `/metrics` on the API port](plugins/api/README.md#-proxy) |
+| `proxy`  | [Passes requests to another server, e.g. `/metrics` on the API port, or the web UI at `/`](plugins/api/README.md#-proxy) |
 
 ```yaml
 api:
@@ -146,7 +146,14 @@ api:
     plugin: proxy
     context:
       target: http://localhost:9091
+  - name: web
+    path: /
+    plugin: proxy
+    context:
+      target: http://127.0.0.1:3000
 ```
+
+An entry at `path: /` gets every request no other route takes. That's how the web UI is served: the `web` entry passes those requests to the Next.js server. Without an entry at `/`, heimdall serves no UI and such requests get 404.
 
 To write your own plugin, or compile plugins into your own heimdall build, see [plugins/README.md](plugins/README.md).
 
