@@ -35,39 +35,15 @@ func TestWantSubmitJobIgnoresClientStatus(t *testing.T) {
 	}
 }
 
-// WHAT: only the job's owner can cancel it. The cancel update must match the user too:
-//
-//	-- queries/job/status_cancel_update.sql
-//	where job_id = $1 and username = $2 and job_status_id not in (4, 5, 6, 8);
-//	// cancelJob: no row matched -> look the job up; exists but not ours -> ErrCallerNotAllowed (403)
-//
-// WHY: today any caller can cancel any job: the query records the canceller in canceled_by but
-// never compares it with the job's user. Phase 3 adds roles (admins may cancel anything); this
-// want covers the default case.
-func TestWantCancelOnlyByOwner(t *testing.T) {
-	t.Skip("want: only the job owner can cancel it")
-	c := newClient(t)
-
-	submitted := c.submitJob(t, shellJob(uniqueName(t), `sleep`, `300`))
-	c.waitForStatus(t, submitted.ID, `RUNNING`, jobTimeout)
-	// stop the sleep whichever way the assertion goes
-	t.Cleanup(func() { c.do(t, http.MethodPost, `/job/`+submitted.ID+`/cancel`, nil) })
-
-	status, data := c.as(`someone-else@heimdall`).do(t, http.MethodPost, `/job/`+submitted.ID+`/cancel`, nil)
-	if status != http.StatusForbidden {
-		t.Errorf("cancel by another user: status %d, want 403; body: %s", status, data)
-	}
-}
-
 // WHAT: a sync job is recorded before submit returns. In internal/pkg/heimdall/job.go submitJob:
 //
 //	err = h.runJob(ctx, j, command, cluster, false)
-//	if _, insertErr := h.insertJob(j, cluster.ID, command.ID); insertErr != nil {
+//	if insertErr := h.Store.Jobs.Insert(ctx, j, command.ID, cluster.ID); insertErr != nil {
 //		return j, errors.Join(err, fmt.Errorf("record sync job: %w", insertErr))
 //	}
 //	return j, err
 //
-// (today: `go h.insertJob(...)`, with the error dropped)
+// (today: `go h.Store.Jobs.Insert(...)`, with the error dropped)
 //
 // WHY: the client gets a job id back before the job exists in the database, so an immediate
 // GET /job/{id} fails (TestSyncJob needs a retry), and if the insert fails the job's record is

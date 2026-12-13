@@ -154,7 +154,7 @@ func TestAddSensitiveKeys(t *testing.T) {
 }
 
 // WHAT: the sensitive-keys registry is safe to read while it's being extended. Either freeze it
-// after startup (Phase 2 lifecycle: build the set in Init, hand it to the API layer) or swap it
+// after startup (build the set during startup, hand it to the API layer) or swap it
 // copy-on-write:
 //
 //	var sensitiveKeys atomic.Pointer[map[string]struct{}]
@@ -243,5 +243,101 @@ func TestMarshalYAMLRedacts(t *testing.T) {
 	}
 	if c[`password`] != `pw-top` {
 		t.Errorf("MarshalYAML changed the context itself: password = %v", c[`password`])
+	}
+}
+
+// A context loaded from YAML is redacted all the way down, including under a key that YAML reads
+// as a number.
+func TestMarshalYAMLRedactsLoadedContext(t *testing.T) {
+	var c Context
+	if err := yaml.Unmarshal([]byte("ports:\n  8080:\n    password: pw-under-int-key\n  name: web\n"), &c); err != nil {
+		t.Fatalf("yaml.Unmarshal: %v", err)
+	}
+
+	out, err := yaml.Marshal(c)
+	if err != nil {
+		t.Fatalf("yaml.Marshal: %v", err)
+	}
+	if strings.Contains(string(out), `pw-under-int-key`) {
+		t.Errorf("YAML contains the password:\n%s", out)
+	}
+	if !strings.Contains(string(out), `web`) {
+		t.Errorf("YAML lacks a value that isn't secret:\n%s", out)
+	}
+}
+
+// YAML allows keys that aren't strings (true, 1.5, 8080); JSON doesn't. A context loaded from YAML
+// turns every key into a string, at any depth, so it can be saved, handed to its plugin and returned
+// by the API.
+func TestYAMLContextKeysAreStrings(t *testing.T) {
+	var c Context
+	src := `
+flags:
+  true: on
+  1.5: ratio
+  8080: port
+nodes:
+  - 1: first
+    secrets:
+      password: pw-in-a-list
+`
+	if err := yaml.Unmarshal([]byte(src), &c); err != nil {
+		t.Fatalf("yaml.Unmarshal: %v", err)
+	}
+
+	want := map[string]any{
+		`flags`: map[string]any{`true`: `on`, `1.5`: `ratio`, `8080`: `port`},
+		`nodes`: []any{map[string]any{`1`: `first`, `secrets`: map[string]any{`password`: `pw-in-a-list`}}},
+	}
+	if !reflect.DeepEqual(map[string]any(c), want) {
+		t.Fatalf("decoded %#v, want %#v", map[string]any(c), want)
+	}
+
+	t.Run(`String saves it`, func(t *testing.T) {
+		var back map[string]any
+		if err := json.Unmarshal([]byte(c.String()), &back); err != nil {
+			t.Fatalf("String() = %q: %v", c.String(), err)
+		}
+		if !reflect.DeepEqual(back, want) {
+			t.Errorf("String() round trip = %#v, want %#v", back, want)
+		}
+	})
+
+	t.Run(`Unmarshal hands it to a plugin`, func(t *testing.T) {
+		var settings struct {
+			Flags map[string]string `json:"flags"`
+		}
+		if err := c.Unmarshal(&settings); err != nil {
+			t.Fatalf("Unmarshal: %v", err)
+		}
+		if settings.Flags[`true`] != `on` {
+			t.Errorf("flags = %v", settings.Flags)
+		}
+	})
+
+	t.Run(`API JSON redacts it`, func(t *testing.T) {
+		data, err := json.Marshal(c)
+		if err != nil {
+			t.Fatalf("json.Marshal: %v", err)
+		}
+		if strings.Contains(string(data), `pw-in-a-list`) {
+			t.Errorf("JSON contains the password: %s", data)
+		}
+	})
+}
+
+// Two keys that become the same string (1 and 1.0) would lose a value, so decoding fails and names
+// the key. YAML itself only catches keys of the same type.
+func TestYAMLContextKeysCollide(t *testing.T) {
+	tests := []struct{ src, wantErr string }{
+		{"ports:\n  web:\n    1: a\n    1.0: b\n", `ports: web: key "1" appears twice`},
+		{"nodes:\n  - 1e3: a\n    \"1000\": b\n", `nodes: [0]: key "1000" appears twice`},
+	}
+	for _, tt := range tests {
+		var c Context
+		err := yaml.Unmarshal([]byte(tt.src), &c)
+		if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+			t.Errorf("%q: got %v, want an error containing %q", tt.src, err, tt.wantErr)
+		}
 	}
 }

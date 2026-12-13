@@ -7,8 +7,7 @@ import (
 	"io"
 	"strings"
 
-	"github.com/patterninc/heimdall/internal/pkg/database"
-	pkgcontext "github.com/patterninc/heimdall/pkg/context"
+	pg "github.com/patterninc/heimdall/internal/pkg/store/postgres"
 	"github.com/patterninc/heimdall/pkg/object/cluster"
 	"github.com/patterninc/heimdall/pkg/object/job"
 	"github.com/patterninc/heimdall/pkg/plugin"
@@ -30,10 +29,12 @@ type postgresCommandContext struct {
 	// mu sync.Mutex // unused
 }
 
-// New creates a new PostgreSQL plugin handler.
-func New(_ *pkgcontext.Context) (plugin.Handler, error) {
-	p := &postgresCommandContext{}
-	return p, nil
+// Plugin registers this plugin as command.postgres.
+var Plugin = plugin.CommandPlugin(`postgres`, newCommandContext)
+
+// newCommandContext returns the plugin with its defaults; heimdall applies the command's `context:` on top.
+func newCommandContext() *postgresCommandContext {
+	return &postgresCommandContext{}
 }
 
 // Handler for the PostgreSQL query execution.
@@ -52,7 +53,8 @@ func (p *postgresCommandContext) StreamResult(ctx context.Context, w io.Writer, 
 		return err
 	}
 
-	db := &database.Database{ConnectionString: clusterContext.ConnectionString}
+	db := &pg.Database{ConnectionString: clusterContext.ConnectionString}
+	defer db.Close()
 
 	if jobContext.ReturnResult {
 		return executeSyncQuery(w, db, jobContext.Query)
@@ -91,7 +93,7 @@ func validateClusterContext(c *cluster.Cluster) (*postgresClusterContext, error)
 	return clusterContext, nil
 }
 
-func executeSyncQuery(w io.Writer, db *database.Database, query string) error {
+func executeSyncQuery(w io.Writer, db *pg.Database, query string) error {
 	// Allow a single query, even if it ends with a semicolon
 	queries := splitAndTrimQueries(query)
 	if len(queries) != 1 {
@@ -112,7 +114,7 @@ func executeSyncQuery(w io.Writer, db *database.Database, query string) error {
 	return result.StreamRows(w, rows)
 }
 
-func (p *postgresCommandContext) executeAsyncQueries(db *database.Database, query string, j *job.Job) error {
+func (p *postgresCommandContext) executeAsyncQueries(db *pg.Database, query string, j *job.Job) error {
 	sess, err := db.NewSession(false)
 	if err != nil {
 		j.Result = &result.Result{
@@ -165,7 +167,8 @@ func (p *postgresCommandContext) HealthCheck(_ context.Context, c *cluster.Clust
 		return err
 	}
 
-	db := &database.Database{ConnectionString: clusterContext.ConnectionString}
+	db := &pg.Database{ConnectionString: clusterContext.ConnectionString}
+	defer db.Close()
 	sess, err := db.NewSession(false)
 	if err != nil {
 		return err

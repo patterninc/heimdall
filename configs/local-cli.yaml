@@ -1,6 +1,6 @@
 
-# database settings
-database:
+# the store: where heimdall keeps commands, clusters and jobs (PostgreSQL in this build)
+store:
   connection_string: "postgres://heimdall:heimdall@127.0.0.1:5433/heimdall?sslmode=disable"
   max_open_conns: 25
   max_idle_conns: 10
@@ -19,11 +19,20 @@ janitor:
 health_check:
   timeout_seconds: 300
 
-# auth plugin
-auth:
-  plugin: ./dist/plugins/auth_header.so
+# who the caller is. `header` trusts the X-Heimdall-User and X-Heimdall-Groups headers as sent:
+# fine for this local stack, but in production heimdall must be reachable ONLY through a secure
+# reverse proxy that authenticates every caller and sets these headers itself.
+# See plugins/identity/header/README.md.
+identity:
+  plugin: header
   context:
-    header: X-Heimdall-User
+    user_header: X-Heimdall-User
+    groups_header: X-Heimdall-Groups
+
+# who may cancel anyone's job and set command and cluster status: by user name or by group
+admins:
+  users: [admin@heimdall]
+  groups: [heimdall-admins]
 
 # supported commands
 commands:
@@ -36,6 +45,17 @@ commands:
       - type:ping
     cluster_tags:
       - type:localhost
+  # e2e fixture (test/e2e): ping that only runs on drain-0.0.1, so a test can drain that cluster
+  # without affecting any other test
+  - name: ping-drain-0.0.1
+    status: active
+    plugin: ping
+    version: 0.0.1
+    description: Ping on the drain fixture cluster; e2e fixture for cluster status
+    tags:
+      - type:ping-drain
+    cluster_tags:
+      - type:drain
   # e2e fixture (test/e2e): async, runs `sleep <job context arguments>` so tests can cancel it
   - name: sleep-0.0.1
     status: active
@@ -83,3 +103,10 @@ clusters:
     tags:
       - type:localhost
       - data:local
+  # e2e fixture (test/e2e): a cluster tests may drain (set INACTIVE); only ping-drain-0.0.1 runs on it
+  - name: drain-0.0.1
+    status: active
+    version: 0.0.1
+    description: Drainable cluster; e2e fixture for cluster status
+    tags:
+      - type:drain

@@ -12,7 +12,6 @@ import (
 
 	sf "github.com/snowflakedb/gosnowflake"
 
-	heimdallContext "github.com/patterninc/heimdall/pkg/context"
 	"github.com/patterninc/heimdall/pkg/object/cluster"
 	"github.com/patterninc/heimdall/pkg/object/job"
 	"github.com/patterninc/heimdall/pkg/plugin"
@@ -71,17 +70,12 @@ func parsePrivateKey(privateKeyBytes []byte) (*rsa.PrivateKey, error) {
 
 }
 
-func New(cmdCtx *heimdallContext.Context) (plugin.Handler, error) {
-	s := &commandContext{}
+// Plugin registers this plugin as command.snowflake.
+var Plugin = plugin.CommandPlugin(`snowflake`, newCommandContext)
 
-	// Parse command context from YAML config (contains role configuration)
-	if cmdCtx != nil {
-		if err := cmdCtx.Unmarshal(s); err != nil {
-			return nil, err
-		}
-	}
-
-	return s, nil
+// newCommandContext returns the plugin with its defaults; heimdall applies the command's `context:` on top.
+func newCommandContext() *commandContext {
+	return &commandContext{}
 }
 
 // Execute implements the plugin.Handler interface

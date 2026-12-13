@@ -8,7 +8,7 @@ import (
 	"github.com/ClickHouse/clickhouse-go/v2"
 	"github.com/ClickHouse/clickhouse-go/v2/lib/driver"
 	"github.com/hladush/go-telemetry/pkg/telemetry"
-	heimdallContext "github.com/patterninc/heimdall/pkg/context"
+
 	"github.com/patterninc/heimdall/pkg/object/cluster"
 	"github.com/patterninc/heimdall/pkg/object/job"
 	"github.com/patterninc/heimdall/pkg/object/job/status"
@@ -45,17 +45,12 @@ var (
 	collectResultsMethod = telemetry.NewMethod("collectResults", serviceName)
 )
 
-// New creates a new clickhouse plugin handler
-func New(commandCtx *heimdallContext.Context) (plugin.Handler, error) {
-	t := &commandContext{}
+// Plugin registers this plugin as command.clickhouse.
+var Plugin = plugin.CommandPlugin(`clickhouse`, newCommandContext)
 
-	if commandCtx != nil {
-		if err := commandCtx.Unmarshal(t); err != nil {
-			return nil, err
-		}
-	}
-
-	return t, nil
+// newCommandContext returns the plugin with its defaults; heimdall applies the command's `context:` on top.
+func newCommandContext() *commandContext {
+	return &commandContext{}
 }
 
 // Execute implements the plugin.Handler interface
