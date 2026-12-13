@@ -200,7 +200,7 @@ The identity plugin (`identity:`) says who each caller is: a user name and, opti
 | Action | Who may do it |
 | ------ | ------------- |
 | Submit a job | any identified caller (and `allowed_callers`, if the command sets it) |
-| Read a job's result | the job's owner |
+| Read a job's result | the job's owner, or an admin |
 | Cancel a job | the job's owner, or an admin |
 | Set a command's or cluster's status | an admin |
 
