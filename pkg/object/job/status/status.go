@@ -3,6 +3,7 @@ package status
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/patterninc/heimdall/pkg/object/status"
@@ -62,4 +63,24 @@ func (s *Status) MarshalJSON() ([]byte, error) {
 
 	return nil, fmt.Errorf(formatErrUnknownStatus, *s)
 
+}
+
+// IsFinal reports whether a job in this status is done for good: nothing will run it or clean it
+// up again. Every job that isn't final is on the queue (active_jobs).
+func (s Status) IsFinal() bool {
+	switch s {
+	case Failed, Killed, Succeeded, Canceled:
+		return true
+	}
+	return false
+}
+
+// Names lists every status by the name the API uses (`ACTIVE`), sorted.
+func Names() []string {
+	names := make([]string, 0, len(statusMapping))
+	for name := range statusMapping {
+		names = append(names, strings.ToUpper(name))
+	}
+	slices.Sort(names)
+	return names
 }
