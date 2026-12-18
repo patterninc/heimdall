@@ -157,7 +157,9 @@ func FromAvro(uri string) (*Result, error) {
 	}
 
 	// Create an S3 client
-	svc := s3.NewFromConfig(awsConfig)
+	svc := s3.NewFromConfig(awsConfig, func(o *s3.Options) {
+		o.UsePathStyle = true
+	})
 
 	// get bucket name and prefix
 	s3Parts := rxS3.FindAllStringSubmatch(uri, -1)

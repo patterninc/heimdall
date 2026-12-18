@@ -12,7 +12,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/config"
 	"github.com/aws/aws-sdk-go-v2/credentials"
-	"github.com/aws/aws-sdk-go-v2/feature/s3/manager"
+	"github.com/aws/aws-sdk-go-v2/feature/s3/transfermanager"
 	"github.com/aws/aws-sdk-go-v2/service/emrcontainers"
 	"github.com/aws/aws-sdk-go-v2/service/emrcontainers/types"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
@@ -386,20 +386,17 @@ func uploadFileToS3(ctx context.Context, fileURI, content string) error {
 	}
 
 	// Create an S3 client
-	svc := s3.NewFromConfig(awsConfig)
-	//lint:ignore SA1019 FIXME (tracked: <issue link>)
-	uploader := manager.NewUploader(svc)
+	svc := s3.NewFromConfig(awsConfig, func(o *s3.Options) {
+		o.UsePathStyle = true
+	})
 
 	// Upload the string content to S3
-	//lint:ignore SA1019 FIXME: move off the deprecated S3 upload manager
-	if _, err := uploader.Upload(ctx, &s3.PutObjectInput{
+	_, err = transfermanager.New(svc).UploadObject(ctx, &transfermanager.UploadObjectInput{
 		Bucket: &s3Parts[0][1],
 		Key:    &s3Parts[0][2],
 		Body:   strings.NewReader(content),
-	}); err != nil {
-		return err
-	}
+	})
 
-	return nil
+	return err
 
 }
