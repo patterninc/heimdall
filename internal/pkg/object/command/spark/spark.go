@@ -12,14 +12,13 @@ import (
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/config"
 	"github.com/aws/aws-sdk-go-v2/credentials"
-	"github.com/aws/aws-sdk-go-v2/feature/s3/manager"
+	"github.com/aws/aws-sdk-go-v2/feature/s3/transfermanager"
 	"github.com/aws/aws-sdk-go-v2/service/emrcontainers"
 	"github.com/aws/aws-sdk-go-v2/service/emrcontainers/types"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/aws/aws-sdk-go-v2/service/sts"
 	"github.com/babourine/x/pkg/set"
 
-	heimdallContext "github.com/patterninc/heimdall/pkg/context"
 	"github.com/patterninc/heimdall/pkg/object/cluster"
 	"github.com/patterninc/heimdall/pkg/object/job"
 	"github.com/patterninc/heimdall/pkg/plugin"
@@ -75,19 +74,12 @@ var (
 	ErrJobCanceled    = fmt.Errorf(`job canceled`)
 )
 
-// New creates a new Spark plugin handler.
-func New(commandCtx *heimdallContext.Context) (plugin.Handler, error) {
+// Plugin registers this plugin as command.spark.
+var Plugin = plugin.CommandPlugin(`spark`, newCommandContext)
 
-	s := &commandContext{}
-
-	if commandCtx != nil {
-		if err := commandCtx.Unmarshal(s); err != nil {
-			return nil, err
-		}
-	}
-
-	return s, nil
-
+// newCommandContext returns the plugin with its defaults; heimdall applies the command's `context:` on top.
+func newCommandContext() *commandContext {
+	return &commandContext{}
 }
 
 // Execute implements the plugin.Handler interface for Spark job submission.
@@ -394,20 +386,17 @@ func uploadFileToS3(ctx context.Context, fileURI, content string) error {
 	}
 
 	// Create an S3 client
-	svc := s3.NewFromConfig(awsConfig)
-	//lint:ignore SA1019 FIXME (tracked: <issue link>)
-	uploader := manager.NewUploader(svc)
+	svc := s3.NewFromConfig(awsConfig, func(o *s3.Options) {
+		o.UsePathStyle = true
+	})
 
 	// Upload the string content to S3
-	//lint:ignore SA1019 FIXME in Phase 3 (tracked: <issue link>)
-	if _, err := uploader.Upload(ctx, &s3.PutObjectInput{
+	_, err = transfermanager.New(svc).UploadObject(ctx, &transfermanager.UploadObjectInput{
 		Bucket: &s3Parts[0][1],
 		Key:    &s3Parts[0][2],
 		Body:   strings.NewReader(content),
-	}); err != nil {
-		return err
-	}
+	})
 
-	return nil
+	return err
 
 }

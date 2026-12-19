@@ -16,7 +16,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/aws"
 	awsconfig "github.com/aws/aws-sdk-go-v2/config"
 	"github.com/aws/aws-sdk-go-v2/credentials"
-	"github.com/aws/aws-sdk-go-v2/feature/s3/manager"
+	"github.com/aws/aws-sdk-go-v2/feature/s3/transfermanager"
 	"github.com/aws/aws-sdk-go-v2/service/eks"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/aws/aws-sdk-go-v2/service/sts"
@@ -30,7 +30,6 @@ import (
 	"k8s.io/client-go/tools/clientcmd"
 	"sigs.k8s.io/yaml"
 
-	heimdallContext "github.com/patterninc/heimdall/pkg/context"
 	"github.com/patterninc/heimdall/pkg/object/cluster"
 	"github.com/patterninc/heimdall/pkg/object/job"
 	"github.com/patterninc/heimdall/pkg/plugin"
@@ -154,19 +153,14 @@ type executionContext struct {
 	submittedApp *v1beta2.SparkApplication
 }
 
-// New creates a new Spark EKS plugin handler.
-func New(commandCtx *heimdallContext.Context) (plugin.Handler, error) {
-	s := &commandContext{
+// Plugin registers this plugin as command.sparkeks.
+var Plugin = plugin.CommandPlugin(`sparkeks`, newCommandContext)
+
+// newCommandContext returns the plugin with its defaults; heimdall applies the command's `context:` on top.
+func newCommandContext() *commandContext {
+	return &commandContext{
 		KubeNamespace: defaultNamespace,
 	}
-
-	if commandCtx != nil {
-		if err := commandCtx.Unmarshal(s); err != nil {
-			return nil, err
-		}
-	}
-
-	return s, nil
 }
 
 // Execute implements the plugin.Handler interface for Spark EKS job submission and execution.
@@ -498,15 +492,16 @@ func uploadFileToS3(ctx context.Context, awsConfig aws.Config, fileURI, content 
 	}
 	bucket, key := s3Parts[0][1], s3Parts[0][2]
 
-	//lint:ignore SA1019 FIXME (tracked: <issue link>)
-	uploader := manager.NewUploader(s3.NewFromConfig(awsConfig))
+	svc := s3.NewFromConfig(awsConfig, func(o *s3.Options) {
+		o.UsePathStyle = true
+	})
 
-	//lint:ignore SA1019 FIXME (tracked: <issue link>)
-	_, err := uploader.Upload(ctx, &s3.PutObjectInput{
+	_, err := transfermanager.New(svc).UploadObject(ctx, &transfermanager.UploadObjectInput{
 		Bucket: &bucket,
 		Key:    &key,
 		Body:   strings.NewReader(content),
 	})
+
 	return err
 }
 
@@ -523,7 +518,9 @@ func getS3FileURI(ctx context.Context, awsConfig aws.Config, directoryURI, match
 	}
 	bucket, prefix := s3Parts[0][1], s3Parts[0][2]
 
-	svc := s3.NewFromConfig(awsConfig)
+	svc := s3.NewFromConfig(awsConfig, func(o *s3.Options) {
+		o.UsePathStyle = true
+	})
 
 	result, err := svc.ListObjectsV2(ctx, &s3.ListObjectsV2Input{
 		Bucket: aws.String(bucket),
