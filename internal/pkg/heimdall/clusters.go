@@ -28,7 +28,18 @@ func (h *Heimdall) getCluster(ctx context.Context, c *cluster.Cluster) (any, err
 	if err != nil {
 		return nil, unknownCluster(err)
 	}
+	if !h.Admins.has(getCaller(ctx)) {
+		return clusterWithoutContext(r), nil
+	}
 	return r, nil
+}
+
+// clusterWithoutContext returns a copy of c without its context, for a caller who isn't an admin.
+// It never changes c: a store may hand out shared values.
+func clusterWithoutContext(c *cluster.Cluster) *cluster.Cluster {
+	cp := *c
+	cp.Context = nil
+	return &cp
 }
 
 func (h *Heimdall) getClusterStatus(ctx context.Context, c *cluster.Cluster) (any, error) {
@@ -62,6 +73,14 @@ func (h *Heimdall) getClusters(ctx context.Context, f *catalogFilter) (any, erro
 	result, err := h.Store.Clusters.List(ctx, q)
 	if err != nil {
 		return nil, err
+	}
+
+	if !h.Admins.has(getCaller(ctx)) {
+		stripped := make([]*cluster.Cluster, len(result))
+		for i, c := range result {
+			stripped[i] = clusterWithoutContext(c)
+		}
+		result = stripped
 	}
 
 	return &resultset{Data: result}, nil

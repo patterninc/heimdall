@@ -28,7 +28,18 @@ func (h *Heimdall) getCommand(ctx context.Context, c *command.Command) (any, err
 	if err != nil {
 		return nil, unknownCommand(err)
 	}
+	if !h.Admins.has(getCaller(ctx)) {
+		return commandWithoutContext(r), nil
+	}
 	return r, nil
+}
+
+// commandWithoutContext returns a copy of c without its context, for a caller who isn't an admin.
+// It never changes c: a store may hand out shared values.
+func commandWithoutContext(c *command.Command) *command.Command {
+	cp := *c
+	cp.Context = nil
+	return &cp
 }
 
 func (h *Heimdall) getCommandStatus(ctx context.Context, c *command.Command) (any, error) {
@@ -62,6 +73,14 @@ func (h *Heimdall) getCommands(ctx context.Context, f *catalogFilter) (any, erro
 	result, err := h.Store.Commands.List(ctx, q)
 	if err != nil {
 		return nil, err
+	}
+
+	if !h.Admins.has(getCaller(ctx)) {
+		stripped := make([]*command.Command, len(result))
+		for i, c := range result {
+			stripped[i] = commandWithoutContext(c)
+		}
+		result = stripped
 	}
 
 	return &resultset{Data: result}, nil

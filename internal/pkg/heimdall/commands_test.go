@@ -142,7 +142,7 @@ func TestGetCommands(t *testing.T) {
 			h, commands, _ := newFakeCatalog()
 			commands.items, commands.err = listed, tt.storeErr
 
-			got, err := h.getCommands(context.Background(), &tt.filter)
+			got, err := h.getCommands(asCaller(`bob`), &tt.filter) // no admins section: bob sees context
 			if !errors.Is(err, tt.wantErr) {
 				t.Fatalf("got error %v, want %v", err, tt.wantErr)
 			}
@@ -213,5 +213,75 @@ func TestCommandStatusNeedsAdmin(t *testing.T) {
 				t.Errorf("store calls %v, want none", commands.calls)
 			}
 		})
+	}
+}
+
+// Only an admin sees a command's context, from get and from list; anyone else gets the same
+// command without it, and the store's value keeps its context. Without an admins section every
+// identified caller is an admin; an anonymous caller never is.
+func TestCommandContextOnlyForAdmins(t *testing.T) {
+	admins := &Admins{Users: *set.New([]string{`root`}), Groups: *set.New([]string{`ops`})}
+	tests := []struct {
+		name        string
+		admins      *Admins
+		ctx         context.Context
+		wantContext bool
+	}{
+		{`admin by user`, admins, asCaller(`root`), true},
+		{`admin by group`, admins, asCaller(`dave`, `data`, `ops`), true},
+		{`another user`, admins, asCaller(`mallory`), false},
+		{`anonymous`, admins, context.Background(), false},
+		{`empty admins section`, &Admins{}, asCaller(`root`), false},
+		{`no admins section`, nil, asCaller(`mallory`), true},
+		{`no admins section, anonymous`, nil, context.Background(), false},
+	}
+	reads := []struct {
+		name string
+		call func(h *Heimdall, ctx context.Context) (*command.Command, error)
+	}{
+		{`get`, func(h *Heimdall, ctx context.Context) (*command.Command, error) {
+			r, err := h.getCommand(ctx, &command.Command{Object: object.Object{ID: `c1`}})
+			if err != nil {
+				return nil, err
+			}
+			return r.(*command.Command), nil
+		}},
+		{`list`, func(h *Heimdall, ctx context.Context) (*command.Command, error) {
+			r, err := h.getCommands(ctx, &catalogFilter{})
+			if err != nil {
+				return nil, err
+			}
+			data := r.(*resultset).Data.([]*command.Command)
+			if len(data) != 1 {
+				return nil, fmt.Errorf("listed %d commands, want 1", len(data))
+			}
+			return data[0], nil
+		}},
+	}
+	for _, tt := range tests {
+		for _, rd := range reads {
+			t.Run(tt.name+`/`+rd.name, func(t *testing.T) {
+				stored := newCommand(`c1`, status.Active, `alice`, `shell`)
+				h, commands, _ := newFakeCatalog()
+				h.Admins = tt.admins
+				commands.item, commands.items = stored, []*command.Command{stored}
+
+				got, err := rd.call(h, tt.ctx)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if has := got.Context != nil; has != tt.wantContext {
+					t.Errorf("context returned: %v, want %v", has, tt.wantContext)
+				}
+				want, gotRest := *stored, *got
+				want.Context, gotRest.Context = nil, nil
+				if !reflect.DeepEqual(gotRest, want) {
+					t.Errorf("returned %+v, want the store's command %+v", gotRest, want)
+				}
+				if stored.Context == nil {
+					t.Error("the store's command lost its context")
+				}
+			})
+		}
 	}
 }
