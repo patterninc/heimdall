@@ -36,8 +36,9 @@ GO            ?= go
 PKG           ?= ./...
 GO_TEST_FLAGS ?= -race
 
-# Pinned lint tool version (run via `go run`, so nothing is added to go.mod)
+# Pinned tool versions (run via `go run`, so nothing is added to go.mod)
 STATICCHECK_VERSION ?= 2026.2.2
+GOVULNCHECK_VERSION ?= v1.11.0
 # ANTLR-generated parser (regenerated from the grammar, never edited by hand)
 GENERATED_PKG := internal/pkg/sql/parser/trino/grammar
 # Excluded from the coverage summary and ratchet: generated code, and test-only code under test/
@@ -49,7 +50,7 @@ COMPOSE     := BUILD_VERSION=$(VERSION) BUILD_COMMIT=$(COMMIT) docker compose
 DB_SERVICE  := postgres
 SVC_SERVICE := heimdall
 DEV_CONF    ?= configs/local-cli.yaml
-DB_LIST     := assets/databases/heimdall/build/heimdall.lst
+DB_LIST     := assets/databases/postgres/heimdall/build/heimdall.lst
 DEV_API_URL ?= http://localhost:9090
 E2E_BASE_URL ?= http://localhost:9090
 # Throwaway database for `make test-integration`, dropped and recreated on every run.
@@ -59,7 +60,8 @@ TEST_DB_URL := postgres://heimdall:heimdall@localhost:5433/$(TEST_DB)?sslmode=di
 
 CMD_DIRS    := $(wildcard cmd/*)
 EXES        := $(patsubst cmd/%, $(BIN_DIR)/%, $(CMD_DIRS))
-PLUGIN_DIRS := $(wildcard plugins/*)
+# plugins/<kind>/<name>/ builds $(PLUGIN_DIR)/<kind>/<name>.so
+PLUGIN_DIRS := $(patsubst %/,%,$(wildcard plugins/*/*/))
 PLUGINS     := $(patsubst plugins/%, $(PLUGIN_DIR)/%.so, $(PLUGIN_DIRS))
 
 WEB_DIR     := web
@@ -70,7 +72,7 @@ WEB_MAKE    := $(MAKE) --no-print-directory -C $(WEB_DIR)
 # ==============================================================================
 ##@ Whole project
 # ==============================================================================
-.PHONY: all build test cover fmt tidy clean help
+.PHONY: all build test cover fmt tidy lint vuln check clean help
 
 all: ## tidy + fmt (Go), then build everything
 	@$(MAKE) --no-print-directory go-tidy go-fmt
@@ -86,6 +88,12 @@ fmt: go-fmt ## Format Go sources
 
 tidy: go-tidy ## go mod tidy
 
+lint: go-lint web-lint ## Run Go and web linters
+
+vuln: go-vuln ## Check Go dependencies for known vulnerabilities
+
+check: go-fmt-check go-tidy-check go-vet lint vuln build cover go-cover-check ## Every CI check plus vuln; must pass
+
 clean: ## Remove dist/
 	rm -rf $(DIST_DIR)
 
@@ -99,7 +107,7 @@ help: ## Show this help
 ##@ Go
 # ==============================================================================
 .PHONY: go-all go-build go-exe go-plugins go-test go-cover go-fmt go-tidy go-vet go-clean FORCE \
-	go-lint go-fmt-check go-tidy-check go-cover-summary go-cover-check go-cover-baseline
+	go-lint go-vuln go-fmt-check go-tidy-check go-cover-summary go-cover-check go-cover-baseline
 
 go-all: ## Clean, tidy, fmt, build, then test with coverage (Go only)
 	@$(MAKE) --no-print-directory go-clean
@@ -112,6 +120,10 @@ go-build: go-exe go-plugins ## Build all Go binaries and plugins
 go-exe: $(EXES) ## Build ./cmd/* into dist/bin/
 
 go-plugins: $(PLUGINS) ## Build ./plugins/* into dist/plugins/
+	@# heimdall loads every .so under plugin_directory: drop any no plugins/<kind>/<name>/ builds,
+	@# such as one from an older layout, or it fails (or shadows a compiled-in plugin) at startup
+	@find $(PLUGIN_DIR) -name '*.so' $(foreach p,$(PLUGINS),! -path '$(p)') -printf '[PLUGIN] Removed stale %p\n' -delete
+	@find $(PLUGIN_DIR) -mindepth 1 -type d -empty -delete
 
 # Always hand off to `go build`; its own cache decides what is stale.
 FORCE:
@@ -147,6 +159,9 @@ go-vet: ## go vet (generated parser: every check except "unreachable")
 
 go-lint: ## staticcheck (pinned via STATICCHECK_VERSION; skips the generated parser)
 	$(GO) run honnef.co/go/tools/cmd/staticcheck@$(STATICCHECK_VERSION) $$($(GO) list ./... | grep -v '/$(GENERATED_PKG)$$')
+
+go-vuln: ## govulncheck (pinned via GOVULNCHECK_VERSION; needs vuln.go.dev)
+	$(GO) run golang.org/x/vuln/cmd/govulncheck@$(GOVULNCHECK_VERSION) ./...
 
 go-fmt-check: ## Fail if any Go file is not gofmt-formatted
 	@out="$$(gofmt -l $$(git ls-files '*.go'))"; \
@@ -239,8 +254,7 @@ test-e2e: ## e2e API tests against a running stack (make docker-up first; E2E_BA
 test-integration: ## DB tests in a fresh heimdall_test database (make db-up first; PKG to narrow)
 	$(COMPOSE) exec -T $(DB_SERVICE) psql -U heimdall -d heimdall -v ON_ERROR_STOP=1 \
 		-c 'drop database if exists $(TEST_DB) with (force)' -c 'create database $(TEST_DB)'
-	@# METRICS_EMITTER=noop silences go-telemetry's console metrics; drop it with the move to babourine/x telemetry
-	HEIMDALL_TEST_DATABASE='$(TEST_DB_URL)' METRICS_EMITTER=noop $(GO) test -count=1 -race $(PKG)
+	HEIMDALL_TEST_DATABASE='$(TEST_DB_URL)' $(GO) test -count=1 -race $(PKG)
 
 # ==============================================================================
 ##@ Local dev (postgres in docker, heimdall from source)

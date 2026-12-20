@@ -2,18 +2,37 @@ package context
 
 import (
 	"encoding/json"
+	"fmt"
 	"strings"
+	"sync"
+	"sync/atomic"
 )
 
 const redactedValue = `REDACTED`
 
-// sensitiveKeys are context field names whose values must never leave the
-// process via JSON APIs or YAML output (heimdall print). Matching is
-// case-insensitive. Values are retained in-memory and when persisting via String().
-var sensitiveKeys = map[string]struct{}{
-	`password`:    {},
-	`private_key`: {},
-	`token`:       {},
+// defaultSensitiveKeys are context field names whose values must never leave the process via JSON
+// APIs or YAML output (heimdall print). Matching is case-insensitive. Values are retained in-memory
+// and when persisting via String().
+var defaultSensitiveKeys = []string{`password`, `private_key`, `secret`, `token`}
+
+// sensitiveSuffixes redact a key that ends in one of them (`db_password`, `api_key`), so common
+// secret names are hidden without listing each one in sensitive_context_keys.
+var sensitiveSuffixes = []string{`_password`, `_token`, `_secret`, `_key`}
+
+// sensitiveKeys is the set of exact names. Readers (every API response) load it without a lock;
+// AddSensitiveKeys replaces it with an extended copy, under addSensitiveKeysMu so two adds can't
+// drop each other's keys.
+var (
+	sensitiveKeys      atomic.Pointer[map[string]struct{}]
+	addSensitiveKeysMu sync.Mutex
+)
+
+func init() {
+	keys := make(map[string]struct{}, len(defaultSensitiveKeys))
+	for _, key := range defaultSensitiveKeys {
+		keys[key] = struct{}{}
+	}
+	sensitiveKeys.Store(&keys)
 }
 
 type Context map[string]any
@@ -52,15 +71,28 @@ func marshalRaw(v any) ([]byte, error) {
 
 // AddSensitiveKeys registers additional context keys that should be redacted
 // from JSON responses. Keys are matched case-insensitively.
+// It's safe to call while responses are being written.
 func AddSensitiveKeys(keys []string) {
+	addSensitiveKeysMu.Lock()
+	defer addSensitiveKeysMu.Unlock()
+
+	current := *sensitiveKeys.Load()
+	extended := make(map[string]struct{}, len(current)+len(keys))
+	for key := range current {
+		extended[key] = struct{}{}
+	}
 	for _, key := range keys {
 		key = strings.ToLower(strings.TrimSpace(key))
 		if key != `` {
-			sensitiveKeys[key] = struct{}{}
+			extended[key] = struct{}{}
 		}
 	}
+	sensitiveKeys.Store(&extended)
 }
 
+// UnmarshalYAML turns every key into a string, at any depth. YAML allows keys that aren't strings
+// (true, 1.5, 8080) and decodes their mappings as map[any]any, which JSON can't encode: the context
+// couldn't be saved, handed to its plugin or returned by the API.
 func (c *Context) UnmarshalYAML(unmarshal func(any) error) error {
 
 	value := make(map[string]any)
@@ -69,10 +101,59 @@ func (c *Context) UnmarshalYAML(unmarshal func(any) error) error {
 		return err
 	}
 
+	for k, v := range value {
+		v, err := stringKeys(v)
+		if err != nil {
+			return fmt.Errorf("%s: %w", k, err)
+		}
+		value[k] = v
+	}
+
 	*c = value
 
 	return nil
 
+}
+
+// stringKeys returns v with every map[any]any inside it, at any depth, made a map[string]any. Two
+// keys that become the same string (1 and "1") are an error: one value would silently be lost.
+func stringKeys(v any) (any, error) {
+	switch t := v.(type) {
+	case map[any]any:
+		out := make(map[string]any, len(t))
+		for k, item := range t {
+			key := fmt.Sprint(k)
+			if _, dup := out[key]; dup {
+				return nil, fmt.Errorf("key %q appears twice once keys are strings", key)
+			}
+			item, err := stringKeys(item)
+			if err != nil {
+				return nil, fmt.Errorf("%s: %w", key, err)
+			}
+			out[key] = item
+		}
+		return out, nil
+	case map[string]any:
+		for k, item := range t {
+			item, err := stringKeys(item)
+			if err != nil {
+				return nil, fmt.Errorf("%s: %w", k, err)
+			}
+			t[k] = item
+		}
+		return t, nil
+	case []any:
+		for i, item := range t {
+			item, err := stringKeys(item)
+			if err != nil {
+				return nil, fmt.Errorf("[%d]: %w", i, err)
+			}
+			t[i] = item
+		}
+		return t, nil
+	default:
+		return v, nil
+	}
 }
 
 func (c *Context) UnmarshalJSON(data []byte) error {
@@ -135,8 +216,16 @@ func (c *Context) String() string {
 }
 
 func isSensitiveKey(key string) bool {
-	_, ok := sensitiveKeys[strings.ToLower(key)]
-	return ok
+	key = strings.ToLower(key)
+	if _, ok := (*sensitiveKeys.Load())[key]; ok {
+		return true
+	}
+	for _, suffix := range sensitiveSuffixes {
+		if strings.HasSuffix(key, suffix) {
+			return true
+		}
+	}
+	return false
 }
 
 func redactMap(m map[string]any) map[string]any {

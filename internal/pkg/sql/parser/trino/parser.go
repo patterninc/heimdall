@@ -4,14 +4,15 @@ import (
 	"time"
 
 	"github.com/antlr4-go/antlr/v4"
-	"github.com/hladush/go-telemetry/pkg/telemetry"
+	"github.com/babourine/x/pkg/telemetry"
 
 	"github.com/patterninc/heimdall/internal/pkg/sql/parser"
 	"github.com/patterninc/heimdall/internal/pkg/sql/parser/trino/grammar"
 )
 
 var (
-	parseAccessMethod = telemetry.NewMethod("trino_parse_access", "heimdall")
+	telemetryPackage                        = telemetry.NewPackage(`sql/parser/trino`)
+	telemetryTrinoAccessReceiverParseAccess = telemetryPackage.Method(`trinoAccessReceiverParseAccess`)
 )
 
 type TrinoAccessReceiver struct {
@@ -23,8 +24,7 @@ func NewTrinoAccessReceiver(defaultCatalog string) *TrinoAccessReceiver {
 }
 
 func (t *TrinoAccessReceiver) ParseAccess(sql string) ([]parser.Access, error) {
-	parseAccessMethod.CountRequest()
-	defer parseAccessMethod.RecordLatency(time.Now())
+	defer telemetryTrinoAccessReceiverParseAccess.Latency(time.Now())
 	is := antlr.NewInputStream(sql)
 	lexer := grammar.NewTrinoLexer(is)
 	tokens := antlr.NewCommonTokenStream(lexer, 0)
@@ -34,6 +34,8 @@ func (t *TrinoAccessReceiver) ParseAccess(sql string) ([]parser.Access, error) {
 	walker := antlr.NewParseTreeWalker()
 	col := newListener(t.defaultCatalog, sql)
 	walker.Walk(col, tree)
+
+	telemetryTrinoAccessReceiverParseAccess.Success()
 
 	return col.collected, nil
 }

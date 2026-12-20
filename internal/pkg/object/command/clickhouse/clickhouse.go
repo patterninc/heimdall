@@ -7,8 +7,8 @@ import (
 
 	"github.com/ClickHouse/clickhouse-go/v2"
 	"github.com/ClickHouse/clickhouse-go/v2/lib/driver"
-	"github.com/hladush/go-telemetry/pkg/telemetry"
-	heimdallContext "github.com/patterninc/heimdall/pkg/context"
+	"github.com/babourine/x/pkg/telemetry"
+
 	"github.com/patterninc/heimdall/pkg/object/cluster"
 	"github.com/patterninc/heimdall/pkg/object/job"
 	"github.com/patterninc/heimdall/pkg/object/job/status"
@@ -34,36 +34,30 @@ type jobContext struct {
 	conn         driver.Conn
 }
 
-const (
-	serviceName = "clickhouse"
-)
-
 var (
-	dummyRowsInstance    = dummyRows()
-	handleMethod         = telemetry.NewMethod("handle", serviceName)
-	createExcMethod      = telemetry.NewMethod("createExc", serviceName)
-	collectResultsMethod = telemetry.NewMethod("collectResults", serviceName)
+	dummyRowsInstance                       = dummyRows()
+	telemetryPackage                        = telemetry.NewPackage(`object/command/clickhouse`)
+	telemetryCommandContextExecute          = telemetryPackage.Method(`commandContextExecute`)
+	telemetryCommandContextCreateJobContext = telemetryPackage.Method(`commandContextCreateJobContext`)
+	telemetryCollectResults                 = telemetryPackage.Method(`collectResults`)
 )
 
-// New creates a new clickhouse plugin handler
-func New(commandCtx *heimdallContext.Context) (plugin.Handler, error) {
-	t := &commandContext{}
+// Plugin registers this plugin as command.clickhouse.
+var Plugin = plugin.CommandPlugin(`clickhouse`, newCommandContext)
 
-	if commandCtx != nil {
-		if err := commandCtx.Unmarshal(t); err != nil {
-			return nil, err
-		}
-	}
-
-	return t, nil
+// newCommandContext returns the plugin with its defaults; heimdall applies the command's `context:` on top.
+func newCommandContext() *commandContext {
+	return &commandContext{}
 }
 
 // Execute implements the plugin.Handler interface
 func (cmd *commandContext) Execute(ctx context.Context, r *plugin.Runtime, j *job.Job, c *cluster.Cluster) error {
 
+	defer telemetryCommandContextExecute.Latency(time.Now())
+
 	jobContext, err := cmd.createJobContext(ctx, j, c)
 	if err != nil {
-		handleMethod.LogAndCountError(err, "create_job_context")
+		telemetryCommandContextExecute.Error("create_job_context")
 		return err
 	}
 	// clickhouse.Open returns a connection pool backed by goroutines and sockets;
@@ -77,26 +71,31 @@ func (cmd *commandContext) Execute(ctx context.Context, r *plugin.Runtime, j *jo
 
 	rows, err := jobContext.execute(ctx)
 	if err != nil {
-		handleMethod.LogAndCountError(err, "execute")
+		telemetryCommandContextExecute.Error("execute")
 		return err
 	}
 	res, err := collectResults(rows)
 	if err != nil {
-		handleMethod.LogAndCountError(err, "collect_results")
+		telemetryCommandContextExecute.Error("collect_results")
 		return err
 	}
 	j.Result = res
 	j.Status = status.Succeeded
 
+	telemetryCommandContextExecute.Success()
+
 	return nil
 }
 
 func (cmd *commandContext) createJobContext(ctx context.Context, j *job.Job, c *cluster.Cluster) (*jobContext, error) {
+
+	defer telemetryCommandContextCreateJobContext.Latency(time.Now())
+
 	// get cluster context
 	clusterCtx := &clusterContext{}
 	if c.Context != nil {
 		if err := c.Context.Unmarshal(clusterCtx); err != nil {
-			createExcMethod.CountError("unmarshal_cluster_context")
+			telemetryCommandContextCreateJobContext.Error("unmarshal_cluster_context")
 			return nil, fmt.Errorf("failed to unmarshal cluster context: %v", err)
 		}
 	}
@@ -105,7 +104,7 @@ func (cmd *commandContext) createJobContext(ctx context.Context, j *job.Job, c *
 	jobCtx := &jobContext{}
 	if j.Context != nil {
 		if err := j.Context.Unmarshal(jobCtx); err != nil {
-			createExcMethod.CountError("unmarshal_job_context")
+			telemetryCommandContextCreateJobContext.Error("unmarshal_job_context")
 			return nil, fmt.Errorf("failed to unmarshal job context: %v", err)
 		}
 	}
@@ -120,10 +119,13 @@ func (cmd *commandContext) createJobContext(ctx context.Context, j *job.Job, c *
 		ReadTimeout: time.Hour,
 	})
 	if err != nil {
-		createExcMethod.CountError("open_connection")
+		telemetryCommandContextCreateJobContext.Error("open_connection")
 		return nil, fmt.Errorf("failed to open ClickHouse connection: %v", err)
 	}
 	jobCtx.conn = conn
+
+	telemetryCommandContextCreateJobContext.Success()
+
 	return jobCtx, nil
 }
 
@@ -140,6 +142,8 @@ func (j *jobContext) execute(ctx context.Context) (driver.Rows, error) {
 }
 
 func collectResults(rows driver.Rows) (*result.Result, error) {
+
+	defer telemetryCollectResults.Latency(time.Now())
 	defer rows.Close()
 
 	cols := rows.Columns()
@@ -179,7 +183,7 @@ func collectResults(rows driver.Rows) (*result.Result, error) {
 		}
 
 		if err := rows.Scan(scanTargets...); err != nil {
-			collectResultsMethod.CountError("row_scan")
+			telemetryCollectResults.Error("row_scan")
 			return nil, fmt.Errorf("row scan error: %w", err)
 		}
 
@@ -189,6 +193,14 @@ func collectResults(rows driver.Rows) (*result.Result, error) {
 		}
 		out.Data = append(out.Data, row)
 	}
+	// an error that ends iteration early must not pass for a complete result
+	if err := rows.Err(); err != nil {
+		telemetryCollectResults.Error("rows")
+		return nil, fmt.Errorf("reading rows: %w", err)
+	}
+
+	telemetryCollectResults.Success()
+
 	return out, nil
 }
 
