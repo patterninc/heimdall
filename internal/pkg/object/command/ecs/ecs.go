@@ -3,6 +3,7 @@ package ecs
 import (
 	"context"
 	"encoding/json"
+	stderrors "errors"
 	"fmt"
 	"math"
 	"math/rand"
@@ -15,7 +16,8 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/ecs"
 	"github.com/aws/aws-sdk-go-v2/service/ecs/types"
 	smithy "github.com/aws/smithy-go"
-	"github.com/hladush/go-telemetry/pkg/telemetry"
+	"github.com/babourine/x/pkg/telemetry"
+
 	heimdallAws "github.com/patterninc/heimdall/internal/pkg/aws"
 	heimdallContext "github.com/patterninc/heimdall/pkg/context"
 	"github.com/patterninc/heimdall/pkg/duration"
@@ -134,29 +136,24 @@ const (
 )
 
 var (
-	errMissingTemplate  = fmt.Errorf("task definition template is required")
-	errNoTasksAvailable = fmt.Errorf("no tasks available to retrieve logs")
-	cleanupMethod       = telemetry.NewMethod("cleanup", "ecs")
-	handlerMethod       = telemetry.NewMethod("handler", "ecs")
+	errMissingTemplate                    = fmt.Errorf("task definition template is required")
+	errNoTasksAvailable                   = fmt.Errorf("no tasks available to retrieve logs")
+	telemetryPackage                      = telemetry.NewPackage(`object/command/ecs`)
+	telemetryCommandContextCleanup        = telemetryPackage.Method(`commandContextCleanup`)
+	telemetryExecutionContextWaitForTasks = telemetryPackage.Method(`executionContextWaitForTasks`)
 )
 
-func New(commandCtx *heimdallContext.Context) (plugin.Handler, error) {
+// Plugin registers this plugin as command.ecs.
+var Plugin = plugin.CommandPlugin(`ecs`, newCommandContext)
 
-	e := &commandContext{
+// newCommandContext returns the plugin with its defaults; heimdall applies the command's `context:` on top.
+func newCommandContext() *commandContext {
+	return &commandContext{
 		PollingInterval: defaultPollingInterval,
 		Timeout:         defaultTaskTimeout,
 		MaxFailCount:    defaultMaxFailCount,
 		TaskCount:       defaultTaskCount,
 	}
-
-	if commandCtx != nil {
-		if err := commandCtx.Unmarshal(e); err != nil {
-			return nil, err
-		}
-	}
-
-	return e, nil
-
 }
 
 // Execute implements the plugin.Handler interface and contains the main ECS plugin logic
@@ -201,8 +198,11 @@ func (e *commandContext) Resume(ctx context.Context, r *plugin.Runtime, job *job
 // waitForTasks polls the tracked tasks until they finish, then pulls their logs
 func (execCtx *executionContext) waitForTasks(ctx context.Context) error {
 
+	defer telemetryExecutionContextWaitForTasks.Latency(time.Now())
+
 	// Poll for completion
 	if err := execCtx.pollForCompletion(ctx); err != nil {
+		telemetryExecutionContextWaitForTasks.Error("poll")
 		return err
 	}
 
@@ -213,9 +213,11 @@ func (execCtx *executionContext) waitForTasks(ctx context.Context) error {
 
 	// Return error based on failure reason
 	if execCtx.failureError != nil {
-		handlerMethod.LogAndCountError(execCtx.failureError, fmt.Sprintf("ecs task failure: %s", execCtx.failureReason))
+		telemetryExecutionContextWaitForTasks.Error(string(execCtx.failureReason)) // timeout or error
 		return execCtx.failureError
 	}
+
+	telemetryExecutionContextWaitForTasks.Success()
 
 	return nil
 
@@ -889,64 +891,72 @@ func (execCtx *executionContext) retrieveLogs(ctx context.Context) error {
 }
 func (e *commandContext) Cleanup(ctx context.Context, jobID string, c *cluster.Cluster) error {
 
-	cleanupMethod.CountRequest()
+	defer telemetryCommandContextCleanup.Latency(time.Now())
+
 	// Resolve cluster context to get cluster name
 	clusterContext := &clusterContext{}
 	if err := c.Context.Unmarshal(clusterContext); err != nil {
+		telemetryCommandContextCleanup.Error("unmarshal_cluster_context")
 		return err
 	}
 
 	// Initialize AWS config and ECS client
 	cfg, err := config.LoadDefaultConfig(ctx)
 	if err != nil {
+		telemetryCommandContextCleanup.Error("load_aws_config")
 		return err
 	}
-	ecsClient := ecs.NewFromConfig(cfg)
 
-	// List all tasks started by this job
-	maxTaskCount := clusterContext.MaxTaskCount
+	if err := stopJobTasks(ctx, ecs.NewFromConfig(cfg), clusterContext.ClusterName, jobID, clusterContext.MaxTaskCount); err != nil {
+		return err
+	}
+
+	telemetryCommandContextCleanup.Success()
+
+	return nil
+
+}
+
+// stopJobTasks stops every task the job started. It tries every task even when one fails, then
+// returns all the failures, so the janitor retries the cleanup instead of ending a job whose tasks
+// may still run. StopTask is safe to call on a task that is already stopping or stopped.
+func stopJobTasks(ctx context.Context, client *ecs.Client, clusterName, jobID string, maxTaskCount int) error {
 
 	taskARNs := make([]string, 0)
 	for taskNum := 0; taskNum < maxTaskCount; taskNum++ {
-		startedByValue := fmt.Sprintf("%s%s-%d", startedByPrefix, jobID, taskNum)
-
-		listTasksOutput, err := ecsClient.ListTasks(ctx, &ecs.ListTasksInput{
-			Cluster:   aws.String(clusterContext.ClusterName),
-			StartedBy: aws.String(startedByValue),
+		listTasksOutput, err := client.ListTasks(ctx, &ecs.ListTasksInput{
+			Cluster:   aws.String(clusterName),
+			StartedBy: aws.String(fmt.Sprintf("%s%s-%d", startedByPrefix, jobID, taskNum)),
 		})
 		if err != nil {
-			cleanupMethod.CountError("list_tasks")
+			telemetryCommandContextCleanup.Error("list_tasks")
 			return err
 		}
-
 		taskARNs = append(taskARNs, listTasksOutput.TaskArns...)
 
 		time.Sleep(100 * time.Millisecond) // prevent API throttling
 	}
 
 	if len(taskARNs) == 0 {
-		// No tasks found, nothing to clean up
-		cleanupMethod.CountSuccess("no_tasks_found")
 		return nil
 	}
 
-	// Stop all tasks we found. StopTask is safe to call even if the task is already stopping/stopped.
+	var failed []error
 	for _, taskARN := range taskARNs {
-		stopTaskInput := &ecs.StopTaskInput{
-			Cluster: aws.String(clusterContext.ClusterName),
+		if _, err := client.StopTask(ctx, &ecs.StopTaskInput{
+			Cluster: aws.String(clusterName),
 			Task:    aws.String(taskARN),
 			Reason:  aws.String(errJobTerminated),
-		}
-		if _, err := ecsClient.StopTask(ctx, stopTaskInput); err != nil {
-			// Log error but continue stopping other tasks
+		}); err != nil {
 			err = errors.Wrapf(err, "failed to stop task %s", taskARN)
-			cleanupMethod.LogAndCountError(err, "stop_task")
+			telemetryCommandContextCleanup.Error("stop_task")
+			failed = append(failed, err)
 		}
 
 		time.Sleep(100 * time.Millisecond) // prevent API throttling
 	}
-	cleanupMethod.CountSuccess()
-	return nil
+
+	return stderrors.Join(failed...)
 
 }
 
