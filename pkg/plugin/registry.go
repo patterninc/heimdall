@@ -20,6 +20,7 @@ const (
 	KindCommand  Kind = `command`
 	KindIdentity Kind = `identity`
 	KindStore    Kind = `store`
+	KindRBAC     Kind = `rbac`
 )
 
 const idSeparator = `.`

@@ -74,6 +74,8 @@ replicas:
   - postgres://heimdall:s3cret@replica:5432/heimdall
 shards:
   1: postgres://heimdall:s3cret@shard:5432/heimdall
+  true: postgres://heimdall:s3cret@flag:5432/heimdall
+  1.5: postgres://heimdall:s3cret@ratio:5432/heimdall
 max_open_conns: 7
 `)
 
@@ -90,7 +92,7 @@ max_open_conns: 7
 		if strings.Contains(out, `s3cret`) {
 			t.Errorf("%s leaks a secret:\n%s", format, out)
 		}
-		for _, kept := range []string{`heimdall:REDACTED@db:5432/heimdall`, `replica:5432`, `shard:5432`, `7`} {
+		for _, kept := range []string{`heimdall:REDACTED@db:5432/heimdall`, `replica:5432`, `shard:5432`, `flag:5432`, `ratio:5432`, `7`} {
 			if !strings.Contains(out, kept) {
 				t.Errorf("%s lost %q:\n%s", format, kept, out)
 			}

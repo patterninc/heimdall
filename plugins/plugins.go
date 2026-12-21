@@ -20,6 +20,7 @@ import (
 	"github.com/patterninc/heimdall/internal/pkg/object/command/sparkeks"
 	"github.com/patterninc/heimdall/internal/pkg/object/command/starrocks"
 	"github.com/patterninc/heimdall/internal/pkg/object/command/trino"
+	"github.com/patterninc/heimdall/internal/pkg/rbac/ranger"
 	postgresStore "github.com/patterninc/heimdall/internal/pkg/store/postgres"
 	"github.com/patterninc/heimdall/pkg/plugin"
 )
@@ -28,7 +29,7 @@ import (
 // because a build has exactly one store and picks it.
 var PostgresStore = postgresStore.Plugin
 
-// Public returns the command and identity plugins that ship with heimdall.
+// Public returns the command, identity and rbac plugins that ship with heimdall.
 func Public() []plugin.Plugin {
 	return []plugin.Plugin{
 		clickhouse.Plugin,
@@ -44,5 +45,6 @@ func Public() []plugin.Plugin {
 		starrocks.Plugin,
 		trino.Plugin,
 		header.Plugin,
+		ranger.Plugin,
 	}
 }
