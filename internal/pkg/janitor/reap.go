@@ -2,24 +2,15 @@ package janitor
 
 import (
 	"context"
-	"database/sql"
-	_ "embed"
 	"fmt"
 	"sync"
 	"time"
 
 	"github.com/go-faster/errors"
 	"github.com/hladush/go-telemetry/pkg/telemetry"
-	"github.com/patterninc/heimdall/internal/pkg/database"
 	"github.com/patterninc/heimdall/pkg/object/job"
 	jobStatus "github.com/patterninc/heimdall/pkg/object/job/status"
 	"github.com/patterninc/heimdall/pkg/plugin"
-)
-
-// routine types: which routine owns a job's active_jobs row (ids of the routine_types table)
-const (
-	routineRun     = 1 // RUN: an agent runs the job
-	routineCleanup = 2 // CLEANUP: the janitor stops the job's remote work before ending it
 )
 
 var (
@@ -27,59 +18,51 @@ var (
 	workerMethod      = telemetry.NewMethod("worker", "janitor")
 )
 
-//go:embed queries/stale_and_canceling_jobs_select.sql
-var queryStaleAndCancelingJobsSelect string
-
-//go:embed queries/active_jobs_release.sql
-var queryActiveJobsRelease string
-
-//go:embed queries/active_jobs_claim.sql
-var queryActiveJobsClaim string
-
-//go:embed queries/active_jobs_heartbeat.sql
-var queryActiveJobsHeartbeat string
-
-//go:embed queries/active_jobs_delete.sql
-var queryActiveJobsDelete string
-
-//go:embed queries/jobs_set_canceled.sql
-var queryJobsSetCanceled string
-
-//go:embed queries/jobs_set_failed.sql
-var queryJobsSetFailed string
-
-// reapJob is a stale or canceling job the janitor picked, with the state of its active_jobs row.
-type reapJob struct {
-	*job.Job
-	awol     bool // no heartbeat for awol_timeout
-	routine  int  // routineRun or routineCleanup
-	attempts int  // cleanup attempts so far
-}
-
-// worker reaps one batch of jobs in three steps, so no transaction is open while plugins clean up:
-// claim (short transaction), Cleanup with a deadline while heartbeating the claims, and finalize
-// (short transaction) for the jobs whose Cleanup succeeded. A failed Cleanup leaves its claim to
-// go stale, and the job is claimed again after stale_job. It returns whether it found any jobs.
+// worker reaps one batch of jobs in three steps, so nothing is held in the store while plugins
+// clean up: claim (one atomic store call), Cleanup with a deadline while heartbeating the claims,
+// and finalize (one atomic store call) for the jobs whose Cleanup succeeded. A failed Cleanup
+// leaves its claim to go stale, and the job is claimed again after stale_job. It returns whether
+// it found any jobs.
 func (j *Janitor) worker() bool {
 
 	workerMethod.CountRequest()
 	defer workerMethod.RecordLatency(time.Now())
 
-	claimed, found, err := j.claimInSession()
+	ctx := context.Background()
+
+	// attempt numbers of the claimed jobs, for the logs
+	attempts := map[int64]int{}
+	claims, err := j.jobs.ClaimForCleanup(ctx, plugin.CleanupRequest{
+		Agent:      j.agentName,
+		Limit:      defaultJobLimit,
+		StaleAfter: time.Duration(j.StaleJob) * time.Second,
+		AWOLAfter:  time.Duration(j.AWOLTimeout) * time.Second,
+		Decide: func(c plugin.CleanupCandidate) plugin.CleanupDecision {
+			d := j.decide(c)
+			if d == plugin.Claim {
+				attempts[c.Job.SystemID] = attempt(c)
+			}
+			return d
+		},
+	})
 	if err != nil {
 		workerMethod.LogAndCountError(err, "claim")
 		return false
 	}
-	if !found {
+	if !claims.Found {
 		workerMethod.CountSuccess("no_jobs")
 		return false
 	}
 
-	stopHeartbeat := j.heartbeat(claimed)
-	cleaned := j.cleanupAll(claimed)
+	for _, jb := range claims.Ended {
+		cleanupJobsMethod.LogAndCountError(fmt.Errorf("job %s: Cleanup failed %d times, ending the job without it", jb.ID, j.cleanupAttempts()), "out_of_attempts", jb.CommandName, jb.ClusterName)
+	}
+
+	stopHeartbeat := j.heartbeat(systemIDs(claims.Claimed))
+	cleaned := j.cleanupAll(claims.Claimed, attempts)
 	stopHeartbeat()
 
-	if err := j.finalizeInSession(cleaned); err != nil {
+	if err := j.jobs.FinalizeCleanup(ctx, j.agentName, systemIDs(cleaned)); err != nil {
 		workerMethod.LogAndCountError(err, "finalize")
 		return true
 	}
@@ -89,146 +72,40 @@ func (j *Janitor) worker() bool {
 
 }
 
-func (j *Janitor) claimInSession() (claimed []*reapJob, found bool, err error) {
+// decide is the janitor's policy for a job it may reap:
+//   - an accepted or running job that an agent was running (not one in cleanup), whose plugin
+//     implements plugin.Resumer, and that hasn't been quiet for awol_timeout, is released for
+//     another agent to resume;
+//   - a job whose Cleanup has failed cleanup_attempts times is ended without calling it again;
+//   - every other job is claimed for cleanup.
+func (j *Janitor) decide(c plugin.CleanupCandidate) plugin.CleanupDecision {
 
-	sess, err := j.db.NewSession(true)
-	if err != nil {
-		return nil, false, errors.Wrap(err, "new_session")
-	}
-	defer sess.Close()
-
-	if claimed, found, err = j.claim(sess); err != nil {
-		return nil, false, err
-	}
-	if err := sess.Commit(); err != nil {
-		return nil, false, errors.Wrap(err, "commit")
+	_, isResumer := j.commandHandlers[c.Job.CommandID].(plugin.Resumer)
+	running := c.Job.Status == jobStatus.Accepted || c.Job.Status == jobStatus.Running
+	if isResumer && !c.Cleaning && running && !c.AWOL {
+		return plugin.Release
 	}
 
-	return claimed, found, nil
+	if attempt(c) > j.cleanupAttempts() {
+		return plugin.End
+	}
+
+	return plugin.Claim
 
 }
 
-func (j *Janitor) finalizeInSession(jobs []*reapJob) error {
-
-	if len(jobs) == 0 {
-		return nil
+// attempt is the number of the cleanup attempt that claiming c would start.
+func attempt(c plugin.CleanupCandidate) int {
+	if c.Cleaning {
+		return c.Attempts + 1
 	}
-
-	sess, err := j.db.NewSession(true)
-	if err != nil {
-		return errors.Wrap(err, "new_session")
-	}
-	defer sess.Close()
-
-	if err := j.finalize(sess, jobs); err != nil {
-		return err
-	}
-	if err := sess.Commit(); err != nil {
-		return errors.Wrap(err, "commit")
-	}
-
-	return nil
-
-}
-
-// claim picks a batch of stale and canceling jobs and decides each one: a resumable job is
-// released to another agent; a job out of cleanup attempts is ended without calling Cleanup;
-// every other job is claimed for cleanup and returned. A job that another janitor or an agent
-// claimed after it was picked is skipped. found says whether the batch had any jobs.
-func (j *Janitor) claim(sess *database.Session) (claimed []*reapJob, found bool, err error) {
-
-	jobs, err := j.queryJobs(sess)
-	if err != nil {
-		return nil, false, err
-	}
-	if len(jobs) == 0 {
-		return nil, false, nil
-	}
-
-	rest, resumable := j.splitResumable(jobs)
-	for _, jb := range resumable {
-		if _, err := sess.Exec(queryActiveJobsRelease, jb.SystemID); err != nil {
-			return nil, true, errors.Wrap(err, "release")
-		}
-	}
-
-	var outOfAttempts []*reapJob
-	for _, jb := range rest {
-		row, err := sess.QueryRow(queryActiveJobsClaim, jb.SystemID, j.agentName, j.StaleJob)
-		if err != nil {
-			return nil, true, errors.Wrap(err, "claim")
-		}
-		if err := row.Scan(&jb.attempts); errors.Is(err, sql.ErrNoRows) {
-			// another janitor or an agent took the job after we picked it: it's theirs
-			continue
-		} else if err != nil {
-			return nil, true, errors.Wrap(err, "claim")
-		}
-		if jb.attempts > j.cleanupAttempts() {
-			outOfAttempts = append(outOfAttempts, jb)
-			continue
-		}
-		claimed = append(claimed, jb)
-	}
-
-	for _, jb := range outOfAttempts {
-		cleanupJobsMethod.LogAndCountError(fmt.Errorf("job %s: Cleanup failed %d times, ending the job without it", jb.ID, j.cleanupAttempts()), "out_of_attempts", jb.CommandName, jb.ClusterName)
-	}
-	if err := j.finalize(sess, outOfAttempts); err != nil {
-		return nil, true, err
-	}
-
-	return claimed, true, nil
-
-}
-
-func (j *Janitor) queryJobs(sess *database.Session) ([]*reapJob, error) {
-
-	rows, err := sess.Query(queryStaleAndCancelingJobsSelect, j.StaleJob, defaultJobLimit, j.AWOLTimeout)
-	if err != nil {
-		return nil, errors.Wrap(err, "query_stale_and_canceling_jobs_select")
-	}
-	defer rows.Close()
-
-	jobs := make([]*reapJob, 0)
-	for rows.Next() {
-		jb := &reapJob{Job: &job.Job{}}
-		if err := rows.Scan(&jb.SystemID, &jb.ID, &jb.Status, &jb.CommandID, &jb.ClusterID, &jb.awol, &jb.routine, &jb.attempts); err != nil {
-			return nil, errors.Wrap(err, "scan")
-		}
-		jobs = append(jobs, jb)
-	}
-
-	if err := rows.Err(); err != nil {
-		return nil, errors.Wrap(err, "rows")
-	}
-
-	return jobs, nil
-
-}
-
-// splitResumable separates the jobs another agent can resume from the rest: accepted and running
-// jobs that an agent was running (not the janitor cleaning up), whose plugin implements
-// plugin.Resumer, and that haven't been without a heartbeat for awol_timeout.
-func (j *Janitor) splitResumable(jobs []*reapJob) (rest, resumable []*reapJob) {
-
-	for _, jb := range jobs {
-		_, isResumer := j.commandHandlers[jb.CommandID].(plugin.Resumer)
-		if isResumer && jb.routine == routineRun && (jb.Status == jobStatus.Accepted || jb.Status == jobStatus.Running) && !jb.awol {
-			resumable = append(resumable, jb)
-		} else {
-			rest = append(rest, jb)
-		}
-	}
-
-	return rest, resumable
-
+	return 1
 }
 
 // heartbeat keeps the janitor's claims fresh while their Cleanup runs, so no other janitor takes
 // them over. A claim another janitor has taken over since is left alone. The returned function
 // stops it.
-func (j *Janitor) heartbeat(jobs []*reapJob) (stop func()) {
+func (j *Janitor) heartbeat(systemJobIDs []int64) (stop func()) {
 
 	done := make(chan struct{})
 	var wg sync.WaitGroup
@@ -245,7 +122,9 @@ func (j *Janitor) heartbeat(jobs []*reapJob) (stop func()) {
 			case <-done:
 				return
 			case <-ticker.C:
-				j.heartbeatOnce(jobs)
+				if err := j.jobs.HeartbeatCleanup(context.Background(), j.agentName, systemJobIDs); err != nil {
+					workerMethod.LogAndCountError(err, "heartbeat")
+				}
 			}
 		}
 	}()
@@ -257,25 +136,8 @@ func (j *Janitor) heartbeat(jobs []*reapJob) (stop func()) {
 
 }
 
-func (j *Janitor) heartbeatOnce(jobs []*reapJob) {
-
-	sess, err := j.db.NewSession(false)
-	if err != nil {
-		workerMethod.LogAndCountError(err, "heartbeat")
-		return
-	}
-	defer sess.Close()
-
-	for _, jb := range jobs {
-		if _, err := sess.Exec(queryActiveJobsHeartbeat, jb.SystemID, j.agentName); err != nil {
-			workerMethod.LogAndCountError(err, "heartbeat")
-		}
-	}
-
-}
-
 // cleanupAll runs Cleanup for every job in parallel and returns the jobs it succeeded for.
-func (j *Janitor) cleanupAll(jobs []*reapJob) []*reapJob {
+func (j *Janitor) cleanupAll(jobs []*job.Job, attempts map[int64]int) []*job.Job {
 
 	ok := make([]bool, len(jobs))
 	var wg sync.WaitGroup
@@ -283,8 +145,8 @@ func (j *Janitor) cleanupAll(jobs []*reapJob) []*reapJob {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			if err := j.cleanup(jb.Job); err != nil {
-				cleanupJobsMethod.LogAndCountError(fmt.Errorf("job %s, attempt %d: %w", jb.ID, jb.attempts, err), "cleanup", jb.CommandName, jb.ClusterName)
+			if err := j.cleanup(jb); err != nil {
+				cleanupJobsMethod.LogAndCountError(fmt.Errorf("job %s, attempt %d: %w", jb.ID, attempts[jb.SystemID], err), "cleanup", jb.CommandName, jb.ClusterName)
 				return
 			}
 			ok[i] = true
@@ -292,7 +154,7 @@ func (j *Janitor) cleanupAll(jobs []*reapJob) []*reapJob {
 	}
 	wg.Wait()
 
-	cleaned := make([]*reapJob, 0, len(jobs))
+	cleaned := make([]*job.Job, 0, len(jobs))
 	for i, jb := range jobs {
 		if ok[i] {
 			cleaned = append(cleaned, jb)
@@ -338,19 +200,10 @@ func (j *Janitor) cleanup(jb *job.Job) error {
 
 }
 
-// finalize ends the jobs the janitor still holds for cleanup: a canceling job is canceled, an
-// accepted or running one is failed, and the claim is removed. A job whose agent finished it, or
-// whose claim another janitor took over, is left alone.
-func (j *Janitor) finalize(sess *database.Session, jobs []*reapJob) error {
-
-	for _, jb := range jobs {
-		for _, q := range []string{queryJobsSetCanceled, queryJobsSetFailed, queryActiveJobsDelete} {
-			if _, err := sess.Exec(q, jb.SystemID, j.agentName); err != nil {
-				return errors.Wrapf(err, "finalize job %s", jb.ID)
-			}
-		}
+func systemIDs(jobs []*job.Job) []int64 {
+	ids := make([]int64, len(jobs))
+	for i, jb := range jobs {
+		ids[i] = jb.SystemID
 	}
-
-	return nil
-
+	return ids
 }

@@ -2,6 +2,7 @@ package status
 
 import (
 	"encoding/json"
+	"reflect"
 	"testing"
 
 	"gopkg.in/yaml.v3"
@@ -53,5 +54,12 @@ func TestUnmarshalYAML(t *testing.T) {
 	}
 	if err := yaml.Unmarshal([]byte(`status: succeeded`), &v); err != nil || v.Status != Succeeded {
 		t.Errorf("yaml lower-case succeeded = %d, %v; want Succeeded", v.Status, err)
+	}
+}
+
+func TestNames(t *testing.T) {
+	want := []string{`ACCEPTED`, `CANCELED`, `CANCELING`, `FAILED`, `KILLED`, `NEW`, `RUNNING`, `SUCCEEDED`}
+	if got := Names(); !reflect.DeepEqual(got, want) {
+		t.Errorf("got %v, want %v", got, want)
 	}
 }

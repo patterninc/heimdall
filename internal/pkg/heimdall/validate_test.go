@@ -4,11 +4,13 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/patterninc/heimdall/internal/pkg/identity/header"
 	"github.com/patterninc/heimdall/internal/pkg/object/command/ping"
+	"github.com/patterninc/heimdall/internal/pkg/store/postgres"
 	"github.com/patterninc/heimdall/pkg/object"
 	"github.com/patterninc/heimdall/pkg/plugin"
 )
@@ -24,9 +26,27 @@ func runValidate(t *testing.T, config string) error {
 	return runValidateWith(t, `plugin_directory: `+plugins+"\n"+config)
 }
 
-// runValidateWith runs `heimdall validate` on config as written, with the given compiled-in plugins.
+// testStore is a store section validate accepts: validate never connects to it.
+const testStore = "store:\n  connection_string: postgres://heimdall@127.0.0.1:5433/heimdall\n"
+
+// runValidateWith runs `heimdall validate` on config, with the given compiled-in plugins. A config
+// without a store section gets testStore.
 func runValidateWith(t *testing.T, config string, plugins ...plugin.Plugin) error {
 	t.Helper()
+	if !strings.HasPrefix(config, `store:`) && !strings.Contains(config, "\nstore:") {
+		config += "\n" + testStore
+	}
+	return runValidateAsWritten(t, config, plugins...)
+}
+
+// runValidateAsWritten runs `heimdall validate` on config exactly as written, with the given
+// compiled-in plugins. Without a store plugin among them it compiles in store.postgres, as the
+// distributed binary does.
+func runValidateAsWritten(t *testing.T, config string, plugins ...plugin.Plugin) error {
+	t.Helper()
+	if !slices.ContainsFunc(plugins, func(p plugin.Plugin) bool { return p.Kind() == plugin.KindStore }) {
+		plugins = append(slices.Clone(plugins), postgres.Plugin)
+	}
 	conf := filepath.Join(t.TempDir(), `heimdall.yaml`)
 	if err := os.WriteFile(conf, []byte(config), 0o600); err != nil {
 		t.Fatal(err)
@@ -188,5 +208,61 @@ func TestValidateIdentity(t *testing.T) {
 				t.Errorf("got error %v, want one containing %q", err, tt.wantErr)
 			}
 		})
+	}
+}
+
+// fakeStore is a store plugin with a setting store.postgres doesn't have, so a config validates
+// only when the build uses it. validate never builds it, so its stores are never called.
+type fakeStore struct {
+	Name string `yaml:"name"`
+	plugin.Storer
+}
+
+var fakeStorePlugin = plugin.StorePlugin(`fake`, func() *fakeStore { return &fakeStore{} })
+
+// The build decides which store `store:` configures: store.postgres, unless the build compiles in
+// a store plugin of its own. validate checks the section's settings against that store.
+func TestValidateStore(t *testing.T) {
+	tests := []struct {
+		name    string
+		config  string
+		plugins []plugin.Plugin
+		wantErr string // empty: valid
+	}{
+		{`the distributed binary's store`, testStore, nil, ``},
+		{`no store section`, `plugin_directory: ` + t.TempDir() + "\n", nil, `store: is required`},
+		{`setting postgres doesn't have`, "store:\n  nope: 1\n", nil, `store: plugin store.postgres: context:`},
+		{`the build's own store`, "store:\n  name: x\n", []plugin.Plugin{fakeStorePlugin}, ``},
+		{`the build's own store, not postgres`, testStore, []plugin.Plugin{fakeStorePlugin}, `field connection_string not found`},
+		{`two store plugins`, "store:\n  name: x\n", []plugin.Plugin{fakeStorePlugin, postgres.Plugin}, `a build registers one store plugin, found 2: fake, postgres`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := runValidateAsWritten(t, tt.config, tt.plugins...)
+			if tt.wantErr == `` {
+				if err != nil {
+					t.Fatalf("validate: %v", err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+				t.Errorf("got %v, want an error containing %q", err, tt.wantErr)
+			}
+		})
+	}
+}
+
+// A build without a store plugin fails, naming what's missing: heimdall has no default store.
+func TestValidateWithoutStorePlugin(t *testing.T) {
+	conf := filepath.Join(t.TempDir(), `heimdall.yaml`)
+	if err := os.WriteFile(conf, []byte(testStore), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var err error
+	captureStdout(t, func() {
+		err = New(ping.Plugin).Run([]string{`heimdall`, `validate`, `-conf`, conf})
+	})
+	if want := `store: no store plugin is registered`; err == nil || !strings.Contains(err.Error(), want) {
+		t.Errorf("got %v, want an error containing %q", err, want)
 	}
 }

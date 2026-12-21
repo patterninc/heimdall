@@ -48,3 +48,16 @@ func TestPublicMatchesPluginDirectories(t *testing.T) {
 	}
 
 }
+
+// PostgresStore is the store that ships with heimdall. It's kept out of Public, so a build that
+// compiles in Public and a store of its own has exactly one store.
+func TestPostgresStore(t *testing.T) {
+	if got := PostgresStore.ID(); got != `store.postgres` {
+		t.Errorf("PostgresStore.ID() = %q, want store.postgres", got)
+	}
+	for _, p := range Public() {
+		if p.Kind() == plugin.KindStore {
+			t.Errorf("Public() includes the store %s", p.ID())
+		}
+	}
+}

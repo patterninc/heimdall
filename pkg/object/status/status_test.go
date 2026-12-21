@@ -2,6 +2,7 @@ package status
 
 import (
 	"encoding/json"
+	"reflect"
 	"testing"
 
 	"gopkg.in/yaml.v3"
@@ -58,4 +59,11 @@ func TestUnmarshal(t *testing.T) {
 			t.Errorf("json 1 = %d, want an error: statuses are names", s)
 		}
 	})
+}
+
+func TestNames(t *testing.T) {
+	want := []string{`ACTIVE`, `DELETED`, `INACTIVE`}
+	if got := Names(); !reflect.DeepEqual(got, want) {
+		t.Errorf("got %v, want %v", got, want)
+	}
 }

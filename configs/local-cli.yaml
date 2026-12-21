@@ -1,6 +1,6 @@
 
-# database settings
-database:
+# the store: where heimdall keeps commands, clusters and jobs (PostgreSQL in this build)
+store:
   connection_string: "postgres://heimdall:heimdall@127.0.0.1:5433/heimdall?sslmode=disable"
   max_open_conns: 25
   max_idle_conns: 10

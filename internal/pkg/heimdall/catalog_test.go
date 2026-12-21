@@ -1,0 +1,43 @@
+package heimdall
+
+import (
+	"reflect"
+	"testing"
+
+	"github.com/patterninc/heimdall/pkg/object/status"
+	"github.com/patterninc/heimdall/pkg/plugin"
+)
+
+// The query string of GET /commands and GET /clusters becomes the store's typed query. Status names
+// match in any case. An unknown name matches no row, as it always has: it's dropped, and a list
+// of only unknown names matches nothing.
+func TestCatalogFilterQuery(t *testing.T) {
+
+	tests := []struct {
+		name   string
+		filter catalogFilter
+		want   plugin.CatalogQuery
+		wantOK bool
+	}{
+		{`empty matches everything`, catalogFilter{}, plugin.CatalogQuery{}, true},
+		{`patterns`, catalogFilter{ID: `a%`, Name: `b_`, Version: `1`, Username: `bob`, Plugin: `shell`},
+			plugin.CatalogQuery{ID: `a%`, Name: `b_`, Version: `1`, User: `bob`, Plugin: `shell`}, true},
+		{`status list`, catalogFilter{Status: `ACTIVE,INACTIVE`}, plugin.CatalogQuery{Statuses: []status.Status{status.Active, status.Inactive}}, true},
+		{`status names in any case, with spaces`, catalogFilter{Status: ` active , Deleted,`}, plugin.CatalogQuery{Statuses: []status.Status{status.Active, status.Deleted}}, true},
+		{`an unknown status is dropped`, catalogFilter{Status: `ACTIVE,NOPE`}, plugin.CatalogQuery{Statuses: []status.Status{status.Active}}, true},
+		{`only unknown statuses match nothing`, catalogFilter{Status: `NOPE, GONE`}, plugin.CatalogQuery{}, false},
+		{`blank status list matches everything`, catalogFilter{Status: ` , `}, plugin.CatalogQuery{}, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, ok := tt.filter.query()
+			if ok != tt.wantOK {
+				t.Fatalf("ok %v, want %v", ok, tt.wantOK)
+			}
+			if !reflect.DeepEqual(got, tt.want) {
+				t.Errorf("got %+v, want %+v", got, tt.want)
+			}
+		})
+	}
+
+}

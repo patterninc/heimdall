@@ -49,7 +49,7 @@ COMPOSE     := BUILD_VERSION=$(VERSION) BUILD_COMMIT=$(COMMIT) docker compose
 DB_SERVICE  := postgres
 SVC_SERVICE := heimdall
 DEV_CONF    ?= configs/local-cli.yaml
-DB_LIST     := assets/databases/heimdall/build/heimdall.lst
+DB_LIST     := assets/databases/postgres/heimdall/build/heimdall.lst
 DEV_API_URL ?= http://localhost:9090
 E2E_BASE_URL ?= http://localhost:9090
 # Throwaway database for `make test-integration`, dropped and recreated on every run.

@@ -1,0 +1,79 @@
+package heimdall
+
+import (
+	"context"
+	"errors"
+	"fmt"
+
+	"github.com/patterninc/heimdall/pkg/object"
+	"github.com/patterninc/heimdall/pkg/object/command"
+	"github.com/patterninc/heimdall/pkg/object/status"
+	"github.com/patterninc/heimdall/pkg/plugin"
+)
+
+var ErrUnknownCommandID = fmt.Errorf(`unknown command_id`)
+
+// unknownCommand turns the store's ErrNotFound into the API's error for a command.
+func unknownCommand(err error) error {
+	if errors.Is(err, plugin.ErrNotFound) {
+		return ErrUnknownCommandID
+	}
+	return err
+}
+
+func (h *Heimdall) submitCommand(ctx context.Context, c *command.Command) (any, error) {
+
+	if err := c.ValidateRouting(); err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrBadRequest, err)
+	}
+
+	if err := h.Store.Commands.Upsert(ctx, c); err != nil {
+		return nil, err
+	}
+
+	return h.getCommand(ctx, &command.Command{Object: object.Object{ID: c.ID}})
+
+}
+
+func (h *Heimdall) getCommand(ctx context.Context, c *command.Command) (any, error) {
+	r, err := h.Store.Commands.Get(ctx, c.ID)
+	if err != nil {
+		return nil, unknownCommand(err)
+	}
+	return r, nil
+}
+
+func (h *Heimdall) getCommandStatus(ctx context.Context, c *command.Command) (any, error) {
+	r, err := h.Store.Commands.GetStatus(ctx, c.ID)
+	if err != nil {
+		return nil, unknownCommand(err)
+	}
+	return r, nil
+}
+
+func (h *Heimdall) updateCommandStatus(ctx context.Context, c *command.Command) (any, error) {
+	if err := h.Store.Commands.SetStatus(ctx, c.ID, c.Status, c.User); err != nil {
+		return nil, unknownCommand(err)
+	}
+	return h.getCommandStatus(ctx, c)
+}
+
+func (h *Heimdall) getCommands(ctx context.Context, f *catalogFilter) (any, error) {
+
+	q, ok := f.query()
+	if !ok {
+		return &resultset{}, nil
+	}
+
+	result, err := h.Store.Commands.List(ctx, q)
+	if err != nil {
+		return nil, err
+	}
+
+	return &resultset{Data: result}, nil
+
+}
+
+func (h *Heimdall) getCommandStatuses(context.Context, *struct{}) (any, error) {
+	return status.Names(), nil
+}

@@ -2,6 +2,7 @@ package heimdall
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"net/http"
@@ -20,7 +21,6 @@ import (
 	"github.com/gorilla/mux"
 	"gopkg.in/yaml.v3"
 
-	"github.com/patterninc/heimdall/internal/pkg/database"
 	"github.com/patterninc/heimdall/internal/pkg/janitor"
 	"github.com/patterninc/heimdall/internal/pkg/pool"
 	"github.com/patterninc/heimdall/internal/pkg/rbac"
@@ -32,6 +32,8 @@ import (
 	"github.com/patterninc/heimdall/pkg/plugin"
 	rbacI "github.com/patterninc/heimdall/pkg/rbac"
 )
+
+var errStoreRequired = errors.New(`store: is required`)
 
 const (
 	defaultJobsDirectory     = `/tmp/heimdall`
@@ -67,7 +69,7 @@ type Heimdall struct {
 	ArchiveDirectory     string               `yaml:"archive_directory,omitempty" json:"archive_directory,omitempty"`
 	ResultDirectory      string               `yaml:"result_directory,omitempty" json:"result_directory,omitempty"`
 	PluginsDirectory     string               `yaml:"plugin_directory,omitempty" json:"plugin_directory,omitempty"`
-	Database             *database.Database   `yaml:"database,omitempty" json:"database,omitempty"`
+	Store                *plugin.Store        `yaml:"store,omitempty" json:"store,omitempty"`
 	Pool                 *pool.Pool[*job.Job] `yaml:"pool,omitempty" json:"pool,omitempty"`
 	Identity             *plugin.Identity     `yaml:"identity,omitempty" json:"identity,omitempty"`
 	Janitor              *janitor.Janitor     `yaml:"janitor,omitempty" json:"janitor,omitempty"`
@@ -80,8 +82,8 @@ type Heimdall struct {
 	commandHandlers      map[string]plugin.Handler
 }
 
-// New returns heimdall with its defaults and the given compiled-in plugins. Plugins in
-// plugin_directory are added to them at startup.
+// New returns heimdall with its defaults and the given compiled-in plugins, which must include
+// exactly one store plugin. Plugins in plugin_directory are added to them at startup.
 func New(plugins ...plugin.Plugin) *Heimdall {
 	return &Heimdall{
 		compiledIn: plugins,
@@ -107,7 +109,7 @@ func New(plugins ...plugin.Plugin) *Heimdall {
 //     validate` also resolves plugin references and checks that their settings decode, without
 //     calling any plugin's Init.
 //   - build: builds plugins, runs RBAC Init (Ranger syncs over the network), wires command handlers.
-//   - start: database, janitor, pool and the API.
+//   - start: catalog, janitor, pool and the API.
 
 // validate applies defaults and checks commands and clusters. It does no I/O.
 func (h *Heimdall) validate() error {
@@ -127,6 +129,10 @@ func (h *Heimdall) validate() error {
 	// set result directory if not set
 	if h.ResultDirectory == `` {
 		h.ResultDirectory = defaultResultDirectory
+	}
+
+	if h.Store == nil {
+		return errStoreRequired
 	}
 
 	// routing tags, defaults and caller patterns
@@ -167,6 +173,10 @@ func (h *Heimdall) resolvePlugins() (*plugin.Registry, error) {
 		}
 	}
 
+	if err := h.Store.Resolve(plugins); err != nil {
+		return nil, fmt.Errorf("store: %w", err)
+	}
+
 	if h.Identity != nil {
 		if err := h.Identity.Resolve(plugins); err != nil {
 			return nil, fmt.Errorf("identity: %w", err)
@@ -190,6 +200,10 @@ func (h *Heimdall) build() error {
 	plugins, err := h.resolvePlugins()
 	if err != nil {
 		return err
+	}
+
+	if err := h.Store.Build(plugins); err != nil {
+		return fmt.Errorf("store: %w", err)
 	}
 
 	if h.Identity != nil {
@@ -306,22 +320,20 @@ func (h *Heimdall) Run(args []string) error {
 // Start serves the API until ctx is done, then drains in-flight work for up to ShutdownTimeout seconds.
 func (h *Heimdall) start(ctx context.Context) error {
 
-	// register commands to db
+	// record the config's commands and clusters in the store
 	for _, c := range h.Commands {
-		if err := h.commandUpsert(c); err != nil {
+		if err := h.Store.Commands.Upsert(ctx, c); err != nil {
 			return err
 		}
 	}
-
-	// register clusters to db
 	for _, c := range h.Clusters {
-		if err := h.clusterUpsert(c); err != nil {
+		if err := h.Store.Clusters.Upsert(ctx, c); err != nil {
 			return err
 		}
 	}
 
 	// start janitor
-	if err := h.Janitor.Start(h.Database, h.commandHandlers, h.Clusters, h.agentName); err != nil {
+	if err := h.Janitor.Start(h.Store.Jobs, h.commandHandlers, h.Clusters, h.agentName); err != nil {
 		return err
 	}
 

@@ -13,10 +13,10 @@
 package janitor
 
 import (
+	"context"
 	"time"
 
 	"github.com/hladush/go-telemetry/pkg/telemetry"
-	"github.com/patterninc/heimdall/internal/pkg/database"
 	"github.com/patterninc/heimdall/pkg/object/cluster"
 	"github.com/patterninc/heimdall/pkg/plugin"
 )
@@ -55,9 +55,17 @@ type Janitor struct {
 	CleanupTimeout           int    `yaml:"cleanup_timeout,omitempty" json:"cleanup_timeout,omitempty"` // seconds per command plugin Cleanup call
 	CleanupAttempts          int    `yaml:"cleanup_attempts,omitempty" json:"cleanup_attempts,omitempty"`
 	agentName                string // the janitor's claims carry the name of the heimdall agent it runs in
-	db                       *database.Database
+	jobs                     jobStore
 	commandHandlers          map[string]plugin.Handler
 	clusters                 cluster.Clusters
+}
+
+// jobStore is what the janitor needs from heimdall's job store: plugin.JobStore has it.
+type jobStore interface {
+	ClaimForCleanup(ctx context.Context, req plugin.CleanupRequest) (*plugin.CleanupClaims, error)
+	HeartbeatCleanup(ctx context.Context, agent string, systemJobIDs []int64) error
+	FinalizeCleanup(ctx context.Context, agent string, systemJobIDs []int64) error
+	DeleteFinished(ctx context.Context, before time.Time) error
 }
 
 // New returns a janitor with the default settings; config overrides them.
@@ -74,11 +82,10 @@ func New() *Janitor {
 
 // Start runs the janitor in the background. agentName is the heimdall agent's name: the janitor's
 // claims on the jobs it cleans up carry it, with the CLEANUP routine type.
-func (j *Janitor) Start(d *database.Database, commandHandlers map[string]plugin.Handler, clusters cluster.Clusters, agentName string) error {
+func (j *Janitor) Start(jobs jobStore, commandHandlers map[string]plugin.Handler, clusters cluster.Clusters, agentName string) error {
 
-	// record database context
 	j.agentName = agentName
-	j.db = d
+	j.jobs = jobs
 	j.commandHandlers = commandHandlers
 	j.clusters = clusters
 
