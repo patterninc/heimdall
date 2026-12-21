@@ -11,6 +11,7 @@ tables/jobs.sql
 tables/jobs_status_system_job_id_idx.sql
 tables/job_tags.sql
 tables/job_statuses.sql
+tables/routine_types.sql
 tables/job_cluster_tags.sql
 tables/job_command_tags.sql
 tables/active_jobs.sql
@@ -19,3 +20,4 @@ tables/active_jobs.sql
 data/command_statuses.sql
 data/cluster_statuses.sql
 data/job_statuses.sql
+data/routine_types.sql

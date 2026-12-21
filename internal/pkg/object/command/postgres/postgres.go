@@ -8,7 +8,6 @@ import (
 	"strings"
 
 	"github.com/patterninc/heimdall/internal/pkg/database"
-	pkgcontext "github.com/patterninc/heimdall/pkg/context"
 	"github.com/patterninc/heimdall/pkg/object/cluster"
 	"github.com/patterninc/heimdall/pkg/object/job"
 	"github.com/patterninc/heimdall/pkg/plugin"
@@ -30,10 +29,12 @@ type postgresCommandContext struct {
 	// mu sync.Mutex // unused
 }
 
-// New creates a new PostgreSQL plugin handler.
-func New(_ *pkgcontext.Context) (plugin.Handler, error) {
-	p := &postgresCommandContext{}
-	return p, nil
+// Plugin registers this plugin as command.postgres.
+var Plugin = plugin.CommandPlugin(`postgres`, newCommandContext)
+
+// newCommandContext returns the plugin with its defaults; heimdall applies the command's `context:` on top.
+func newCommandContext() *postgresCommandContext {
+	return &postgresCommandContext{}
 }
 
 // Handler for the PostgreSQL query execution.

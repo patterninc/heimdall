@@ -11,7 +11,7 @@ insert into commands
     is_sync
 )
 values
-($1, $2, $3, $4, $5, $6, $7, $8, $9)
+    ($1, $2, $3, $4, $5, $6, $7, $8, $9)
 on conflict (command_id) do update
 set
     command_status_id = excluded.command_status_id,

@@ -21,8 +21,8 @@ with a as
         join commands cc on cc.system_command_id = jj.job_command_id
         join clusters cl on cl.system_cluster_id = jj.job_cluster_id
     where
-        aj.agent_name is null
-        and jj.job_status_id != 7  -- Not canceling. Jobs can be canceled before being assigned to an agent.
+        aj.agent_name is null and
+        jj.job_status_id != 7 -- CANCELING
     order by
         aj.system_job_id
     for update

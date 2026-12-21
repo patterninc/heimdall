@@ -155,6 +155,16 @@ func redactValue(v any) any {
 	switch t := v.(type) {
 	case map[string]any:
 		return redactMap(t)
+	case map[any]any: // YAML decodes a mapping whose keys aren't all strings into this
+		out := make(map[any]any, len(t))
+		for k, item := range t {
+			if key, ok := k.(string); ok && isSensitiveKey(key) {
+				out[k] = redactedValue
+				continue
+			}
+			out[k] = redactValue(item)
+		}
+		return out
 	case []any:
 		out := make([]any, len(t))
 		for i, item := range t {

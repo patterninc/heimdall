@@ -12,7 +12,7 @@ import (
 // leaves one INACTIVE command and cluster behind. Their tags match nothing, so no job routes to them.
 //
 // This pins the database round-trip only. Job routing and health checks read the startup config,
-// not these rows; whether the API or the config is the source of truth is an open decision (Q4).
+// not these rows; TestWantDrainedClusterGetsNoJobs records how config and database should split.
 func TestRegisterCommandAndCluster(t *testing.T) {
 	c := newClient(t)
 	suffix := fmt.Sprint(time.Now().UnixNano())
