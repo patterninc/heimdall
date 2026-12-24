@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	stderrors "errors"
 	"fmt"
+	"io"
 	"math"
 	"math/rand"
 	"os"
@@ -179,7 +180,7 @@ func (e *commandContext) Execute(ctx context.Context, r *plugin.Runtime, job *jo
 }
 
 // Resume implements the plugin.Resumer interface by reattaching to the tasks an earlier agent started
-func (e *commandContext) Resume(ctx context.Context, r *plugin.Runtime, job *job.Job, cluster *cluster.Cluster) error {
+func (e *commandContext) Resume(ctx context.Context, _ io.Writer, r *plugin.Runtime, job *job.Job, cluster *cluster.Cluster) error {
 
 	execCtx, err := buildExecutionContext(ctx, e, job, cluster, r)
 	if err != nil {

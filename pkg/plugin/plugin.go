@@ -23,6 +23,7 @@ type ResultStreamer interface {
 
 // Resumer is implemented by plugins whose remote work outlives the agent that started it.
 // Resume reattaches to the work Execute started for the job and waits for it as Execute would.
+// A plugin that is also a ResultStreamer streams the result to w as StreamResult would; w is nil for the rest.
 type Resumer interface {
-	Resume(ctx context.Context, r *Runtime, j *job.Job, c *cluster.Cluster) error
+	Resume(ctx context.Context, w io.Writer, r *Runtime, j *job.Job, c *cluster.Cluster) error
 }
