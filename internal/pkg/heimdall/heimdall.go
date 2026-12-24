@@ -81,6 +81,7 @@ type Heimdall struct {
 	agentName            string
 	compiledIn           []plugin.Plugin
 	commandHandlers      map[string]plugin.Handler
+	statuses             *statusCache // the database's statuses, for routing and health checks
 }
 
 // New returns heimdall with its defaults and the given compiled-in plugins, which must include
@@ -353,20 +354,17 @@ func (h *Heimdall) Run(args []string) error {
 // Start serves the API until ctx is done, then drains in-flight work for up to ShutdownTimeout seconds.
 func (h *Heimdall) start(ctx context.Context) error {
 
-	// record the config's commands and clusters in the store
-	for _, c := range h.Commands {
-		if err := h.Store.Commands.Upsert(ctx, c); err != nil {
-			return err
-		}
+	if err := h.reconcileCatalog(ctx); err != nil {
+		return err
 	}
-	for _, c := range h.Clusters {
-		if err := h.Store.Clusters.Upsert(ctx, c); err != nil {
-			return err
-		}
+
+	// routing and health checks follow the statuses the database owns, refreshed until shutdown
+	if err := h.loadStatuses(ctx); err != nil {
+		return err
 	}
 
 	// start janitor
-	if err := h.Janitor.Start(h.Store.Jobs, h.commandHandlers, h.Clusters, h.agentName); err != nil {
+	if err := h.Janitor.Start(h.Store.Jobs, h.Store.Commands, h.Store.Clusters, h.commandHandlers, h.Clusters, h.agentName); err != nil {
 		return err
 	}
 
@@ -425,7 +423,6 @@ func (h *Heimdall) router() *mux.Router {
 	apiRouter.Methods(methodGET).Path(`/command/statuses`).HandlerFunc(payloadHandler(h.getCommandStatuses))
 	apiRouter.Methods(methodGET).Path(`/command/{id}/status`).HandlerFunc(payloadHandler(h.getCommandStatus))
 	apiRouter.Methods(methodPUT).Path(`/command/{id}/status`).HandlerFunc(payloadHandler(h.updateCommandStatus))
-	apiRouter.Methods(methodPUT).Path(`/command/{id}`).HandlerFunc(payloadHandler(h.submitCommand))
 	apiRouter.Methods(methodGET).Path(`/command/{id}`).HandlerFunc(payloadHandler(h.getCommand))
 	apiRouter.Methods(methodGET).Path(`/commands`).HandlerFunc(payloadHandler(h.getCommands))
 	apiRouter.Methods(methodGET).Path(`/cluster/statuses`).HandlerFunc(payloadHandler(h.getClusterStatuses))
@@ -433,7 +430,6 @@ func (h *Heimdall) router() *mux.Router {
 	apiRouter.Methods(methodGET).Path(`/cluster/{id}/health`).HandlerFunc(payloadHandler(h.getClusterHealth))
 	apiRouter.Methods(methodGET).Path(`/cluster/{id}/status`).HandlerFunc(payloadHandler(h.getClusterStatus))
 	apiRouter.Methods(methodPUT).Path(`/cluster/{id}/status`).HandlerFunc(payloadHandler(h.updateClusterStatus))
-	apiRouter.Methods(methodPUT).Path(`/cluster/{id}`).HandlerFunc(payloadHandler(h.submitCluster))
 	apiRouter.Methods(methodGET).Path(`/cluster/{id}`).HandlerFunc(payloadHandler(h.getCluster))
 	apiRouter.Methods(methodGET).Path(`/clusters`).HandlerFunc(payloadHandler(h.getClusters))
 

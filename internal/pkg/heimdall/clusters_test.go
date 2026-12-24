@@ -49,6 +49,7 @@ func TestClusterHandlersMapStoreErrors(t *testing.T) {
 		want error
 	}{
 		{`not found`, fmt.Errorf("%w: cluster c1", plugin.ErrNotFound), ErrUnknownClusterID},
+		{`deleted`, fmt.Errorf("%w: cluster c1", plugin.ErrDeleted), ErrCatalogEntryDeleted},
 		{`other`, boom, boom},
 	}
 	for _, hd := range handlers {
@@ -61,44 +62,6 @@ func TestClusterHandlersMapStoreErrors(t *testing.T) {
 				}
 			})
 		}
-	}
-
-}
-
-// TestSubmitCluster stores the cluster, then returns it as the store reads it back. A cluster
-// without routing tags is the client's mistake and never reaches the store.
-func TestSubmitCluster(t *testing.T) {
-
-	stored := newCluster(`c1`, status.Active, `alice`)
-	boom := errors.New(`boom`)
-
-	tests := []struct {
-		name      string
-		cluster   *cluster.Cluster
-		storeErr  error
-		wantErr   error
-		wantCalls []string
-	}{
-		{`stored and read back`, newCluster(`c1`, status.Active, `alice`), nil, nil, []string{`Upsert`, `Get`}},
-		{`no tags`, &cluster.Cluster{Object: object.Object{ID: `c1`}}, nil, ErrBadRequest, nil},
-		{`store fails`, newCluster(`c1`, status.Active, `alice`), boom, boom, []string{`Upsert`}},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			h, _, clusters := newFakeCatalog()
-			clusters.item, clusters.err = stored, tt.storeErr
-
-			got, err := h.submitCluster(context.Background(), tt.cluster)
-			if !errors.Is(err, tt.wantErr) {
-				t.Fatalf("got error %v, want %v", err, tt.wantErr)
-			}
-			if !reflect.DeepEqual(clusters.calls, tt.wantCalls) {
-				t.Errorf("store calls %v, want %v", clusters.calls, tt.wantCalls)
-			}
-			if tt.wantErr == nil && (clusters.stored != tt.cluster || got != stored) {
-				t.Errorf("stored %p and returned %v; want %p stored and the store's copy returned", clusters.stored, got, tt.cluster)
-			}
-		})
 	}
 
 }
@@ -126,6 +89,21 @@ func TestUpdateClusterStatus(t *testing.T) {
 		t.Errorf("returned %v, want the store's status", got)
 	}
 
+}
+
+// The API sets a cluster ACTIVE or INACTIVE, never DELETED (only the config removes one) and never no
+// status at all; neither reaches the store.
+func TestUpdateClusterStatusRefuses(t *testing.T) {
+	for _, s := range []status.Status{status.Deleted, 0} {
+		h, _, clusters := newFakeCatalog()
+		_, err := h.updateClusterStatus(context.Background(), &cluster.Cluster{Object: object.Object{ID: `x1`, User: `bob`}, Status: s})
+		if !errors.Is(err, ErrBadRequest) {
+			t.Errorf("status %d: got error %v, want %v", s, err, ErrBadRequest)
+		}
+		if len(clusters.calls) > 0 {
+			t.Errorf("status %d: store calls %v, want none", s, clusters.calls)
+		}
+	}
 }
 
 // TestGetClusters turns the query string into the store's query and wraps the result. A status

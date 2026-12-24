@@ -2,12 +2,15 @@ package heimdall
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"log/slog"
 	"time"
 
 	"github.com/hladush/go-telemetry/pkg/telemetry"
 	"github.com/patterninc/heimdall/pkg/object/job"
 	"github.com/patterninc/heimdall/pkg/object/job/status"
+	"github.com/patterninc/heimdall/pkg/plugin"
 )
 
 const (
@@ -34,7 +37,17 @@ func (h *Heimdall) runAsyncJob(ctx context.Context, j *job.Job) error {
 	resume := j.Status == status.Running
 
 	// let's update job status that we're running it...
-	if err := h.Store.Jobs.SetRunning(ctx, j); err != nil {
+	err := h.Store.Jobs.SetRunning(ctx, h.agentName, j)
+	if errors.Is(err, plugin.ErrLeaseLost) {
+		// we stalled long enough to lose our claim: the job is its new holder's to run and finish
+		return nil
+	}
+	if errors.Is(err, plugin.ErrJobNotRunnable) {
+		// canceled or ended since we claimed it: don't run it. As CANCELING it stays queued for the
+		// janitor to clean up; one the janitor already ended keeps its status
+		j.Status = status.Canceling
+		return h.updateAsyncJobStatus(j, nil)
+	} else if err != nil {
 		runAsyncJobMethod.LogAndCountError(err, "set_running")
 		return h.updateAsyncJobStatus(j, failJob(j, err))
 	}
@@ -65,10 +78,15 @@ func failJob(j *job.Job, err error) error {
 }
 
 // updateAsyncJobStatus records the job's outcome and takes it off the queue. It returns the job's
-// own error: a failure to record it is only logged.
+// own error: a failure to record it is only logged. When this agent has lost the job (the janitor
+// took it, or released it to another agent), its new holder decides the outcome.
 func (h *Heimdall) updateAsyncJobStatus(j *job.Job, jobError error) error {
 
-	if err := h.Store.Jobs.Finish(context.Background(), j); err != nil {
+	err := h.Store.Jobs.Finish(context.Background(), h.agentName, j)
+	switch {
+	case errors.Is(err, plugin.ErrLeaseLost):
+		slog.Warn(`job outcome not recorded: this agent no longer holds the job`, `job_id`, j.ID)
+	case err != nil:
 		// TODO: implement proper logging
 		fmt.Println(`job status update error:`, err)
 	}

@@ -65,6 +65,16 @@ func (s *Status) MarshalJSON() ([]byte, error) {
 
 }
 
+// IsFinal reports whether a job in this status is done for good: nothing will run it or clean it
+// up again. Every job that isn't final is on the queue (active_jobs).
+func (s Status) IsFinal() bool {
+	switch s {
+	case Failed, Killed, Succeeded, Canceled:
+		return true
+	}
+	return false
+}
+
 // Names lists every status by the name the API uses (`ACTIVE`), sorted.
 func Names() []string {
 	names := make([]string, 0, len(statusMapping))

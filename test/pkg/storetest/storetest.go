@@ -88,12 +88,19 @@ func Run(t *testing.T, open Open) {
 		test func(*testing.T)
 	}{
 		// catalog: the two stores mirror each other
-		{`CommandUpsert`, st.testCommandUpsert},
+		{`CommandReconcile`, st.testCommandReconcile},
+		{`CommandReconcileKeepsStatus`, st.testCommandReconcileKeepsStatus},
+		{`CommandReconcileMarksDeleted`, st.testCommandReconcileMarksDeleted},
+		{`CommandStatuses`, st.testCommandStatuses},
 		{`CommandContextKeepsSecrets`, st.testCommandContextKeepsSecrets},
 		{`CommandSetStatus`, st.testCommandSetStatus},
 		{`CommandUnknownID`, st.testCommandUnknownID},
 		{`CommandList`, st.testCommandList},
-		{`ClusterUpsert`, st.testClusterUpsert},
+		{`ClusterReconcile`, st.testClusterReconcile},
+		{`ClusterReconcileKeepsStatus`, st.testClusterReconcileKeepsStatus},
+		{`ClusterReconcileMarksDeleted`, st.testClusterReconcileMarksDeleted},
+		{`ClusterStatuses`, st.testClusterStatuses},
+		{`CatalogPurgeDeleted`, st.testCatalogPurgeDeleted},
 		{`ClusterContextKeepsSecrets`, st.testClusterContextKeepsSecrets},
 		{`ClusterSetStatus`, st.testClusterSetStatus},
 		{`ClusterUnknownID`, st.testClusterUnknownID},
@@ -114,7 +121,14 @@ func Run(t *testing.T, open Open) {
 		{`JobClaimLimit`, st.testJobClaimLimit},
 		{`JobSetRunning`, st.testJobSetRunning},
 		{`JobFinish`, st.testJobFinish},
+		{`JobFinishCanceling`, st.testJobFinishCanceling},
+		{`JobFinishWithoutClaim`, st.testJobFinishWithoutClaim},
+		{`JobSetRunningWithoutClaim`, st.testJobSetRunningWithoutClaim},
 		{`JobKeepalive`, st.testJobKeepalive},
+		{`JobCanceledBeforeRunning`, st.testJobCanceledBeforeRunning},
+		{`JobEndedByJanitor`, st.testJobEndedByJanitor},
+		{`SyncJobInsertedOnlyWhenFinal`, st.testSyncJobInsertedOnlyWhenFinal},
+		{`QueueInvariant`, st.testQueueInvariant},
 
 		// the janitor
 		{`ClaimForCleanup`, st.testClaimForCleanup},

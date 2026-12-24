@@ -2,6 +2,7 @@ package janitor
 
 import (
 	"context"
+	"errors"
 	"reflect"
 	"sync"
 	"testing"
@@ -154,6 +155,37 @@ func TestCleanupFinishedJobs(t *testing.T) {
 	}
 	if want := time.Now().AddDate(0, 0, -30); jobs.before.Sub(want).Abs() > time.Minute {
 		t.Errorf("deleted jobs finished before %v, want about %v", jobs.before, want)
+	}
+
+}
+
+// fakeCatalog is a command or cluster store that records the purges the janitor asks for.
+type fakeCatalog struct {
+	before []time.Time
+	err    error
+}
+
+func (f *fakeCatalog) PurgeDeleted(_ context.Context, before time.Time) error {
+	f.before = append(f.before, before)
+	return f.err
+}
+
+// TestPurgeDeletedCatalog purges commands and clusters DELETED for longer than the grace period.
+// A failing store doesn't stop the other one, and its error is reported.
+func TestPurgeDeletedCatalog(t *testing.T) {
+
+	boom := errors.New(`boom`)
+	commands, clusters := &fakeCatalog{err: boom}, &fakeCatalog{}
+	err := (&Janitor{catalogs: []catalogStore{commands, clusters}}).purgeDeletedCatalog()
+	if !errors.Is(err, boom) {
+		t.Errorf("got error %v, want %v", err, boom)
+	}
+
+	want := time.Now().Add(-deletedGrace)
+	for name, f := range map[string]*fakeCatalog{`commands`: commands, `clusters`: clusters} {
+		if len(f.before) != 1 || f.before[0].Sub(want).Abs() > time.Minute {
+			t.Errorf("%s purged before %v, want once, about %v", name, f.before, want)
+		}
 	}
 
 }

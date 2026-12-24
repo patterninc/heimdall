@@ -51,28 +51,31 @@ func newCommand(id string, s status.Status, user, plugin string) *command.Comman
 	}
 }
 
-// mustUpsertCommand stores c and returns it as read back.
-func mustUpsertCommand(t *testing.T, s plugin.CommandStore, c *command.Command) *command.Command {
+// mustReconcileCommands reconciles the store with configured as the whole config, and returns the
+// first one as read back. Every other command in the store becomes DELETED, so a test only looks at
+// its own.
+func mustReconcileCommands(t *testing.T, s plugin.CommandStore, configured ...*command.Command) *command.Command {
 	t.Helper()
 	ctx := context.Background()
-	if err := s.Upsert(ctx, c); err != nil {
+	if err := s.Reconcile(ctx, configured); err != nil {
 		t.Fatal(err)
 	}
-	got, err := s.Get(ctx, c.ID)
+	got, err := s.Get(ctx, configured[0].ID)
 	if err != nil {
 		t.Fatal(err)
 	}
 	return got
 }
 
-// TestCommandUpsert inserts a command, then upserts it with every field changed: the row is
-// updated in place, and tags and cluster tags are replaced, not appended.
-func (st *suite) testCommandUpsert(t *testing.T) {
+// TestCommandReconcile records a command, then reconciles it with every field changed: the row is updated
+// in place, and its tags are replaced, not appended. Its status is the store's, not the config's:
+// a restart must not undo a status set through the API.
+func (st *suite) testCommandReconcile(t *testing.T) {
 	s := st.store(t).Commands()
 	id := uniqueID(`cmd`)
 
 	first := newCommand(id, status.Active, `alice`, `shell`)
-	got := mustUpsertCommand(t, s, first)
+	got := mustReconcileCommands(t, s, first)
 	if !reflect.DeepEqual(viewCommand(got), viewCommand(first)) {
 		t.Fatalf("insert: got %+v, want %+v", viewCommand(got), viewCommand(first))
 	}
@@ -88,12 +91,14 @@ func (st *suite) testCommandUpsert(t *testing.T) {
 		IsSync:      true,
 		ClusterTags: tags(`y`),
 	}
-	updated := mustUpsertCommand(t, s, second)
-	if !reflect.DeepEqual(viewCommand(updated), viewCommand(second)) {
-		t.Errorf("upsert: got %+v, want %+v", viewCommand(updated), viewCommand(second))
+	updated := mustReconcileCommands(t, s, second)
+	want := viewCommand(second)
+	want.Status = status.Active // kept: the config's status only seeds a new row
+	if !reflect.DeepEqual(viewCommand(updated), want) {
+		t.Errorf("reconcile: got %+v, want %+v", viewCommand(updated), want)
 	}
 	if updated.SystemID != got.SystemID || updated.CreatedAt != got.CreatedAt {
-		t.Errorf("upsert: system id %d, created_at %d; want them kept: %d, %d",
+		t.Errorf("reconcile: system id %d, created_at %d; want them kept: %d, %d",
 			updated.SystemID, updated.CreatedAt, got.SystemID, got.CreatedAt)
 	}
 }
@@ -108,7 +113,7 @@ func (st *suite) testCommandContextKeepsSecrets(t *testing.T) {
 		`password`: `s3cret`,
 		`nested`:   map[string]any{`token`: `t0k`},
 	}
-	got := mustUpsertCommand(t, s, c)
+	got := mustReconcileCommands(t, s, c)
 
 	if !reflect.DeepEqual(viewCommand(got).Context, viewCommand(c).Context) {
 		t.Errorf("context: got %v, want %v", viewCommand(got).Context, viewCommand(c).Context)
@@ -119,7 +124,7 @@ func (st *suite) testCommandContextKeepsSecrets(t *testing.T) {
 func (st *suite) testCommandSetStatus(t *testing.T) {
 	s := st.store(t).Commands()
 	id := uniqueID(`cmd`)
-	mustUpsertCommand(t, s, newCommand(id, status.Active, `alice`, `shell`))
+	mustReconcileCommands(t, s, newCommand(id, status.Active, `alice`, `shell`))
 
 	ctx := context.Background()
 	if err := s.SetStatus(ctx, id, status.Inactive, `bob`); err != nil {
@@ -171,13 +176,19 @@ func (st *suite) testCommandList(t *testing.T) {
 	s := st.store(t).Commands()
 	prefix := uniqueID(`ls`)
 
-	created := map[string]*command.Command{}
-	for _, c := range []*command.Command{
+	configured := []*command.Command{
 		newCommand(prefix+`-a`, status.Active, `alice`, `shell`),
 		newCommand(prefix+`-b`, status.Inactive, `bob`, `ping`),
 		newCommand(prefix+`-c`, status.Deleted, `alice`, `shell`),
-	} {
-		created[c.ID] = mustUpsertCommand(t, s, c)
+	}
+	mustReconcileCommands(t, s, configured...)
+	created := map[string]*command.Command{}
+	for _, c := range configured {
+		got, err := s.Get(context.Background(), c.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		created[c.ID] = got
 	}
 
 	tests := []struct {
@@ -214,5 +225,68 @@ func (st *suite) testCommandList(t *testing.T) {
 				t.Errorf("got %v, want %v", ids, tt.want)
 			}
 		})
+	}
+}
+
+// TestCommandReconcileKeepsStatus: a status set through the API survives the next reconcile, which is
+// what every restart does.
+func (st *suite) testCommandReconcileKeepsStatus(t *testing.T) {
+	s := st.store(t).Commands()
+	ctx := context.Background()
+	c := newCommand(uniqueID(`cmd`), status.Active, `alice`, `shell`)
+	mustReconcileCommands(t, s, c)
+
+	if err := s.SetStatus(ctx, c.ID, status.Inactive, `operator`); err != nil {
+		t.Fatal(err)
+	}
+	if got := mustReconcileCommands(t, s, c); got.Status != status.Inactive {
+		t.Errorf("after reconcile: status %v, want %v", got.Status, status.Inactive)
+	}
+}
+
+// TestCommandReconcileMarksDeleted: a command no longer configured becomes DELETED, and its status can't
+// be changed; only the config brings it back, with its configured status.
+func (st *suite) testCommandReconcileMarksDeleted(t *testing.T) {
+	s := st.store(t).Commands()
+	ctx := context.Background()
+	kept := newCommand(uniqueID(`cmd`), status.Active, `alice`, `shell`)
+	removed := newCommand(uniqueID(`cmd`), status.Active, `alice`, `shell`)
+	mustReconcileCommands(t, s, kept, removed)
+
+	mustReconcileCommands(t, s, kept)
+	if got, err := s.GetStatus(ctx, removed.ID); err != nil || got.Status != status.Deleted {
+		t.Fatalf("removed from config: status %v (err %v), want %v", got, err, status.Deleted)
+	}
+	if err := s.SetStatus(ctx, removed.ID, status.Active, `operator`); !errors.Is(err, plugin.ErrDeleted) {
+		t.Errorf("set status of a DELETED command: got %v, want %v", err, plugin.ErrDeleted)
+	}
+
+	removed.Status = status.Inactive
+	if got := mustReconcileCommands(t, s, removed, kept); got.Status != status.Inactive {
+		t.Errorf("back in config: status %v, want its configured %v", got.Status, status.Inactive)
+	}
+	if got, err := s.GetStatus(ctx, kept.ID); err != nil || got.Status != status.Active {
+		t.Errorf("kept: status %v (err %v), want %v", got, err, status.Active)
+	}
+}
+
+// TestCommandStatuses returns every command's status by id, DELETED ones included.
+func (st *suite) testCommandStatuses(t *testing.T) {
+	s := st.store(t).Commands()
+	ctx := context.Background()
+	active := newCommand(uniqueID(`cmd`), status.Active, `alice`, `shell`)
+	inactive := newCommand(uniqueID(`cmd`), status.Inactive, `alice`, `shell`)
+	removed := newCommand(uniqueID(`cmd`), status.Active, `alice`, `shell`)
+	mustReconcileCommands(t, s, active, inactive, removed)
+	mustReconcileCommands(t, s, active, inactive)
+
+	got, err := s.Statuses(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for id, want := range map[string]status.Status{active.ID: status.Active, inactive.ID: status.Inactive, removed.ID: status.Deleted} {
+		if got[id] != want {
+			t.Errorf("%s: status %v, want %v", id, got[id], want)
+		}
 	}
 }

@@ -7,7 +7,8 @@
 //     command plugin's Cleanup to stop the job's remote work.
 //   - Retention: jobs that finished (failed, killed, succeeded or canceled) and haven't changed
 //     for finished_job_retention_days are deleted with their tags. Jobs that haven't finished
-//     are never deleted.
+//     are never deleted. Commands and clusters that have been DELETED (removed from the config)
+//     for an hour are deleted once no job refers to them.
 //
 // Agents heartbeat the jobs they run every keepalive seconds; see Janitor.KeepaliveInterval.
 package janitor
@@ -23,6 +24,11 @@ import (
 
 const (
 	defaultJobLimit = 3
+
+	// deletedGrace is how long a DELETED command or cluster is kept before the janitor may purge
+	// it. A replica's status cache can route one more job to it for a few seconds, and a config
+	// rollback within the hour revives the same row.
+	deletedGrace = time.Hour
 )
 
 // Defaults, in seconds.
@@ -56,6 +62,7 @@ type Janitor struct {
 	CleanupAttempts          int    `yaml:"cleanup_attempts,omitempty" json:"cleanup_attempts,omitempty"`
 	agentName                string // the janitor's claims carry the name of the heimdall agent it runs in
 	jobs                     jobStore
+	catalogs                 []catalogStore
 	commandHandlers          map[string]plugin.Handler
 	clusters                 cluster.Clusters
 }
@@ -66,6 +73,12 @@ type jobStore interface {
 	HeartbeatCleanup(ctx context.Context, agent string, systemJobIDs []int64) error
 	FinalizeCleanup(ctx context.Context, agent string, systemJobIDs []int64) error
 	DeleteFinished(ctx context.Context, before time.Time) error
+}
+
+// catalogStore is what the janitor needs from heimdall's command and cluster stores:
+// plugin.CommandStore and plugin.ClusterStore have it.
+type catalogStore interface {
+	PurgeDeleted(ctx context.Context, before time.Time) error
 }
 
 // New returns a janitor with the default settings; config overrides them.
@@ -82,10 +95,11 @@ func New() *Janitor {
 
 // Start runs the janitor in the background. agentName is the heimdall agent's name: the janitor's
 // claims on the jobs it cleans up carry it, with the CLEANUP routine type.
-func (j *Janitor) Start(jobs jobStore, commandHandlers map[string]plugin.Handler, clusters cluster.Clusters, agentName string) error {
+func (j *Janitor) Start(jobs jobStore, commands, clusterStore catalogStore, commandHandlers map[string]plugin.Handler, clusters cluster.Clusters, agentName string) error {
 
 	j.agentName = agentName
 	j.jobs = jobs
+	j.catalogs = []catalogStore{commands, clusterStore}
 	j.commandHandlers = commandHandlers
 	j.clusters = clusters
 
@@ -94,6 +108,9 @@ func (j *Janitor) Start(jobs jobStore, commandHandlers map[string]plugin.Handler
 		for {
 			if err := j.cleanupFinishedJobs(); err != nil {
 				startMethod.LogAndCountError(err, "cleanup_finished_jobs")
+			}
+			if err := j.purgeDeletedCatalog(); err != nil {
+				startMethod.LogAndCountError(err, "purge_deleted_catalog")
 			}
 			jobsFound := j.worker()
 			// if no jobs are found, sleep before checking again

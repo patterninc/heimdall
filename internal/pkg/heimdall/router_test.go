@@ -301,7 +301,6 @@ func TestRouteTable(t *testing.T) {
 		{http.MethodGet, `/api/v1/command/statuses`, `/api/v1/command/statuses`},
 		{http.MethodGet, `/api/v1/command/c1/status`, `/api/v1/command/{id}/status`},
 		{http.MethodPut, `/api/v1/command/c1/status`, `/api/v1/command/{id}/status`},
-		{http.MethodPut, `/api/v1/command/c1`, `/api/v1/command/{id}`},
 		{http.MethodGet, `/api/v1/command/c1`, `/api/v1/command/{id}`},
 		{http.MethodGet, `/api/v1/commands`, `/api/v1/commands`},
 		{http.MethodGet, `/api/v1/cluster/statuses`, `/api/v1/cluster/statuses`},
@@ -309,7 +308,6 @@ func TestRouteTable(t *testing.T) {
 		{http.MethodGet, `/api/v1/cluster/k1/health`, `/api/v1/cluster/{id}/health`},
 		{http.MethodGet, `/api/v1/cluster/k1/status`, `/api/v1/cluster/{id}/status`},
 		{http.MethodPut, `/api/v1/cluster/k1/status`, `/api/v1/cluster/{id}/status`},
-		{http.MethodPut, `/api/v1/cluster/k1`, `/api/v1/cluster/{id}`},
 		{http.MethodGet, `/api/v1/cluster/k1`, `/api/v1/cluster/{id}`},
 		{http.MethodGet, `/api/v1/clusters`, `/api/v1/clusters`},
 	} {
@@ -374,14 +372,21 @@ func TestWantWrongMethodReturns405(t *testing.T) {
 	t.Skip("want: wrong method on a known API path returns 405 with Allow")
 
 	h := newTestHeimdall(t, testSetup{identity: fakeIdentity{user: testUser}})
-	rec := serve(t, h, http.MethodPost, `/api/v1/jobs`, ``)
-	if rec.Code != http.StatusMethodNotAllowed {
-		t.Errorf("POST /api/v1/jobs: status %d, want 405", rec.Code)
+	for _, tt := range []struct{ method, path, allow string }{
+		{http.MethodPost, `/api/v1/jobs`, http.MethodGet},
+		// the definition endpoints are gone: commands and clusters are defined in config
+		{http.MethodPut, `/api/v1/command/` + testCommandID, http.MethodGet},
+		{http.MethodPut, `/api/v1/cluster/` + testClusterID, http.MethodGet},
+	} {
+		rec := serve(t, h, tt.method, tt.path, ``)
+		if rec.Code != http.StatusMethodNotAllowed {
+			t.Errorf("%s %s: status %d, want 405", tt.method, tt.path, rec.Code)
+		}
+		if allow := rec.Header().Get(`Allow`); allow != tt.allow {
+			t.Errorf("%s %s: Allow %q, want %q", tt.method, tt.path, allow, tt.allow)
+		}
+		apiError(t, rec)
 	}
-	if allow := rec.Header().Get(`Allow`); !strings.Contains(allow, http.MethodGet) {
-		t.Errorf("POST /api/v1/jobs: Allow %q, want it to list GET", allow)
-	}
-	apiError(t, rec)
 }
 
 // When the identity plugin rejects a request's credentials, the request gets 401 on every route, reads
@@ -430,12 +435,6 @@ func TestMalformedBodyReturns400(t *testing.T) {
 // guard is always true (its args hold the row id), but it can no longer see an empty set.
 func TestMissingRoutingTagsReturn400(t *testing.T) {
 
-	commandBody := func() map[string]any {
-		return map[string]any{`name`: `c`, `version`: `1`, `plugin`: `fake`, `tags`: []string{`type:x`}, `cluster_tags`: []string{`type:local`}}
-	}
-	clusterBody := func() map[string]any {
-		return map[string]any{`name`: `cl`, `version`: `1`, `tags`: []string{`type:x`}}
-	}
 	// matches the harness's command and cluster, so only the missing field stops it
 	jobBody := func() map[string]any {
 		return map[string]any{`name`: `j`, `version`: `1`, `command_criteria`: []string{`type:test`}, `cluster_criteria`: []string{`type:local`}}
@@ -446,9 +445,6 @@ func TestMissingRoutingTagsReturn400(t *testing.T) {
 		body         func() map[string]any
 		field        string
 	}{
-		{http.MethodPut, `/api/v1/command/c`, commandBody, `tags`},
-		{http.MethodPut, `/api/v1/command/c`, commandBody, `cluster_tags`},
-		{http.MethodPut, `/api/v1/cluster/cl`, clusterBody, `tags`},
 		{http.MethodPost, `/api/v1/job`, jobBody, `command_criteria`},
 		{http.MethodPost, `/api/v1/job`, jobBody, `cluster_criteria`},
 	}
@@ -577,27 +573,23 @@ func TestUnroutableJobReturns400(t *testing.T) {
 	}
 }
 
-// WHAT: commands and clusters are defined only in config, so the definition
-// endpoints go away: PUT /command/{id} and PUT /cluster/{id} return 405 with `Allow: GET`.
-// PUT .../status stays: status is runtime state the database owns.
-//
-// WHY: a command registered through the API is listed but can never run (routing reads the
-// config, and no plugin handler is built for it), and a restart overwrites any API change to a
-// config-defined one. One owner per field removes that class of bug.
-func TestWantCatalogDefinitionsAreConfigOnly(t *testing.T) {
-	t.Skip("want: commands and clusters can't be defined through the API")
+// Commands and clusters are defined only in config, so the API has no endpoint to define one:
+// PUT /command/{id} and PUT /cluster/{id} are gone. A command registered through the API used to
+// be listed but could never run (routing reads the config, and no plugin handler is built for it),
+// and a restart overwrote any API change to a config-defined one. PUT .../status stays: status is
+// runtime state the database owns. Like any wrong method today, they get 404; see
+// TestWantWrongMethodReturns405.
+func TestCatalogDefinitionsAreConfigOnly(t *testing.T) {
 	h := newTestHeimdall(t, testSetup{identity: fakeIdentity{user: testUser}})
 
-	// the body doesn't matter: the method is what's refused (today the empty one fails validation, 400)
+	body := `{"name":"x","version":"1","plugin":"ping","tags":["type:x"],"cluster_tags":["type:x"]}`
 	for _, path := range []string{`/api/v1/command/` + testCommandID, `/api/v1/cluster/` + testClusterID} {
 		t.Run(path, func(t *testing.T) {
-			rec := serve(t, h, http.MethodPut, path, `{}`)
-			if rec.Code != http.StatusMethodNotAllowed {
-				t.Errorf("status %d, want 405; body: %s", rec.Code, rec.Body)
+			rec := serve(t, h, http.MethodPut, path, body)
+			if rec.Code != http.StatusNotFound {
+				t.Errorf("status %d, want 404; body: %s", rec.Code, rec.Body)
 			}
-			if allow := rec.Header().Get(`Allow`); allow != http.MethodGet {
-				t.Errorf("Allow %q, want %q", allow, http.MethodGet)
-			}
+			apiError(t, rec)
 		})
 	}
 }

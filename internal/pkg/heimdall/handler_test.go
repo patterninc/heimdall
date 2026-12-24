@@ -165,6 +165,7 @@ func TestStatusForError(t *testing.T) {
 		{ErrFileNotFound, http.StatusNotFound},
 		{ErrResultNotReady, http.StatusNotFound},
 		{ErrJobCancelFailed, http.StatusConflict},
+		{ErrCatalogEntryDeleted, http.StatusConflict},
 		{&http.MaxBytesError{Limit: 1}, http.StatusRequestEntityTooLarge},
 		{errors.New(`database is down`), http.StatusInternalServerError},
 	}

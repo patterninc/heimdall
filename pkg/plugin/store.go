@@ -23,8 +23,17 @@ import (
 var (
 	// ErrNotFound: the command, cluster or job doesn't exist.
 	ErrNotFound = errors.New(`not found`)
+	// ErrDeleted: the command or cluster is DELETED, because it's no longer in the config. Only the
+	// config can bring it back, so its status can't be changed.
+	ErrDeleted = errors.New(`deleted`)
 	// ErrInvalidCursor: a JobsQuery cursor the store didn't issue, or can't read.
 	ErrInvalidCursor = errors.New(`invalid pagination cursor`)
+	// ErrJobNotRunnable: SetRunning found the job canceled or already ended, so the agent mustn't
+	// run it.
+	ErrJobNotRunnable = errors.New(`job is canceled or has ended`)
+	// ErrLeaseLost: SetRunning or Finish found that the agent no longer holds the job: a janitor
+	// took it for cleanup, or released it to another agent. The job is its new holder's.
+	ErrLeaseLost = errors.New(`agent no longer holds the job`)
 )
 
 // Storer is everything heimdall keeps: what a store plugin implements. It hands out one store per
@@ -135,21 +144,33 @@ func (s *Store) Deploy(ctx context.Context, listFile string) error {
 	return d.Deploy(ctx, listFile)
 }
 
-// CatalogStore keeps one kind of catalog object: commands or clusters. Heimdall records each one
-// from its config at startup, and the API reads them and changes their status. Commands and
-// clusters are kept the same way, so they share this interface.
+// CatalogStore keeps one kind of catalog object: commands or clusters. The config owns their
+// definitions and the store owns their status: heimdall reconciles the store with its config at
+// startup, routing reads the statuses, and the API reads the objects and changes their status.
+// Commands and clusters are kept the same way, so they share this interface.
 type CatalogStore[T any] interface {
-	// Upsert records an object, replacing any stored one with the same ID: its definition, status
-	// and tags (and a command's cluster tags).
-	Upsert(ctx context.Context, v T) error
+	// Reconcile makes the store match the config, as one atomic operation:
+	//   - every configured object's definition and tags (and a command's cluster tags) are recorded;
+	//   - a new object gets its configured status, and so does a DELETED one that's back in the
+	//     config; any other object keeps the status it has, so a restart doesn't undo the API's;
+	//   - every stored object that isn't configured becomes DELETED.
+	// Replicas may reconcile at the same time, so it must not deadlock with itself.
+	Reconcile(ctx context.Context, configured []T) error
+	// Statuses returns the status of every stored object, DELETED ones included, by ID.
+	Statuses(ctx context.Context) (map[string]status.Status, error)
 	// Get returns an object by ID, with its context and tags, or ErrNotFound.
 	Get(ctx context.Context, id string) (T, error)
 	// GetStatus returns only an object's Status and UpdatedAt, or ErrNotFound.
 	GetStatus(ctx context.Context, id string) (T, error)
-	// SetStatus sets an object's status, recording who set it, or returns ErrNotFound.
+	// SetStatus sets an object's status, recording who set it. It returns ErrNotFound for an
+	// unknown object and ErrDeleted for a DELETED one, which only Reconcile changes.
 	SetStatus(ctx context.Context, id string, s status.Status, user string) error
 	// List returns the objects that match q, with their context and tags.
 	List(ctx context.Context, q CatalogQuery) ([]T, error)
+	// PurgeDeleted deletes, with their tags, the DELETED objects that became DELETED before
+	// `before` and that no job refers to. Jobs that ran on an object keep it, so their history
+	// still names it. Janitors on several replicas may purge at the same time.
+	PurgeDeleted(ctx context.Context, before time.Time) error
 }
 
 type (
@@ -167,6 +188,7 @@ type (
 type JobStore interface {
 	// Insert records a job that runs the command and cluster with these IDs, with its tags and
 	// criteria, and sets j.SystemID. An async job (!j.IsSync) is also queued for an agent to claim.
+	// A sync job is never queued, so Insert refuses one that hasn't ended and stores nothing.
 	Insert(ctx context.Context, j *job.Job, commandID, clusterID string) error
 	// Get returns a job by ID, with its context, tags, criteria and attributes, or ErrNotFound.
 	Get(ctx context.Context, id string) (*job.Job, error)
@@ -183,10 +205,19 @@ type JobStore interface {
 	// the janitor released for another agent to resume. Jobs come with their context, tags and
 	// criteria.
 	Claim(ctx context.Context, agent string, limit int) ([]*job.Job, error)
-	// SetRunning moves a claimed job to RUNNING and records j.JobAttributes.
-	SetRunning(ctx context.Context, j *job.Job) error
-	// Finish records j.Status, j.Error and j.JobAttributes, and removes the job from the queue.
-	Finish(ctx context.Context, j *job.Job) error
+	// SetRunning moves a job the agent claimed to RUNNING and records j.JobAttributes. It acts only
+	// while the agent still holds its run claim, checked in the same step. Otherwise it changes
+	// nothing and returns ErrJobNotRunnable for a job that is no longer ACCEPTED or RUNNING
+	// (canceled, or ended by the janitor since it was claimed), or ErrLeaseLost for one another
+	// holder now has: the agent must not run it.
+	SetRunning(ctx context.Context, agent string, j *job.Job) error
+	// Finish records j.Status, j.Error and j.JobAttributes for the agent that runs the job. A final
+	// status removes the job from the queue; CANCELING keeps it there, released, for the janitor
+	// to clean up and end. Any other status is an error and changes nothing: a job that isn't
+	// final never leaves the queue. Finish acts only while the agent still holds its run claim,
+	// checked in the same step that gives the claim up; otherwise it changes nothing and returns
+	// ErrLeaseLost, since the janitor or another agent now owns the job's outcome.
+	Finish(ctx context.Context, agent string, j *job.Job) error
 	// Keepalive refreshes the agent's claim on a job it runs. It never touches a claim the agent
 	// doesn't hold, including the janitor's claim under the same agent name.
 	Keepalive(ctx context.Context, systemJobID int64, agent string) error
@@ -200,7 +231,7 @@ type JobStore interface {
 	HeartbeatCleanup(ctx context.Context, agent string, systemJobIDs []int64) error
 	// FinalizeCleanup ends the jobs whose cleanup claim the agent still holds: a CANCELING job
 	// becomes CANCELED, any other unfinished job FAILED, and the job leaves the queue. A job the
-	// agent no longer holds is left alone.
+	// agent no longer holds is left alone, and a job leaves the queue only once it's final.
 	FinalizeCleanup(ctx context.Context, agent string, systemJobIDs []int64) error
 	// DeleteFinished deletes finished jobs last updated before the cutoff, with their tags.
 	DeleteFinished(ctx context.Context, before time.Time) error

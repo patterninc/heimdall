@@ -45,28 +45,31 @@ func newCluster(id string, s status.Status, user string) *cluster.Cluster {
 	}
 }
 
-// mustUpsertCluster stores c and returns it as read back.
-func mustUpsertCluster(t *testing.T, s plugin.ClusterStore, c *cluster.Cluster) *cluster.Cluster {
+// mustReconcileClusters reconciles the store with configured as the whole config, and returns the
+// first one as read back. Every other cluster in the store becomes DELETED, so a test only looks at
+// its own.
+func mustReconcileClusters(t *testing.T, s plugin.ClusterStore, configured ...*cluster.Cluster) *cluster.Cluster {
 	t.Helper()
 	ctx := context.Background()
-	if err := s.Upsert(ctx, c); err != nil {
+	if err := s.Reconcile(ctx, configured); err != nil {
 		t.Fatal(err)
 	}
-	got, err := s.Get(ctx, c.ID)
+	got, err := s.Get(ctx, configured[0].ID)
 	if err != nil {
 		t.Fatal(err)
 	}
 	return got
 }
 
-// TestClusterUpsert inserts a cluster, then upserts it with every field changed: the row is updated
-// in place, and tags are replaced, not appended. (The version used to be left out of the update.)
-func (st *suite) testClusterUpsert(t *testing.T) {
+// TestClusterReconcile records a cluster, then reconciles it with every field changed: the row is updated
+// in place, and its tags are replaced, not appended. Its status is the store's, not the config's:
+// a restart must not undo a status set through the API.
+func (st *suite) testClusterReconcile(t *testing.T) {
 	s := st.store(t).Clusters()
 	id := uniqueID(`cl`)
 
 	first := newCluster(id, status.Active, `alice`)
-	got := mustUpsertCluster(t, s, first)
+	got := mustReconcileClusters(t, s, first)
 	if !reflect.DeepEqual(viewCluster(got), viewCluster(first)) {
 		t.Fatalf("insert: got %+v, want %+v", viewCluster(got), viewCluster(first))
 	}
@@ -79,12 +82,14 @@ func (st *suite) testClusterUpsert(t *testing.T) {
 		},
 		Status: status.Inactive,
 	}
-	updated := mustUpsertCluster(t, s, second)
-	if !reflect.DeepEqual(viewCluster(updated), viewCluster(second)) {
-		t.Errorf("upsert: got %+v, want %+v", viewCluster(updated), viewCluster(second))
+	updated := mustReconcileClusters(t, s, second)
+	want := viewCluster(second)
+	want.Status = status.Active // kept: the config's status only seeds a new row
+	if !reflect.DeepEqual(viewCluster(updated), want) {
+		t.Errorf("reconcile: got %+v, want %+v", viewCluster(updated), want)
 	}
 	if updated.SystemID != got.SystemID || updated.CreatedAt != got.CreatedAt {
-		t.Errorf("upsert: system id %d, created_at %d; want them kept: %d, %d",
+		t.Errorf("reconcile: system id %d, created_at %d; want them kept: %d, %d",
 			updated.SystemID, updated.CreatedAt, got.SystemID, got.CreatedAt)
 	}
 }
@@ -99,7 +104,7 @@ func (st *suite) testClusterContextKeepsSecrets(t *testing.T) {
 		`password`: `s3cret`,
 		`nested`:   map[string]any{`token`: `t0k`},
 	}
-	got := mustUpsertCluster(t, s, c)
+	got := mustReconcileClusters(t, s, c)
 
 	if !reflect.DeepEqual(viewCluster(got).Context, viewCluster(c).Context) {
 		t.Errorf("context: got %v, want %v", viewCluster(got).Context, viewCluster(c).Context)
@@ -110,7 +115,7 @@ func (st *suite) testClusterContextKeepsSecrets(t *testing.T) {
 func (st *suite) testClusterSetStatus(t *testing.T) {
 	s := st.store(t).Clusters()
 	id := uniqueID(`cl`)
-	mustUpsertCluster(t, s, newCluster(id, status.Active, `alice`))
+	mustReconcileClusters(t, s, newCluster(id, status.Active, `alice`))
 
 	ctx := context.Background()
 	if err := s.SetStatus(ctx, id, status.Inactive, `bob`); err != nil {
@@ -162,13 +167,19 @@ func (st *suite) testClusterList(t *testing.T) {
 	s := st.store(t).Clusters()
 	prefix := uniqueID(`ls`)
 
-	created := map[string]*cluster.Cluster{}
-	for _, c := range []*cluster.Cluster{
+	configured := []*cluster.Cluster{
 		newCluster(prefix+`-a`, status.Active, `alice`),
 		newCluster(prefix+`-b`, status.Inactive, `bob`),
 		newCluster(prefix+`-c`, status.Deleted, `alice`),
-	} {
-		created[c.ID] = mustUpsertCluster(t, s, c)
+	}
+	mustReconcileClusters(t, s, configured...)
+	created := map[string]*cluster.Cluster{}
+	for _, c := range configured {
+		got, err := s.Get(context.Background(), c.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		created[c.ID] = got
 	}
 
 	tests := []struct {
@@ -205,5 +216,68 @@ func (st *suite) testClusterList(t *testing.T) {
 				t.Errorf("got %v, want %v", ids, tt.want)
 			}
 		})
+	}
+}
+
+// TestClusterReconcileKeepsStatus: a status set through the API survives the next reconcile, which is
+// what every restart does.
+func (st *suite) testClusterReconcileKeepsStatus(t *testing.T) {
+	s := st.store(t).Clusters()
+	ctx := context.Background()
+	c := newCluster(uniqueID(`cl`), status.Active, `alice`)
+	mustReconcileClusters(t, s, c)
+
+	if err := s.SetStatus(ctx, c.ID, status.Inactive, `operator`); err != nil {
+		t.Fatal(err)
+	}
+	if got := mustReconcileClusters(t, s, c); got.Status != status.Inactive {
+		t.Errorf("after reconcile: status %v, want %v", got.Status, status.Inactive)
+	}
+}
+
+// TestClusterReconcileMarksDeleted: a cluster no longer configured becomes DELETED, and its status can't
+// be changed; only the config brings it back, with its configured status.
+func (st *suite) testClusterReconcileMarksDeleted(t *testing.T) {
+	s := st.store(t).Clusters()
+	ctx := context.Background()
+	kept := newCluster(uniqueID(`cl`), status.Active, `alice`)
+	removed := newCluster(uniqueID(`cl`), status.Active, `alice`)
+	mustReconcileClusters(t, s, kept, removed)
+
+	mustReconcileClusters(t, s, kept)
+	if got, err := s.GetStatus(ctx, removed.ID); err != nil || got.Status != status.Deleted {
+		t.Fatalf("removed from config: status %v (err %v), want %v", got, err, status.Deleted)
+	}
+	if err := s.SetStatus(ctx, removed.ID, status.Active, `operator`); !errors.Is(err, plugin.ErrDeleted) {
+		t.Errorf("set status of a DELETED cluster: got %v, want %v", err, plugin.ErrDeleted)
+	}
+
+	removed.Status = status.Inactive
+	if got := mustReconcileClusters(t, s, removed, kept); got.Status != status.Inactive {
+		t.Errorf("back in config: status %v, want its configured %v", got.Status, status.Inactive)
+	}
+	if got, err := s.GetStatus(ctx, kept.ID); err != nil || got.Status != status.Active {
+		t.Errorf("kept: status %v (err %v), want %v", got, err, status.Active)
+	}
+}
+
+// TestClusterStatuses returns every cluster's status by id, DELETED ones included.
+func (st *suite) testClusterStatuses(t *testing.T) {
+	s := st.store(t).Clusters()
+	ctx := context.Background()
+	active := newCluster(uniqueID(`cl`), status.Active, `alice`)
+	inactive := newCluster(uniqueID(`cl`), status.Inactive, `alice`)
+	removed := newCluster(uniqueID(`cl`), status.Active, `alice`)
+	mustReconcileClusters(t, s, active, inactive, removed)
+	mustReconcileClusters(t, s, active, inactive)
+
+	got, err := s.Statuses(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for id, want := range map[string]status.Status{active.ID: status.Active, inactive.ID: status.Inactive, removed.ID: status.Deleted} {
+		if got[id] != want {
+			t.Errorf("%s: status %v, want %v", id, got[id], want)
+		}
 	}
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	_ "embed"
 	"encoding/json"
+	"fmt"
 	"time"
 
 	"github.com/hladush/go-telemetry/pkg/telemetry"
@@ -66,6 +67,13 @@ func (s *jobStore) Insert(ctx context.Context, j *job.Job, commandID, clusterID 
 
 	defer insertJobMethod.RecordLatency(time.Now())
 	insertJobMethod.CountRequest()
+
+	// a sync job is never queued, so it's kept only once it has ended
+	if j.IsSync && !j.Status.IsFinal() {
+		err := fmt.Errorf("insert job %s: a sync job is stored only once it has ended, not while %d", j.ID, j.Status)
+		insertJobMethod.LogAndCountError(err, "status_check")
+		return err
+	}
 
 	sess, err := s.db.NewSessionContext(ctx, true)
 	if err != nil {

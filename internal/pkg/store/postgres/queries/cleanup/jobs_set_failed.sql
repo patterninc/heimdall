@@ -5,7 +5,7 @@ set
     updated_at = extract(epoch from now())::int
 where
     system_job_id = $1 and
-    job_status_id in (2, 3) and -- ACCEPTED, RUNNING
+    job_status_id in (1, 2, 3) and -- NEW, ACCEPTED, RUNNING
     exists (
         select
             1

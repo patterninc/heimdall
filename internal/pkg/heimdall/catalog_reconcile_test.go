@@ -2,6 +2,7 @@ package heimdall
 
 import (
 	"context"
+	"errors"
 	"testing"
 
 	"github.com/patterninc/heimdall/pkg/object"
@@ -10,27 +11,14 @@ import (
 	"github.com/patterninc/heimdall/pkg/object/status"
 )
 
-// Config owns what commands and clusters exist and how they're defined; the
-// database owns their status. These wants pin the startup reconcile between the two.
-//
-// syncCatalog does what start() does today: upsert every configured command and cluster. Once
-// that split exists, it becomes a call to the reconcile, along the lines of:
-//
-//	// reconcileCatalog upserts configured definitions, inserts status for new rows only,
-//	// marks rows no longer in config DELETED, and revives configured rows that were DELETED.
-//	func (h *Heimdall) reconcileCatalog(ctx context.Context) error
+// Config owns what commands and clusters exist and how they're defined; the database owns their
+// status. These tests pin the startup reconcile between the two, against the real store.
 
+// syncCatalog does what every start does.
 func syncCatalog(t *testing.T, h *Heimdall) {
 	t.Helper()
-	for _, c := range h.Commands {
-		if err := h.Store.Commands.Upsert(context.Background(), c); err != nil {
-			t.Fatal(err)
-		}
-	}
-	for _, c := range h.Clusters {
-		if err := h.Store.Clusters.Upsert(context.Background(), c); err != nil {
-			t.Fatal(err)
-		}
+	if err := h.reconcileCatalog(context.Background()); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -99,14 +87,10 @@ func wantStatus(t *testing.T, ctx context.Context, h *Heimdall, k catalogKind, i
 	}
 }
 
-// WHAT: the startup reconcile inserts a status for new rows only and never overwrites an
-// existing one: `on conflict ... do update set` leaves <kind>_status_id out of its list.
-//
-// WHY: status is the operator's drain lever. Today every restart upserts the config status over
-// it, so a cluster drained during an incident silently comes back the next time any replica
-// restarts.
-func TestWantStartupKeepsDBStatus(t *testing.T) {
-	t.Skip("want: a restart keeps a status set through the API")
+// The startup reconcile inserts a status for new rows only and never overwrites an existing one.
+// Status is the operator's drain lever: every restart used to upsert the config status over it, so
+// a cluster drained during an incident silently came back the next time any replica restarted.
+func TestStartupKeepsDBStatus(t *testing.T) {
 	for _, k := range catalogKinds {
 		t.Run(k.name, func(t *testing.T) {
 			ctx := context.Background()
@@ -125,15 +109,12 @@ func TestWantStartupKeepsDBStatus(t *testing.T) {
 	}
 }
 
-// WHAT: the reconcile marks rows that are no longer in config DELETED, and revives a DELETED row
-// that comes back into config with its config status. The status API refuses to change a
-// DELETED row (409, with a new ErrCatalogEntryDeleted): only config can bring it back.
-//
-// WHY: today a command removed from config stays ACTIVE in the database forever, listed but
-// unrunnable. INACTIVE can't stand in for "gone", because it's the drain lever an operator can
-// flip back; a command with no config has no plugin handler to run.
-func TestWantRemovedFromConfigMarkedDeleted(t *testing.T) {
-	t.Skip("want: rows removed from config become DELETED; config can revive them")
+// The reconcile marks rows that are no longer in config DELETED, and revives a DELETED row that
+// comes back into config with its config status. The status API refuses to change a DELETED row
+// (409): only config can bring it back. A command removed from config used to stay ACTIVE forever,
+// listed but unrunnable; INACTIVE can't stand in for "gone", because it's the drain lever an
+// operator flips back, and a command with no config has no plugin handler to run.
+func TestRemovedFromConfigMarkedDeleted(t *testing.T) {
 	for _, k := range catalogKinds {
 		t.Run(k.name, func(t *testing.T) {
 			ctx := context.Background()
@@ -147,8 +128,8 @@ func TestWantRemovedFromConfigMarkedDeleted(t *testing.T) {
 			syncCatalog(t, h)
 			wantStatus(t, ctx, h, k, id, status.Deleted, `removed from config`)
 
-			if err := k.setStatus(ctx, h, id, status.Active); err == nil {
-				t.Error("status API reactivated a DELETED row; want an error")
+			if err := k.setStatus(ctx, h, id, status.Active); !errors.Is(err, ErrCatalogEntryDeleted) {
+				t.Errorf("status API on a DELETED row: got %v, want %v", err, ErrCatalogEntryDeleted)
 			}
 
 			k.configure(h, id)

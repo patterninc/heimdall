@@ -81,7 +81,7 @@ func (st *suite) testClaimForCleanup(t *testing.T) {
 			&plugin.CleanupCandidate{Cleaning: true, Attempts: 2}, jobStatus.Running, Cleaning, 3},
 		{`stale cleanup of a canceling job, ended`, jobStatus.Canceling, Cleaning, 60, 3, plugin.End,
 			&plugin.CleanupCandidate{Cleaning: true, Attempts: 3}, jobStatus.Canceled, NoLease, 0},
-		{`canceling job no agent holds`, jobStatus.Canceling, NoLease, 0, 0, plugin.Claim,
+		{`canceling job its agent released`, jobStatus.Canceling, Released, 60, 0, plugin.Claim,
 			&plugin.CleanupCandidate{}, jobStatus.Canceling, Cleaning, 1},
 		{`fresh running job`, jobStatus.Running, Claimed, 5, 0, plugin.Claim,
 			nil, jobStatus.Running, Claimed, 0},
@@ -91,6 +91,8 @@ func (st *suite) testClaimForCleanup(t *testing.T) {
 			nil, jobStatus.Running, Released, 0},
 		{`queued job never claimed`, jobStatus.New, Unclaimed, 0, 0, plugin.Claim,
 			nil, jobStatus.New, Unclaimed, 0},
+		{`canceled before an agent claimed it`, jobStatus.Canceling, Unclaimed, 0, 0, plugin.Claim,
+			&plugin.CleanupCandidate{}, jobStatus.Canceling, Cleaning, 1},
 	}
 
 	jobs := make([]*job.Job, len(tests))

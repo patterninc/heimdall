@@ -4,6 +4,7 @@ import (
 	"context"
 	_ "embed"
 	"encoding/json"
+	"fmt"
 	"time"
 
 	"github.com/hladush/go-telemetry/pkg/telemetry"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/patterninc/heimdall/pkg/object/job"
 	jobStatus "github.com/patterninc/heimdall/pkg/object/job/status"
+	"github.com/patterninc/heimdall/pkg/plugin"
 )
 
 //go:embed queries/job/active_select.sql
@@ -22,11 +24,23 @@ var queryJobStatusBatchUpdate string
 //go:embed queries/job/status_update.sql
 var queryJobStatusUpdate string
 
+//go:embed queries/job/running_update.sql
+var queryJobRunningUpdate string
+
+//go:embed queries/job/canceling_update.sql
+var queryJobCancelingUpdate string
+
 //go:embed queries/job/active_delete.sql
 var queryActiveJobDelete string
 
+//go:embed queries/job/active_release.sql
+var queryActiveJobRelease string
+
 //go:embed queries/job/active_keepalive.sql
 var queryActiveJobKeepalive string
+
+//go:embed queries/job/lock.sql
+var queryJobLock string
 
 var (
 	getAsyncJobsMethod         = telemetry.NewMethod("db_connection", "get_async_jobs")
@@ -100,23 +114,64 @@ func (s *jobStore) Claim(ctx context.Context, agent string, limit int) ([]*job.J
 
 }
 
-func (s *jobStore) SetRunning(ctx context.Context, j *job.Job) error {
+func (s *jobStore) SetRunning(ctx context.Context, agent string, j *job.Job) error {
 
-	sess, err := s.db.NewSessionContext(ctx, false)
+	sess, err := s.db.NewSessionContext(ctx, true)
 	if err != nil {
 		return err
 	}
 	defer sess.Close()
 
-	_, err = sess.Exec(queryJobStatusUpdate, jobStatus.Running, ``, attributesJSON(j), j.SystemID)
-	return err
+	if err := lockJob(sess, j.SystemID); err != nil {
+		return err
+	}
+
+	// only the agent that holds the job's run claim starts it, and only an ACCEPTED or RUNNING job:
+	// one canceled or ended since it was claimed doesn't run
+	updated, err := sess.Exec(queryJobRunningUpdate, attributesJSON(j), j.SystemID, agent)
+	if err != nil {
+		return err
+	}
+	if updated == 0 {
+		return fmt.Errorf("set job %d running: %w", j.SystemID, notRunningReason(sess, j))
+	}
+
+	return sess.Commit()
 
 }
 
-func (s *jobStore) Finish(ctx context.Context, j *job.Job) error {
+// notRunningReason says why SetRunning changed nothing: ErrJobNotRunnable for a job that can't run
+// any more, ErrLeaseLost for one that could but another holder has. Either way the agent mustn't
+// run it, so a status that changes after the update is harmless.
+func notRunningReason(sess *Session, j *job.Job) error {
+
+	row, err := sess.QueryRow(queryJobStatusSelect, j.ID)
+	if err != nil {
+		return fmt.Errorf("%w (status: %v)", plugin.ErrJobNotRunnable, err)
+	}
+
+	current := &job.Job{}
+	if err := row.Scan(&current.Status, &current.Error, &current.UpdatedAt, &current.User); err != nil {
+		return fmt.Errorf("%w (status: %v)", plugin.ErrJobNotRunnable, err)
+	}
+	if current.Status == jobStatus.Accepted || current.Status == jobStatus.Running {
+		return plugin.ErrLeaseLost
+	}
+
+	return plugin.ErrJobNotRunnable
+
+}
+
+func (s *jobStore) Finish(ctx context.Context, agent string, j *job.Job) error {
 
 	defer updateAsyncJobStatusMethod.RecordLatency(time.Now())
 	updateAsyncJobStatusMethod.CountRequest()
+
+	if !j.Status.IsFinal() && j.Status != jobStatus.Canceling {
+		err := fmt.Errorf("finish job %d: status %d is neither final nor CANCELING", j.SystemID, j.Status)
+		updateAsyncJobStatusMethod.LogAndCountError(err, "status_check")
+		return err
+	}
 
 	sess, err := s.db.NewSessionContext(ctx, true)
 	if err != nil {
@@ -125,13 +180,8 @@ func (s *jobStore) Finish(ctx context.Context, j *job.Job) error {
 	}
 	defer sess.Close()
 
-	if _, err := sess.Exec(queryJobStatusUpdate, j.Status, j.Error, attributesJSON(j), j.SystemID); err != nil {
-		updateAsyncJobStatusMethod.LogAndCountError(err, "status_update")
-		return err
-	}
-
-	if _, err := sess.Exec(queryActiveJobDelete, j.SystemID); err != nil {
-		updateAsyncJobStatusMethod.LogAndCountError(err, "active_delete")
+	if err := finish(sess, agent, j); err != nil {
+		updateAsyncJobStatusMethod.LogAndCountError(err, "finish")
 		return err
 	}
 
@@ -141,6 +191,60 @@ func (s *jobStore) Finish(ctx context.Context, j *job.Job) error {
 	}
 
 	updateAsyncJobStatusMethod.CountSuccess()
+	return nil
+
+}
+
+// finish records a job's outcome for the agent that runs it. It acts only while the agent still
+// holds its run claim, and checks that claim in the same statement that gives it up: a final status
+// takes the job off the queue, and CANCELING releases it for the janitor to run its plugin's
+// Cleanup and end it CANCELED. A claim the agent has lost (to the janitor, or to another agent the
+// janitor released the job to) belongs to its new holder, so nothing changes: ErrLeaseLost.
+func finish(sess *Session, agent string, j *job.Job) error {
+
+	if err := lockJob(sess, j.SystemID); err != nil {
+		return err
+	}
+
+	if j.Status.IsFinal() {
+		deleted, err := sess.Exec(queryActiveJobDelete, j.SystemID, agent)
+		if err != nil {
+			return fmt.Errorf("active_delete: %w", err)
+		}
+		if deleted == 0 {
+			return fmt.Errorf("finish job %d: %w", j.SystemID, plugin.ErrLeaseLost)
+		}
+		if _, err := sess.Exec(queryJobStatusUpdate, j.Status, j.Error, attributesJSON(j), j.SystemID); err != nil {
+			return fmt.Errorf("status_update: %w", err)
+		}
+		return nil
+	}
+
+	released, err := sess.Exec(queryActiveJobRelease, j.SystemID, agent)
+	if err != nil {
+		return fmt.Errorf("active_release: %w", err)
+	}
+	if released == 0 {
+		return fmt.Errorf("finish job %d: %w", j.SystemID, plugin.ErrLeaseLost)
+	}
+	if _, err := sess.Exec(queryJobCancelingUpdate, j.Error, attributesJSON(j), j.SystemID); err != nil {
+		return fmt.Errorf("canceling_update: %w", err)
+	}
+	return nil
+
+}
+
+// lockJob locks a job's row until the session's transaction ends. Every change of a job's holder
+// (Claim, the janitor's claim and release) is made while that row is locked, so once lockJob
+// returns, the session's later statements see the job's current holder. Without it, a statement
+// that waited on the row reads the holder from before the wait and acts on a claim that is gone.
+// Take it before touching active_jobs: the janitor locks jobs first too, so the two can't deadlock.
+func lockJob(sess *Session, systemJobID int64) error {
+
+	if _, err := sess.Exec(queryJobLock, systemJobID); err != nil {
+		return fmt.Errorf("lock job %d: %w", systemJobID, err)
+	}
+
 	return nil
 
 }

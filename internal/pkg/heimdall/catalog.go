@@ -1,13 +1,44 @@
 package heimdall
 
 import (
+	"context"
 	"encoding/json"
+	"fmt"
+	"maps"
+	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/patterninc/heimdall/pkg/object/status"
 	"github.com/patterninc/heimdall/pkg/plugin"
 )
+
+// ErrCatalogEntryDeleted: the command or cluster is DELETED because it's no longer in the config.
+// Only the config can bring it back, so its status can't be changed through the API.
+var ErrCatalogEntryDeleted = fmt.Errorf(`deleted: no longer in the config`)
+
+// reconcileCatalog makes the store's commands and clusters match the config. The config owns their
+// definitions and the store owns their status: a restart keeps statuses set through the API,
+// new entries start with their configured status, and entries no longer configured become DELETED.
+func (h *Heimdall) reconcileCatalog(ctx context.Context) error {
+	if err := h.Store.Commands.Reconcile(ctx, slices.Collect(maps.Values(h.Commands))); err != nil {
+		return fmt.Errorf("reconcile commands: %w", err)
+	}
+	if err := h.Store.Clusters.Reconcile(ctx, slices.Collect(maps.Values(h.Clusters))); err != nil {
+		return fmt.Errorf("reconcile clusters: %w", err)
+	}
+	return nil
+}
+
+// settableStatus checks a status the API was asked to set. DELETED isn't one: only the config
+// removes a command or cluster.
+func settableStatus(s status.Status) error {
+	if s != status.Active && s != status.Inactive {
+		return fmt.Errorf("%w: status must be active or inactive; a command or cluster is deleted by removing it from the config",
+			ErrBadRequest)
+	}
+	return nil
+}
 
 // catalogFilter is the query string of GET /commands and GET /clusters. Every field but Status is
 // a pattern, as SQL `like` matches: `%` matches any run of characters and `_` any one. Status is a

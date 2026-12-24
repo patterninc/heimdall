@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/patterninc/heimdall/pkg/object"
 	"github.com/patterninc/heimdall/pkg/object/cluster"
 	"github.com/patterninc/heimdall/pkg/object/status"
 	"github.com/patterninc/heimdall/pkg/plugin"
@@ -13,26 +12,15 @@ import (
 
 var ErrUnknownClusterID = fmt.Errorf(`unknown cluster_id`)
 
-// unknownCluster turns the store's ErrNotFound into the API's error for a cluster.
+// unknownCluster turns the store's ErrNotFound and ErrDeleted into the API's errors for a cluster.
 func unknownCluster(err error) error {
-	if errors.Is(err, plugin.ErrNotFound) {
+	switch {
+	case errors.Is(err, plugin.ErrNotFound):
 		return ErrUnknownClusterID
+	case errors.Is(err, plugin.ErrDeleted):
+		return fmt.Errorf("%w: %w", ErrCatalogEntryDeleted, err)
 	}
 	return err
-}
-
-func (h *Heimdall) submitCluster(ctx context.Context, c *cluster.Cluster) (any, error) {
-
-	if err := c.ValidateRouting(); err != nil {
-		return nil, fmt.Errorf("%w: %w", ErrBadRequest, err)
-	}
-
-	if err := h.Store.Clusters.Upsert(ctx, c); err != nil {
-		return nil, err
-	}
-
-	return h.getCluster(ctx, &cluster.Cluster{Object: object.Object{ID: c.ID}})
-
 }
 
 func (h *Heimdall) getCluster(ctx context.Context, c *cluster.Cluster) (any, error) {
@@ -52,6 +40,9 @@ func (h *Heimdall) getClusterStatus(ctx context.Context, c *cluster.Cluster) (an
 }
 
 func (h *Heimdall) updateClusterStatus(ctx context.Context, c *cluster.Cluster) (any, error) {
+	if err := settableStatus(c.Status); err != nil {
+		return nil, err
+	}
 	if err := h.Store.Clusters.SetStatus(ctx, c.ID, c.Status, c.User); err != nil {
 		return nil, unknownCluster(err)
 	}
