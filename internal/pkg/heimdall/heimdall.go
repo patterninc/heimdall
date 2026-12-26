@@ -93,20 +93,25 @@ type Heimdall struct {
 // selector, selector.random, is always compiled in: every build has a working default.
 func New(plugins ...plugin.Plugin) *Heimdall {
 	return &Heimdall{
-		compiledIn: append([]plugin.Plugin{random.Plugin}, plugins...),
-		Server: &server.Server{
-			Address:           defaultAddress,
-			ReadTimeout:       defaultReadTimeout,
-			WriteTimeout:      defaultWriteTimeout,
-			IdleTimeout:       defaultIdleTimeout,
-			ReadHeaderTimeout: defaultReadHeaderTimeout,
-			MaxRequestBytes:   defaultMaxRequestBytes,
-		},
+		compiledIn:      append([]plugin.Plugin{random.Plugin}, plugins...),
+		Server:          newServer(),
 		Janitor:         janitor.New(),
 		Selector:        &plugin.Selector{Config: plugin.Config{Plugin: defaultSelector}},
 		Metrics:         &Metrics{Address: defaultMetricsAddress},
 		ShutdownTimeout: defaultShutdownTimeout,
 		Build:           build.Info(),
+	}
+}
+
+// newServer returns the `server:` section with its defaults.
+func newServer() *server.Server {
+	return &server.Server{
+		Address:           defaultAddress,
+		ReadTimeout:       defaultReadTimeout,
+		WriteTimeout:      defaultWriteTimeout,
+		IdleTimeout:       defaultIdleTimeout,
+		ReadHeaderTimeout: defaultReadHeaderTimeout,
+		MaxRequestBytes:   defaultMaxRequestBytes,
 	}
 }
 
@@ -149,6 +154,11 @@ func (h *Heimdall) validate() error {
 
 	if err := h.Admins.check(); err != nil {
 		return fmt.Errorf("admins: %w", err)
+	}
+
+	// `server:` with nothing under it decodes to nil, and means the defaults
+	if h.Server == nil {
+		h.Server = newServer()
 	}
 
 	// `metrics:` with nothing under it decodes to nil
