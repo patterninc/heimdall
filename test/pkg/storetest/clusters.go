@@ -3,6 +3,7 @@ package storetest
 import (
 	"context"
 	"errors"
+	"fmt"
 	"reflect"
 	"testing"
 
@@ -279,5 +280,26 @@ func (st *suite) testClusterStatuses(t *testing.T) {
 		if got[id] != want {
 			t.Errorf("%s: status %v, want %v", id, got[id], want)
 		}
+	}
+}
+
+// testClusterListIsComplete: List returns every cluster that matches, never one page of them. The
+// API has no cursor for clusters, so a cluster past a page would be unreachable.
+func (st *suite) testClusterListIsComplete(t *testing.T) {
+	s := st.store(t).Clusters()
+	prefix := uniqueID(`all`)
+
+	configured := make([]*cluster.Cluster, catalogListSize)
+	for i := range configured {
+		configured[i] = newCluster(fmt.Sprintf("%s-%03d", prefix, i), status.Active, `alice`)
+	}
+	mustReconcileClusters(t, s, configured...)
+
+	got, err := s.List(context.Background(), plugin.CatalogQuery{ID: prefix + `-%`})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != len(configured) {
+		t.Errorf("listed %d clusters, want all %d", len(got), len(configured))
 	}
 }

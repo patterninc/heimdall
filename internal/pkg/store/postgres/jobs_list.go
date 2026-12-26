@@ -18,9 +18,6 @@ import (
 //go:embed queries/job/list.sql
 var queryJobsList string
 
-// maxJobsPage is the largest page List returns, and its size when the query names none.
-const maxJobsPage = 101
-
 // jobsOrder is one way to sort the job list. system_job_id breaks ties, so paging never skips or
 // repeats a job, even when many share a sort value.
 type jobsOrder struct {

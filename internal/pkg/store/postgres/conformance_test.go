@@ -20,8 +20,8 @@ func TestConformance(t *testing.T) {
 	})
 }
 
-// fixtures reads and sets what the store has no method for, in SQL: a job's active_jobs row and
-// its timestamps.
+// fixtures reads and sets what the store has no method for, in SQL: a job's active_jobs row, its
+// timestamps and its row lock.
 type fixtures struct {
 	db *Database
 }
@@ -65,21 +65,89 @@ func (f fixtures) Lease(t *testing.T, systemJobID int64) storetest.Lease {
 
 func (f fixtures) SetLease(t *testing.T, systemJobID int64, l storetest.Lease) {
 	t.Helper()
+	query, args := leaseUpdate(t, systemJobID, l)
+	if n := f.exec(t, query, args...); n == 0 && l.State != storetest.NoLease {
+		t.Fatalf("no row to update for job %d", systemJobID)
+	}
+}
+
+// leaseUpdate is the statement that puts a job's active_jobs row in l's state.
+func leaseUpdate(t *testing.T, systemJobID int64, l storetest.Lease) (string, []any) {
+	t.Helper()
 	age := int(l.HeartbeatAge / time.Second)
 	switch l.State {
 	case storetest.NoLease:
-		f.exec(t, `delete from active_jobs where system_job_id = $1`, systemJobID)
+		return `delete from active_jobs where system_job_id = $1`, []any{systemJobID}
 	case storetest.Unclaimed:
-		f.mustUpdate(t, `update active_jobs set agent_name = null, last_heartbeat = null, routine_type_id = 1, attempt_count = 0 where system_job_id = $1`, systemJobID)
+		return `update active_jobs set agent_name = null, last_heartbeat = null, routine_type_id = 1, attempt_count = 0 where system_job_id = $1`, []any{systemJobID}
 	case storetest.Claimed:
-		f.mustUpdate(t, `update active_jobs set agent_name = $2, last_heartbeat = extract(epoch from now())::int - $3::int, routine_type_id = 1, attempt_count = 0 where system_job_id = $1`, systemJobID, l.Agent, age)
+		return `update active_jobs set agent_name = $2, last_heartbeat = extract(epoch from now())::int - $3::int, routine_type_id = 1, attempt_count = 0 where system_job_id = $1`, []any{systemJobID, l.Agent, age}
 	case storetest.Released:
-		f.mustUpdate(t, `update active_jobs set agent_name = null, last_heartbeat = extract(epoch from now())::int - $2::int, routine_type_id = 1 where system_job_id = $1`, systemJobID, age)
+		return `update active_jobs set agent_name = null, last_heartbeat = extract(epoch from now())::int - $2::int, routine_type_id = 1 where system_job_id = $1`, []any{systemJobID, age}
 	case storetest.Cleaning:
-		f.mustUpdate(t, `update active_jobs set agent_name = $2, last_heartbeat = extract(epoch from now())::int - $3::int, routine_type_id = 2, attempt_count = $4 where system_job_id = $1`, systemJobID, l.Agent, age, l.Attempts)
-	default:
-		t.Fatalf("unknown lease state %q", l.State)
+		return `update active_jobs set agent_name = $2, last_heartbeat = extract(epoch from now())::int - $3::int, routine_type_id = 2, attempt_count = $4 where system_job_id = $1`, []any{systemJobID, l.Agent, age, l.Attempts}
 	}
+	t.Fatalf("unknown lease state %q", l.State)
+	return ``, nil
+}
+
+// LockJob locks the job's row in a transaction of its own, as the janitor's pick does.
+func (f fixtures) LockJob(t *testing.T, systemJobID int64) func(storetest.Lease) {
+	t.Helper()
+	sess, err := f.db.NewSession(true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { sess.Close() }) // rolls back unless committed
+	if err := lockJob(sess, systemJobID); err != nil {
+		t.Fatal(err)
+	}
+
+	return func(l storetest.Lease) {
+		t.Helper()
+		f.waitBlockedBy(t, sess)
+		query, args := leaseUpdate(t, systemJobID, l)
+		if n, err := sess.Exec(query, args...); err != nil {
+			t.Fatalf("change lease: %v", err)
+		} else if n == 0 && l.State != storetest.NoLease {
+			t.Fatalf("no row to update for job %d", systemJobID)
+		}
+		if err := sess.Commit(); err != nil {
+			t.Fatalf("commit: %v", err)
+		}
+	}
+}
+
+// waitBlockedBy waits until another session waits on a lock that sess holds.
+func (f fixtures) waitBlockedBy(t *testing.T, sess *Session) {
+	t.Helper()
+	row, err := sess.QueryRow(`select pg_backend_pid()`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var pid int
+	if err := row.Scan(&pid); err != nil {
+		t.Fatal(err)
+	}
+	watch, err := f.db.NewSession(false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer watch.Close()
+	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+		row, err := watch.QueryRow(`select count(*) from pg_stat_activity where $1 = any(pg_blocking_pids(pid))`, pid)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var waiting int
+		if err := row.Scan(&waiting); err != nil {
+			t.Fatal(err)
+		}
+		if waiting > 0 {
+			return
+		}
+	}
+	t.Fatal("no store call waited on the job's lock")
 }
 
 func (f fixtures) SetCreatedAt(t *testing.T, systemJobID int64, at time.Time) {

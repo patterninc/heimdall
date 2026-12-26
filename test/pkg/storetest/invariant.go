@@ -47,6 +47,13 @@ func (q *queueChecked) scope(t *testing.T) (restore func()) {
 	}
 }
 
+// forget stops checking a job: its test has ended and taken it off the queue.
+func (q *queueChecked) forget(systemID int64) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	delete(q.jobs, systemID)
+}
+
 // check fails the test for every job that isn't final and isn't queued.
 func (q *queueChecked) check(after string) {
 	q.t.Helper()
@@ -257,6 +264,7 @@ func (st *suite) testSyncJobInsertedOnlyWhenFinal(t *testing.T) {
 		t.Run(statusName(s), func(t *testing.T) {
 			j := f.newJob(uniqueID(`sync`), s, `alice`)
 			j.IsSync = true
+			// not f.insert: a sync job is never queued, so there's nothing to take off the queue
 			err := f.jobs.Insert(ctx, j, f.command, f.cluster)
 			_, getErr := f.jobs.Get(ctx, j.ID)
 			switch {

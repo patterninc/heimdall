@@ -23,7 +23,7 @@ done
 ok "API is up"
 
 # 2. config was loaded and written to the database
-# (filtered by id: lists return the newest 101 rows, and e2e runs leave rows behind)
+# (filtered by id: the check is about these two entries, whatever else the config holds)
 curl -fsS "${API}/commands?id=ping-0.0.1" | jq -e 'tostring | contains("ping-0.0.1")' > /dev/null \
   || fail "ping-0.0.1 command missing from /commands"
 ok "ping command registered"
