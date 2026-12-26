@@ -216,7 +216,7 @@ Every metric is named `heimdall_...`. Latencies are histograms in microseconds; 
 3. **Final Selection**:
 
    * Filters clusters using the job’s `cluster_criteria`.
-   * If multiple pairs match, one is selected randomly (a capability for custom "routing" is in works and will be represented as a plugin).
+   * If multiple pairs match, the selector plugin picks one: by default `random`, uniformly. A `selector:` section names another, for example one that sends a share of traffic to a new cluster version (see [plugins/selector/README.md](plugins/selector/README.md)).
    * If no match, the job fails with a detailed error.
 
 ---
