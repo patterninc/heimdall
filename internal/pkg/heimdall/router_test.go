@@ -316,7 +316,7 @@ func TestRouteTable(t *testing.T) {
 
 // API routes match exact paths: a typo or an extra path segment is an error, never a call to the
 // nearest handler (POST /jobs used to submit a job; PUT /command/x/anything reached submitCommand).
-// Every API error is JSON, so none of these fall through to the web UI proxy.
+// Every API error is JSON, so none of these fall through to an api entry at /.
 func TestRoutingErrors(t *testing.T) {
 	for _, tt := range []struct {
 		method, path string
@@ -372,7 +372,7 @@ func TestWrongMethodReturns405(t *testing.T) {
 }
 
 // When the identity plugin rejects a request's credentials, the request gets 401 on every route, reads
-// and the web UI included. The middleware used to drop the error and carry on as anonymous, so a
+// and paths outside the API included. The middleware used to drop the error and carry on as anonymous, so a
 // rejected token still read everything. The plugin's error text must not reach the client.
 func TestIdentityPluginErrorRejected(t *testing.T) {
 	const pluginErr = `token expired`
@@ -381,7 +381,7 @@ func TestIdentityPluginErrorRejected(t *testing.T) {
 		{name: `API read`, method: http.MethodGet, path: `/api/v1/clusters/health`},
 		{name: `API write`, method: http.MethodPost, path: `/api/v1/job`, body: testJobBody},
 		{name: `unknown API endpoint`, method: http.MethodGet, path: `/api/v1/no-such-endpoint`},
-		{name: `web UI`, method: http.MethodGet, path: `/`},
+		{name: `outside the API`, method: http.MethodGet, path: `/`},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			h := newTestHeimdall(t, testSetup{identity: fakeIdentity{err: errors.New(pluginErr)}})

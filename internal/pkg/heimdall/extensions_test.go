@@ -5,15 +5,18 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/babourine/x/pkg/build"
 
 	"github.com/patterninc/heimdall/pkg/plugin"
 	"github.com/patterninc/heimdall/test/pkg/telemetrytest"
 )
 
 // `api:` entries need unique names and paths that conflict with neither a built-in route nor each
-// other. A path the server would route elsewhere first (the web UI's catch-all) is allowed.
+// other. `/` isn't built in: an entry may take it.
 func TestValidateAPI(t *testing.T) {
 
 	tests := []struct {
@@ -32,7 +35,11 @@ func TestValidateAPI(t *testing.T) {
 		{`same path twice`, "api:\n  - {name: a, path: /a, plugin: x}\n  - {name: b, path: /a, plugin: x}", `api b: path /a`},
 		{`over a built-in route`, "api:\n  - {name: a, path: /api/v1/job/x, plugin: x}", `api a: path /api/v1/job/x`},
 		{`the whole API`, "api:\n  - {name: a, path: /api/v1/, plugin: x}", `api a: path /api/v1/`},
-		{`the root`, "api:\n  - {name: a, path: /, plugin: x}", `api a: path /`},
+		{`the root`, "api:\n  - {name: a, path: /, plugin: x}", ``},
+		{`the root twice`, "api:\n  - {name: a, path: /, plugin: x}\n  - {name: b, path: /, plugin: x}", `api b: path /`},
+		{`the whole API beside the root`, "api:\n  - {name: a, path: /, plugin: x}\n  - {name: b, path: /api/v1/, plugin: x}", `api b: path /api/v1/`},
+		{`a built-in route beside the root`, "api:\n  - {name: a, path: /, plugin: x}\n  - {name: b, path: /api/v1/job/x, plugin: x}", `api b: path /api/v1/job/x`},
+		{`pprof beside the root`, "api:\n  - {name: a, path: /, plugin: x}\n  - {name: b, path: /debug/pprof/, plugin: x}", `api b: path /debug/pprof/`},
 		{`a method in the path`, "api:\n  - {name: a, path: GET /a, plugin: x}", `api path must start with /`},
 		{`unknown key`, "api:\n  - {name: a, path: /a, plugin: x, nope: 1}", `field nope not found`},
 	}
@@ -79,6 +86,7 @@ func (failingExtension) Handler(plugin.Host) (http.Handler, error) {
 func newExtensionHeimdall(t *testing.T, identity plugin.Identifier) *Heimdall {
 	t.Helper()
 	h := newTestHeimdall(t, testSetup{identity: identity})
+	h.Build = &build.Build{Version: testVersion}
 	h.API = []*plugin.API{{Name: `ext`, Path: `/ext/`, Extension: fakeExtension{}}}
 	if err := h.buildExtensions(); err != nil {
 		t.Fatal(err)
@@ -148,6 +156,102 @@ func TestExtensionMetrics(t *testing.T) {
 	}
 	if got := telemetrytest.Value(t, duration, `name`, `ext`) - durationBefore; got != 2 {
 		t.Errorf("latencies recorded went up by %v, want 2", got)
+	}
+
+}
+
+const testVersion = `1.2.3`
+
+// headersExtension echoes the caller headers it received, one per line.
+type headersExtension struct{}
+
+func (headersExtension) Handler(plugin.Host) (http.Handler, error) {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		for _, name := range []string{`X-Heimdall-User`, `X-Heimdall-Groups`, `X-Heimdall-Version`} {
+			fmt.Fprintf(w, "%s=%q\n", name, r.Header.Values(name))
+		}
+	}), nil
+}
+
+// Every api plugin gets the caller headers from heimdall, never from the client: the identified
+// user, their groups (sorted, comma-separated, each percent-encoded) and heimdall's version. An
+// anonymous caller gets no user or groups, whatever it sent.
+func TestExtensionCallerHeaders(t *testing.T) {
+
+	spoofed := http.Header{
+		`X-Heimdall-User`:    {`mallory`},
+		`X-Heimdall-Groups`:  {`admins`},
+		`X-Heimdall-Version`: {`9.9.9`},
+	}
+	tests := []struct {
+		name     string
+		identity plugin.Identifier
+		sent     http.Header
+		want     string
+	}{
+		{`anonymous`, nil, nil, "X-Heimdall-User=[]\nX-Heimdall-Groups=[]\nX-Heimdall-Version=[\"1.2.3\"]\n"},
+		{`anonymous spoofing`, nil, spoofed, "X-Heimdall-User=[]\nX-Heimdall-Groups=[]\nX-Heimdall-Version=[\"1.2.3\"]\n"},
+		{`user without groups`, fakeIdentity{user: testUser}, spoofed, "X-Heimdall-User=[\"alice@heimdall\"]\nX-Heimdall-Groups=[]\nX-Heimdall-Version=[\"1.2.3\"]\n"},
+		{`user with groups`, fakeIdentity{user: testUser, groups: []string{`ops`, `cn=dev,ou=eng`, `data team`}}, spoofed, "X-Heimdall-User=[\"alice@heimdall\"]\nX-Heimdall-Groups=[\"cn=dev%2Cou=eng,data%20team,ops\"]\nX-Heimdall-Version=[\"1.2.3\"]\n"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			h := newTestHeimdall(t, testSetup{identity: tt.identity})
+			h.Build = &build.Build{Version: testVersion}
+			h.API = []*plugin.API{{Name: `headers`, Path: `/headers`, Extension: headersExtension{}}}
+			if err := h.buildExtensions(); err != nil {
+				t.Fatal(err)
+			}
+			req := httptest.NewRequest(http.MethodGet, `/headers`, nil)
+			for name, values := range tt.sent {
+				req.Header[name] = values
+			}
+			rec := httptest.NewRecorder()
+			h.router().ServeHTTP(rec, req)
+			if rec.Code != http.StatusOK || rec.Body.String() != tt.want {
+				t.Errorf("= %d\n%s\nwant 200\n%s", rec.Code, rec.Body, tt.want)
+			}
+		})
+	}
+
+}
+
+// An api entry at `/` gets every request no other route takes, with the same rules as any other
+// entry; the API keeps its own paths. Heimdall serves nothing at `/` itself: without an entry
+// there, such a request gets 404.
+func TestDefaultRoute(t *testing.T) {
+
+	tests := []struct {
+		name       string
+		root       bool // an api entry at /
+		method     string
+		path       string
+		wantStatus int
+		wantBody   string // a substring
+	}{
+		{`no entry at the root`, false, http.MethodGet, `/`, http.StatusNotFound, ``},
+		{`no entry, deep`, false, http.MethodGet, `/some/deep/path`, http.StatusNotFound, ``},
+		{`entry at the root`, true, http.MethodGet, `/`, http.StatusOK, ` admin=false`},
+		{`entry deep`, true, http.MethodGet, `/some/deep/path`, http.StatusOK, ` admin=false`},
+		{`entry keeps the rules`, true, http.MethodPost, `/x`, http.StatusUnauthorized, `cannot identify caller`},
+		{`API still the API`, true, http.MethodGet, `/api/v1/nope`, http.StatusNotFound, `unknown endpoint`},
+		{`API method still the API`, true, http.MethodPost, `/api/v1/jobs`, http.StatusMethodNotAllowed, `method not allowed`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			h := newTestHeimdall(t, testSetup{})
+			h.Build = &build.Build{Version: testVersion}
+			if tt.root {
+				h.API = []*plugin.API{{Name: `root`, Path: `/`, Extension: fakeExtension{}}}
+				if err := h.buildExtensions(); err != nil {
+					t.Fatal(err)
+				}
+			}
+			rec := serve(t, h, tt.method, tt.path, ``)
+			if rec.Code != tt.wantStatus || !strings.Contains(rec.Body.String(), tt.wantBody) {
+				t.Errorf("%s %s = %d %q, want %d with %q", tt.method, tt.path, rec.Code, rec.Body.String(), tt.wantStatus, tt.wantBody)
+			}
+		})
 	}
 
 }

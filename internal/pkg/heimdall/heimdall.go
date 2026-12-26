@@ -43,11 +43,9 @@ const (
 	defaultJobsDirectory     = `/tmp/heimdall`
 	defaultArchiveDirectory  = defaultJobsDirectory + `/archive`
 	defaultResultDirectory   = defaultJobsDirectory + `/result`
-	webUIProxyScheme         = `http`
-	webUIProxyHost           = `127.0.0.1:3000`
-	webUIUsernameHeader      = `X-Heimdall-User`
-	webUIVersionHeader       = `X-Heimdall-Version`
-	defaultUsername          = `user@heimdall`
+	callerUserHeader         = `X-Heimdall-User`
+	callerGroupsHeader       = `X-Heimdall-Groups`
+	versionHeader            = `X-Heimdall-Version`
 	defaultAddress           = `0.0.0.0:9090`
 	defaultReadTimeout       = 15 // seconds
 	defaultWriteTimeout      = 15 // seconds
