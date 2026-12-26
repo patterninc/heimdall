@@ -2,12 +2,13 @@ package trino
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"time"
 
-	"github.com/hladush/go-telemetry/pkg/telemetry"
+	"github.com/babourine/x/pkg/telemetry"
 
 	"github.com/patterninc/heimdall/pkg/object/cluster"
 	"github.com/patterninc/heimdall/pkg/object/job"
@@ -15,13 +16,13 @@ import (
 )
 
 const (
-	trinoPlugin         = `trino`
 	finishedState       = `FINISHED`
 	defaultPollInterval = 150 // ms
 )
 
 var (
-	canBeExecutedMethod = telemetry.NewMethod("canBeExecuted", trinoPlugin)
+	telemetryPackage     = telemetry.NewPackage(`object/command/trino`)
+	telemetryCheckAccess = telemetryPackage.Method(`checkAccess`)
 )
 
 type commandContext struct {
@@ -125,20 +126,30 @@ func (t *commandContext) Cleanup(ctx context.Context, jobID string, c *cluster.C
 }
 
 // checkAccess runs the query past the cluster's rbacs. A warning goes to the job's stderr, where its
-// user sees it, and to the log; a blocking denial is returned, and the query must not run.
+// user sees it; a blocking denial is returned, and the query must not run.
 func checkAccess(ctx context.Context, r *plugin.Runtime, j *job.Job, c *cluster.Cluster, query string) error {
-	defer canBeExecutedMethod.RecordLatency(time.Now())
+
+	defer telemetryCheckAccess.Latency(time.Now())
 
 	warnings, err := c.CheckQuery(ctx, j.User, query)
 	for _, w := range warnings {
 		fmt.Fprintf(r.Stderr, "warning: %v\n", w)
-		canBeExecutedMethod.LogAndCountError(fmt.Errorf("job %s: %w", j.ID, w))
-	}
-	if err != nil {
-		canBeExecutedMethod.LogAndCountError(fmt.Errorf("job %s: %w", j.ID, err))
-		return err
 	}
 
-	canBeExecutedMethod.CountSuccess()
+	switch {
+	case errors.Is(err, cluster.ErrQueryDenied):
+		// the check worked, and its answer is no
+		telemetryCheckAccess.Success("denied")
+		return err
+	case err != nil:
+		telemetryCheckAccess.Error("check_query")
+		return err
+	case len(warnings) > 0:
+		telemetryCheckAccess.Success("warned")
+	default:
+		telemetryCheckAccess.Success()
+	}
+
 	return nil
+
 }

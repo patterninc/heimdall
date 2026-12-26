@@ -5,8 +5,6 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/hladush/go-telemetry/pkg/telemetry"
-
 	"github.com/patterninc/heimdall/pkg/plugin"
 )
 
@@ -16,34 +14,47 @@ type callerKeyType struct{}
 var callerKey callerKeyType
 
 var (
-	authMethod = telemetry.NewMethod("auth", "auth middleware")
+	telemetryHeimdallIdentify = telemetryPackage.Method(`heimdallIdentify`)
 )
 
 func (h *Heimdall) auth(next http.Handler) http.Handler {
-	// start latency timer
-	defer authMethod.RecordLatency(time.Now())
-
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		// auth request count
-		authMethod.CountRequest()
 
-		// let's get the caller from the identity plugin; with no plugin every request is anonymous
-		var caller plugin.Caller
-		if h.Identity != nil {
-			var err error
-			if caller, err = h.Identity.Identify(r); err != nil {
-				// credentials were present but rejected: fail closed on every route. The plugin's
-				// error stays in our logs; the client only learns it wasn't identified.
-				authMethod.LogAndCountError(err)
-				writeAPIError(w, ErrNoCaller, nil)
-				return
-			}
+		caller, err := h.identify(r)
+		if err != nil {
+			// credentials were present but rejected: fail closed on every route. The client only
+			// learns it wasn't identified.
+			writeAPIError(w, ErrNoCaller, nil)
+			return
 		}
 
 		// pass the chain, with the caller in the request's context
 		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), callerKey, caller)))
 
 	})
+}
+
+// identify asks the identity plugin who made r; with no plugin every request is anonymous.
+func (h *Heimdall) identify(r *http.Request) (plugin.Caller, error) {
+
+	defer telemetryHeimdallIdentify.Latency(time.Now())
+
+	if h.Identity == nil {
+		telemetryHeimdallIdentify.Success()
+
+		return plugin.Caller{}, nil
+	}
+
+	caller, err := h.Identity.Identify(r)
+	if err != nil {
+		telemetryHeimdallIdentify.Error("identify")
+		return plugin.Caller{}, err
+	}
+
+	telemetryHeimdallIdentify.Success()
+
+	return caller, nil
+
 }
 
 // getCaller returns the caller the auth middleware found; anonymous outside it.

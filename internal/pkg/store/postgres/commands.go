@@ -8,7 +8,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/hladush/go-telemetry/pkg/telemetry"
 	"github.com/lib/pq"
 
 	"github.com/patterninc/heimdall/pkg/object"
@@ -60,13 +59,13 @@ var queryCommandTagsSelect string
 var queryCommandClusterTagsSelect string
 
 var (
-	reconcileCommandsMethod   = telemetry.NewMethod("db_connection", "reconcile_commands")
-	getCommandStatusesMethod  = telemetry.NewMethod("db_connection", "get_command_statuses")
-	purgeCommandsMethod       = telemetry.NewMethod("db_connection", "purge_deleted_commands")
-	getCommandMethod          = telemetry.NewMethod("db_connection", "get_command")
-	getCommandStatusMethod    = telemetry.NewMethod("db_connection", "get_command_status")
-	updateCommandStatusMethod = telemetry.NewMethod("db_connection", "update_command_status")
-	getCommandsMethod         = telemetry.NewMethod("db_connection", "get_commands")
+	telemetryCommandStoreReconcile    = telemetryPackage.Method(`commandStoreReconcile`)
+	telemetryCommandStoreStatuses     = telemetryPackage.Method(`commandStoreStatuses`)
+	telemetryCommandStoreGet          = telemetryPackage.Method(`commandStoreGet`)
+	telemetryCommandStoreGetStatus    = telemetryPackage.Method(`commandStoreGetStatus`)
+	telemetryCommandStoreSetStatus    = telemetryPackage.Method(`commandStoreSetStatus`)
+	telemetryCommandStoreList         = telemetryPackage.Method(`commandStoreList`)
+	telemetryCommandStorePurgeDeleted = telemetryPackage.Method(`commandStorePurgeDeleted`)
 )
 
 // commandStore keeps commands: plugin.CommandStore.
@@ -76,12 +75,11 @@ type commandStore struct {
 
 func (s *commandStore) Reconcile(ctx context.Context, configured []*command.Command) error {
 
-	defer reconcileCommandsMethod.RecordLatency(time.Now())
-	reconcileCommandsMethod.CountRequest()
+	defer telemetryCommandStoreReconcile.Latency(time.Now())
 
 	sess, err := s.db.NewSessionContext(ctx, true)
 	if err != nil {
-		reconcileCommandsMethod.LogAndCountError(err, "new_session")
+		telemetryCommandStoreReconcile.Error("new_session")
 		return err
 	}
 	defer sess.Close()
@@ -91,23 +89,24 @@ func (s *commandStore) Reconcile(ctx context.Context, configured []*command.Comm
 	ids := make([]string, len(sorted))
 	for i, c := range sorted {
 		if err := upsertCommand(sess, c); err != nil {
-			reconcileCommandsMethod.LogAndCountError(err, "upsert")
+			telemetryCommandStoreReconcile.Error("upsert")
 			return err
 		}
 		ids[i] = c.ID
 	}
 
 	if _, err := sess.Exec(queryCommandMarkDeleted, pq.Array(ids)); err != nil {
-		reconcileCommandsMethod.LogAndCountError(err, "mark_deleted")
+		telemetryCommandStoreReconcile.Error("mark_deleted")
 		return err
 	}
 
 	if err := sess.Commit(); err != nil {
-		reconcileCommandsMethod.LogAndCountError(err, "commit")
+		telemetryCommandStoreReconcile.Error("commit")
 		return err
 	}
 
-	reconcileCommandsMethod.CountSuccess()
+	telemetryCommandStoreReconcile.Success()
+
 	return nil
 
 }
@@ -134,18 +133,18 @@ func upsertCommand(sess *Session, c *command.Command) error {
 
 func (s *commandStore) Statuses(ctx context.Context) (map[string]status.Status, error) {
 
-	defer getCommandStatusesMethod.RecordLatency(time.Now())
-	getCommandStatusesMethod.CountRequest()
+	defer telemetryCommandStoreStatuses.Latency(time.Now())
 
 	sess, err := s.db.NewSessionContext(ctx, false)
 	if err != nil {
-		getCommandStatusesMethod.LogAndCountError(err, "new_session")
+		telemetryCommandStoreStatuses.Error("new_session")
 		return nil, err
 	}
 	defer sess.Close()
 
 	rows, err := sess.Query(queryCommandStatusesSelect)
 	if err != nil {
+		telemetryCommandStoreStatuses.Error("query")
 		return nil, err
 	}
 	defer rows.Close()
@@ -155,33 +154,36 @@ func (s *commandStore) Statuses(ctx context.Context) (map[string]status.Status, 
 		var id string
 		var st status.Status
 		if err := rows.Scan(&id, &st); err != nil {
+			telemetryCommandStoreStatuses.Error("scan")
 			return nil, err
 		}
 		statuses[id] = st
 	}
 	if err := rows.Err(); err != nil {
+		telemetryCommandStoreStatuses.Error("rows")
 		return nil, err
 	}
 
-	getCommandStatusesMethod.CountSuccess()
+	telemetryCommandStoreStatuses.Success()
+
 	return statuses, nil
 
 }
 
 func (s *commandStore) Get(ctx context.Context, id string) (*command.Command, error) {
 
-	defer getCommandMethod.RecordLatency(time.Now())
-	getCommandMethod.CountRequest()
+	defer telemetryCommandStoreGet.Latency(time.Now())
 
 	sess, err := s.db.NewSessionContext(ctx, false)
 	if err != nil {
-		getCommandMethod.LogAndCountError(err, "new_session")
+		telemetryCommandStoreGet.Error("new_session")
 		return nil, err
 	}
 	defer sess.Close()
 
 	row, err := sess.QueryRow(queryCommandSelect, id)
 	if err != nil {
+		telemetryCommandStoreGet.Error("query")
 		return nil, err
 	}
 
@@ -193,29 +195,30 @@ func (s *commandStore) Get(ctx context.Context, id string) (*command.Command, er
 	}
 
 	if err := commandParseContextAndTags(r, commandContext, sess); err != nil {
-		getCommandMethod.LogAndCountError(err, "command_parse_context_and_tags")
+		telemetryCommandStoreGet.Error("command_parse_context_and_tags")
 		return nil, err
 	}
 
-	getCommandMethod.CountSuccess()
+	telemetryCommandStoreGet.Success()
+
 	return r, nil
 
 }
 
 func (s *commandStore) GetStatus(ctx context.Context, id string) (*command.Command, error) {
 
-	defer getCommandStatusMethod.RecordLatency(time.Now())
-	getCommandStatusMethod.CountRequest()
+	defer telemetryCommandStoreGetStatus.Latency(time.Now())
 
 	sess, err := s.db.NewSessionContext(ctx, false)
 	if err != nil {
-		getCommandStatusMethod.LogAndCountError(err, "new_session")
+		telemetryCommandStoreGetStatus.Error("new_session")
 		return nil, err
 	}
 	defer sess.Close()
 
 	row, err := sess.QueryRow(queryCommandStatusSelect, id)
 	if err != nil {
+		telemetryCommandStoreGetStatus.Error("query")
 		return nil, err
 	}
 
@@ -224,25 +227,26 @@ func (s *commandStore) GetStatus(ctx context.Context, id string) (*command.Comma
 		return nil, notFound(err, `command`, id)
 	}
 
-	getCommandStatusMethod.CountSuccess()
+	telemetryCommandStoreGetStatus.Success()
+
 	return r, nil
 
 }
 
 func (s *commandStore) SetStatus(ctx context.Context, id string, st status.Status, user string) error {
 
-	defer updateCommandStatusMethod.RecordLatency(time.Now())
-	updateCommandStatusMethod.CountRequest()
+	defer telemetryCommandStoreSetStatus.Latency(time.Now())
 
 	sess, err := s.db.NewSessionContext(ctx, false)
 	if err != nil {
-		updateCommandStatusMethod.LogAndCountError(err, "new_session")
+		telemetryCommandStoreSetStatus.Error("new_session")
 		return err
 	}
 	defer sess.Close()
 
 	rowsAffected, err := sess.Exec(queryCommandStatusUpdate, id, st, user)
 	if err != nil {
+		telemetryCommandStoreSetStatus.Error("update")
 		return err
 	}
 	if rowsAffected == 0 {
@@ -250,25 +254,26 @@ func (s *commandStore) SetStatus(ctx context.Context, id string, st status.Statu
 		return deletedOrMissing(sess, queryCommandStatusSelect, `command`, id)
 	}
 
-	updateCommandStatusMethod.CountSuccess()
+	telemetryCommandStoreSetStatus.Success()
+
 	return nil
 
 }
 
 func (s *commandStore) List(ctx context.Context, q plugin.CatalogQuery) ([]*command.Command, error) {
 
-	defer getCommandsMethod.RecordLatency(time.Now())
-	getCommandsMethod.CountRequest()
+	defer telemetryCommandStoreList.Latency(time.Now())
 
 	sess, err := s.db.NewSessionContext(ctx, false)
 	if err != nil {
-		getCommandsMethod.LogAndCountError(err, "new_session")
+		telemetryCommandStoreList.Error("new_session")
 		return nil, err
 	}
 	defer sess.Close()
 
 	rows, err := sess.Query(queryCommandsList, q.ID, q.Name, q.Version, q.User, q.Plugin, intArray(q.Statuses))
 	if err != nil {
+		telemetryCommandStoreList.Error("query")
 		return nil, err
 	}
 	defer rows.Close()
@@ -281,10 +286,12 @@ func (s *commandStore) List(ctx context.Context, q plugin.CatalogQuery) ([]*comm
 
 		if err := rows.Scan(&r.SystemID, &r.Status, &r.ID, &r.Name, &r.Version, &r.Plugin, &r.Description,
 			&commandContext, &r.User, &r.IsSync, &r.CreatedAt, &r.UpdatedAt); err != nil {
+			telemetryCommandStoreList.Error("scan")
 			return nil, err
 		}
 
 		if err := commandParseContextAndTags(r, commandContext, sess); err != nil {
+			telemetryCommandStoreList.Error("command_parse_context_and_tags")
 			return nil, err
 		}
 
@@ -292,10 +299,12 @@ func (s *commandStore) List(ctx context.Context, q plugin.CatalogQuery) ([]*comm
 
 	}
 	if err := rows.Err(); err != nil {
+		telemetryCommandStoreList.Error("rows")
 		return nil, err
 	}
 
-	getCommandsMethod.CountSuccess()
+	telemetryCommandStoreList.Success()
+
 	return result, nil
 
 }
@@ -322,23 +331,23 @@ func commandParseContextAndTags(c *command.Command, commandContext string, sess 
 
 func (s *commandStore) PurgeDeleted(ctx context.Context, before time.Time) error {
 
-	defer purgeCommandsMethod.RecordLatency(time.Now())
-	purgeCommandsMethod.CountRequest()
+	defer telemetryCommandStorePurgeDeleted.Latency(time.Now())
 
 	sess, err := s.db.NewSessionContext(ctx, false)
 	if err != nil {
-		purgeCommandsMethod.LogAndCountError(err, "new_session")
+		telemetryCommandStorePurgeDeleted.Error("new_session")
 		return err
 	}
 	defer sess.Close()
 
 	// one statement: the rows and their tags go together
 	if _, err := sess.Exec(queryCommandPurgeDeleted, before.Unix()); err != nil {
-		purgeCommandsMethod.LogAndCountError(err, "purge")
+		telemetryCommandStorePurgeDeleted.Error("purge")
 		return err
 	}
 
-	purgeCommandsMethod.CountSuccess()
+	telemetryCommandStorePurgeDeleted.Success()
+
 	return nil
 
 }

@@ -19,10 +19,9 @@ require (
 	github.com/aws/aws-sdk-go-v2/service/s3 v1.117.0
 	github.com/aws/aws-sdk-go-v2/service/sts v1.53.2
 	github.com/aws/smithy-go v1.28.11
-	github.com/babourine/x v1.0.10
+	github.com/babourine/x v1.1.0
 	github.com/go-faster/errors v0.8.0
 	github.com/google/uuid v1.6.0
-	github.com/hladush/go-telemetry v0.0.0-20251224144125-2577f3b5dbc8
 	github.com/kubeflow/spark-operator/v2 v2.3.0
 	github.com/lib/pq v1.12.3
 	github.com/linkedin/goavro v2.1.0+incompatible

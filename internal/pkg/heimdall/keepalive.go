@@ -3,12 +3,10 @@ package heimdall
 import (
 	"context"
 	"time"
-
-	"github.com/hladush/go-telemetry/pkg/telemetry"
 )
 
 var (
-	jobKeepaliveMethod = telemetry.NewMethod("db_connection", "job_keepalive")
+	telemetryHeimdallJobKeepalive = telemetryPackage.Method(`heimdallJobKeepalive`)
 )
 
 // jobKeepalive refreshes the agent's claim on a job every keepalive interval until done closes.
@@ -19,8 +17,7 @@ func (h *Heimdall) jobKeepalive(done <-chan struct{}, jobID int64, agentName str
 	defer ticker.Stop()
 
 	// Track DB connection for job keepalive
-	defer jobKeepaliveMethod.RecordLatency(time.Now())
-	jobKeepaliveMethod.CountRequest()
+	defer telemetryHeimdallJobKeepalive.Latency(time.Now())
 
 	for {
 		select {
@@ -32,7 +29,8 @@ func (h *Heimdall) jobKeepalive(done <-chan struct{}, jobID int64, agentName str
 			cancel()
 		case _, stillOpen := <-done:
 			if !stillOpen {
-				jobKeepaliveMethod.CountSuccess()
+				telemetryHeimdallJobKeepalive.Success()
+
 				return
 			}
 		}

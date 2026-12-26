@@ -6,7 +6,6 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"strings"
 	"testing"
 	"time"
@@ -18,6 +17,7 @@ import (
 	"github.com/patterninc/heimdall/pkg/object/job"
 	"github.com/patterninc/heimdall/pkg/object/status"
 	"github.com/patterninc/heimdall/pkg/plugin"
+	"github.com/patterninc/heimdall/test/pkg/telemetrytest"
 )
 
 // These tests drive h.router() with httptest on the paths that never reach the database.
@@ -136,10 +136,6 @@ func apiError(t *testing.T, rec *httptest.ResponseRecorder) string {
 const testJobBody = `{"name":"j","version":"0.0.1","command_criteria":["type:test"],"cluster_criteria":["type:local"]}`
 
 func TestAuthMiddleware(t *testing.T) {
-	// the /metrics proxy targets 127.0.0.1$PROMETHEUS_ADDRESS; port 1 has no listener anywhere, so a
-	// scrape that gets past auth deterministically ends in 502
-	t.Setenv(`PROMETHEUS_ADDRESS`, `:1`)
-
 	tests := []struct {
 		name     string
 		identity plugin.Identifier
@@ -171,14 +167,6 @@ func TestAuthMiddleware(t *testing.T) {
 			identity: fakeIdentity{},
 			method:   http.MethodGet, path: `/api/v1/clusters/health`,
 			want: http.StatusOK,
-		},
-		{
-			// a proxy may pass /metrics unauthenticated: no credentials is anonymous, not an error.
-			// 502 is the metrics proxy finding no exporter in tests: the scrape got past auth.
-			name:     `metrics scrape without credentials`,
-			identity: fakeIdentity{},
-			method:   http.MethodGet, path: `/metrics`,
-			want: http.StatusBadGateway,
 		},
 	}
 
@@ -507,42 +495,31 @@ func TestRequestBodyLimited(t *testing.T) {
 	}
 }
 
-// WHAT: payload_handler latency is recorded once per request, measuring that request. In
-// handler.go payloadHandler, the timer moves inside the returned handler:
-//
-//	return func(w http.ResponseWriter, r *http.Request) {
-//		defer payloadHandlerMethod.RecordLatency(time.Now()) // today: one level up, at construction
-//		...
-//
-// This lands with the planned move to github.com/babourine/x/pkg/telemetry: create the Method
-// once, call `defer m.Latency(time.Now())` inside the closure. That migration also replaces
-// observedLatencies (which parses hladush/go-telemetry's console output) with a /metrics scrape:
-// the ..._duration_microseconds histogram count +1 per request, sum >= 50000.
-//
-// WHY: the defer runs when payloadHandler(...) is called, which is while the router is built.
-// Every route records one ~0ms observation at startup and nothing per request, so the
-// payload_handler latency metric has never measured a request: dashboards and latency alerts
-// built on it see a flat line however slow the API gets.
-func TestWantPayloadLatencyPerRequest(t *testing.T) {
-	t.Skip("want: payload_handler latency measures each request")
-	if emitter := os.Getenv(`METRICS_EMITTER`); emitter != `` && emitter != `console` {
-		t.Skipf("METRICS_EMITTER=%s: latency observations aren't on stdout", emitter)
-	}
+// WHY: the latency timer used to start when payloadHandler(...) was called, while the router was
+// built, so every route recorded one ~0ms observation at startup and nothing per request: the
+// latency metric never measured a request, and dashboards built on it saw a flat line however slow
+// the API got. Each request is now one observation, as long as the request took.
+func TestPayloadLatencyPerRequest(t *testing.T) {
+	telemetrytest.Start(t)
+	series := []string{`method`, `payloadHandler`}
 
 	h := newTestHeimdall(t, testSetup{handler: fakeChecker{delay: 50 * time.Millisecond}, healthCheck: true})
-	router := h.router() // build outside the capture: construction-time observations don't count
+	router := h.router() // built before counting: construction must record nothing
 
-	out := captureStdout(t, func() {
-		rec := httptest.NewRecorder()
-		router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, `/api/v1/cluster/`+testClusterID+`/health`, nil))
-		if rec.Code != http.StatusOK {
-			t.Errorf("health: status %d; body: %s", rec.Code, rec.Body)
-		}
-	})
+	count := telemetrytest.Value(t, `heimdall_method_duration_microseconds_count`, series...)
+	sum := telemetrytest.Value(t, `heimdall_method_duration_microseconds_sum`, series...)
 
-	got := observedLatencies(t, out, `payload_handler_latency`)
-	if len(got) != 1 || got[0] < 50 {
-		t.Errorf("payload_handler latency observations for one 50ms request = %v (ms), want exactly one >= 50", got)
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, `/api/v1/cluster/`+testClusterID+`/health`, nil))
+	if rec.Code != http.StatusOK {
+		t.Errorf("health: status %d; body: %s", rec.Code, rec.Body)
+	}
+
+	if got := telemetrytest.Value(t, `heimdall_method_duration_microseconds_count`, series...) - count; got != 1 {
+		t.Errorf("payloadHandler latency observations for one request: %v, want 1", got)
+	}
+	if got := telemetrytest.Value(t, `heimdall_method_duration_microseconds_sum`, series...) - sum; got < 50000 {
+		t.Errorf("payloadHandler latency for a 50ms request: %vµs, want >= 50000", got)
 	}
 }
 

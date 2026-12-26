@@ -52,7 +52,9 @@ select
     p.job_id,
     p.job_status_id,
     cm.command_id,
+    cm.command_name,
     cl.cluster_id,
+    cl.cluster_name,
     p.awol,
     p.routine_type_id,
     p.attempt_count

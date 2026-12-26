@@ -5,12 +5,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"log"
 	"net/http"
 	"strings"
 	"time"
-
-	"github.com/hladush/go-telemetry/pkg/telemetry"
 )
 
 const (
@@ -19,7 +16,8 @@ const (
 )
 
 var (
-	executeRequestMethod = telemetry.NewMethod("ranger_execute_request", "heimdall")
+	telemetryClientExecuteRequest      = telemetryPackage.Method(`clientExecuteRequest`)
+	telemetryClientExecuteBatchRequest = telemetryPackage.Method(`clientExecuteBatchRequest`)
 )
 
 //go:generate go run github.com/vektra/mockery/v2@v2.53.4 --name=Client --output=./mocks --outpkg=mocks
@@ -96,7 +94,6 @@ func (c *client) GetUsers() (map[string]*User, error) {
 
 	}
 
-	log.Printf("Number of Ranger Users pulled: %d\n", len(usersMap))
 	return usersMap, nil
 
 }
@@ -134,18 +131,17 @@ func (c *client) createRequest(method, endpoint string, reqBody interface{}) (*h
 }
 
 func (c *client) executeRequest(method string, endpoint string, v interface{}, reqBody interface{}) error {
-	executeRequestMethod.CountRequest()
-	defer executeRequestMethod.RecordLatency(time.Now())
+	defer telemetryClientExecuteRequest.Latency(time.Now())
 
 	req, err := c.createRequest(method, endpoint, reqBody)
 	if err != nil {
-		executeRequestMethod.CountError()
+		telemetryClientExecuteRequest.Error("create_request")
 		return err
 	}
 
 	resp, err := c.client.Do(req)
 	if err != nil {
-		executeRequestMethod.CountError()
+		telemetryClientExecuteRequest.Error("do")
 		return err
 	}
 	defer resp.Body.Close()
@@ -158,11 +154,11 @@ func (c *client) executeRequest(method string, endpoint string, v interface{}, r
 			return nil
 		}
 
-		executeRequestMethod.CountError()
+		telemetryClientExecuteRequest.Error("status")
 		return fmt.Errorf("request to %s failed with status %s\n%s", req.URL.String(), resp.Status, bodyString)
 	}
 
-	executeRequestMethod.CountSuccess()
+	telemetryClientExecuteRequest.Success()
 
 	vals, _ := io.ReadAll(resp.Body)
 	resp.Body = io.NopCloser(bytes.NewReader(vals))
@@ -175,10 +171,9 @@ func (c *client) executeRequest(method string, endpoint string, v interface{}, r
 
 // executeBatchRequest performs paginated API requests and returns all aggregated results
 func (c *client) executeBatchRequest(method string, endpoint string) ([]getResponse, error) {
-	executeRequestMethod.CountRequest("batch")
-	defer executeRequestMethod.RecordLatency(time.Now(), "batch")
+	defer telemetryClientExecuteBatchRequest.Latency(time.Now())
 
-	results := make([]getResponse, 500)
+	results := make([]getResponse, 0, 500)
 	pageSize := 500
 	startIndex := 0
 
@@ -189,13 +184,12 @@ func (c *client) executeBatchRequest(method string, endpoint string) ([]getRespo
 		// Marshall into generic get
 		getResponse := &getResponse{}
 		if err := c.executeRequest(method, batchEndpoint, getResponse, nil); err != nil {
+			telemetryClientExecuteBatchRequest.Error("execute_request")
 			return nil, err
 		}
 
 		// Add this batch's response to our results
 		results = append(results, *getResponse)
-
-		fmt.Printf("%v - Pulled batch with %d items...\n", time.Now().Format("2006-01-02 15:04:05"), getResponse.ResultSize)
 
 		if getResponse.ResultSize < int(pageSize) {
 			break
@@ -204,5 +198,8 @@ func (c *client) executeBatchRequest(method string, endpoint string) ([]getRespo
 		startIndex += pageSize
 	}
 
+	telemetryClientExecuteBatchRequest.Success()
+
 	return results, nil
+
 }

@@ -9,7 +9,7 @@ import (
 	"github.com/apache/arrow-go/v18/arrow/flight"
 	"github.com/apache/arrow-go/v18/arrow/flight/flightsql"
 	"github.com/apache/arrow-go/v18/arrow/memory"
-	"github.com/hladush/go-telemetry/pkg/telemetry"
+	"github.com/babourine/x/pkg/telemetry"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/credentials/insecure"
@@ -22,15 +22,15 @@ import (
 )
 
 const (
-	serviceName         = "starrocks"
 	authHeaderName      = "authorization"
 	closeSessionTimeout = 5 * time.Second
 )
 
 var (
-	handleMethod         = telemetry.NewMethod("handle", serviceName)
-	createExcMethod      = telemetry.NewMethod("createExc", serviceName)
-	collectResultsMethod = telemetry.NewMethod("collectResults", serviceName)
+	telemetryPackage                        = telemetry.NewPackage(`object/command/starrocks`)
+	telemetryCommandContextExecute          = telemetryPackage.Method(`commandContextExecute`)
+	telemetryCommandContextCreateJobContext = telemetryPackage.Method(`commandContextCreateJobContext`)
+	telemetryCollectResults                 = telemetryPackage.Method(`collectResults`)
 )
 
 type clusterContext struct {
@@ -55,25 +55,25 @@ func newCommandContext() *commandContext {
 // Execute implements the plugin.Handler interface
 func (cmd *commandContext) Execute(ctx context.Context, r *plugin.Runtime, j *job.Job, c *cluster.Cluster) error {
 
-	handleMethod.CountRequest()
-	defer handleMethod.RecordLatency(time.Now())
+	defer telemetryCommandContextExecute.Latency(time.Now())
 
 	jobContext, err := cmd.createJobContext(ctx, j, c)
 	if err != nil {
-		handleMethod.LogAndCountError(err, "create_job_context")
+		telemetryCommandContextExecute.Error("create_job_context")
 		return err
 	}
 	defer jobContext.close()
 
 	res, err := jobContext.execute(ctx)
 	if err != nil {
-		handleMethod.LogAndCountError(err, "execute")
+		telemetryCommandContextExecute.Error("execute")
 		return err
 	}
 	j.Result = res
 	j.Status = status.Succeeded
 
-	handleMethod.CountSuccess()
+	telemetryCommandContextExecute.Success()
+
 	return nil
 }
 
@@ -82,7 +82,7 @@ func (cmd *commandContext) createJobContext(ctx context.Context, j *job.Job, c *
 	clusterCtx := &clusterContext{}
 	if c.Context != nil {
 		if err := c.Context.Unmarshal(clusterCtx); err != nil {
-			createExcMethod.CountError("unmarshal_cluster_context")
+			telemetryCommandContextCreateJobContext.Error("unmarshal_cluster_context")
 			return nil, fmt.Errorf("failed to unmarshal cluster context: %v", err)
 		}
 	}
@@ -90,14 +90,14 @@ func (cmd *commandContext) createJobContext(ctx context.Context, j *job.Job, c *
 	jobCtx := &jobContext{}
 	if j.Context != nil {
 		if err := j.Context.Unmarshal(jobCtx); err != nil {
-			createExcMethod.CountError("unmarshal_job_context")
+			telemetryCommandContextCreateJobContext.Error("unmarshal_job_context")
 			return nil, fmt.Errorf("failed to unmarshal job context: %v", err)
 		}
 	}
 
 	client, token, err := connect(ctx, clusterCtx.Endpoint, clusterCtx.UseTLS, cmd.Username, cmd.Password)
 	if err != nil {
-		createExcMethod.CountError("open_connection")
+		telemetryCommandContextCreateJobContext.Error("open_connection")
 		return nil, err
 	}
 

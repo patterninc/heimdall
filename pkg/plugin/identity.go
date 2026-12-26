@@ -20,8 +20,9 @@ type Identifier interface {
 	//
 	// A request without credentials is not an error: return (Caller{}, nil) and heimdall treats it
 	// as anonymous (reads allowed, writes rejected). A proxy in front of heimdall may deliberately
-	// pass some paths without authenticating them, /metrics for example. Return an error only when
-	// credentials are present but can't be verified; heimdall then rejects the request with 401.
+	// pass some paths without authenticating them, a load balancer's health check for example.
+	// Return an error only when credentials are present but can't be verified; heimdall then rejects
+	// the request with 401.
 	Identify(r *http.Request) (Caller, error)
 }
 
