@@ -32,11 +32,18 @@ const (
 
 // fakeIdentity stands in for the identity plugin (normally a .so).
 type fakeIdentity struct {
-	user string
-	err  error
+	user   string
+	groups []string
+	err    error
 }
 
-func (a fakeIdentity) GetUser(*http.Request) (string, error) { return a.user, a.err }
+func (a fakeIdentity) Identify(*http.Request) (plugin.Caller, error) {
+	caller := plugin.Caller{User: a.user}
+	if a.groups != nil {
+		caller.Groups = *set.New(a.groups)
+	}
+	return caller, a.err
+}
 
 // fakeHandler is a command plugin with no health check support.
 type fakeHandler struct{}

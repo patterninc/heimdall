@@ -93,7 +93,7 @@ func wantStatus(t *testing.T, ctx context.Context, h *Heimdall, k catalogKind, i
 func TestStartupKeepsDBStatus(t *testing.T) {
 	for _, k := range catalogKinds {
 		t.Run(k.name, func(t *testing.T) {
-			ctx := context.Background()
+			ctx := asCaller(`operator`)
 			h := newDAL(t)
 			id := uniqueID(k.name[:2])
 
@@ -117,7 +117,7 @@ func TestStartupKeepsDBStatus(t *testing.T) {
 func TestRemovedFromConfigMarkedDeleted(t *testing.T) {
 	for _, k := range catalogKinds {
 		t.Run(k.name, func(t *testing.T) {
-			ctx := context.Background()
+			ctx := asCaller(`operator`)
 			h := newDAL(t)
 			id := uniqueID(k.name[:2])
 

@@ -44,6 +44,7 @@ var (
 	ErrJobCancelFailed            = fmt.Errorf(`job is already in a final state`)
 	ErrFileNotFound               = fmt.Errorf(`unknown file`)
 	ErrCallerNotAllowed           = fmt.Errorf(`caller is not allowed to run this command`)
+	ErrNotJobOwner                = fmt.Errorf(`only the job's owner or an admin can cancel it`)
 	ErrResultNotReady             = fmt.Errorf(`result is not available until the job has succeeded`)
 	ErrJobNotResumable            = fmt.Errorf(`awol: job is stale, marking failed`)
 	runJobMethod                  = telemetry.NewMethod("runJob", "heimdall")
@@ -318,18 +319,27 @@ func writeFileStreamed(name string, write func(io.Writer) error) error {
 
 }
 
+// cancelJob cancels a job for its owner or an admin. The owner check runs before the cancel: a
+// job's owner never changes, so there's no race between the two.
 func (h *Heimdall) cancelJob(ctx context.Context, req *jobRequest) (any, error) {
 
-	canceled, err := h.Store.Jobs.Cancel(ctx, req.ID, req.User)
+	current, err := h.Store.Jobs.GetStatus(ctx, req.ID)
+	if err != nil {
+		return nil, unknownJob(err)
+	}
+
+	caller := getCaller(ctx)
+	if !h.ownerOrAdmin(current.User, caller) {
+		return nil, ErrNotJobOwner
+	}
+
+	canceled, err := h.Store.Jobs.Cancel(ctx, req.ID, caller.User)
 	if err != nil {
 		return nil, err
 	}
 
 	if !canceled {
-		// nothing to cancel: an unknown job is a 404, a finished one a 409
-		if _, err := h.getJobStatus(ctx, req); err != nil {
-			return nil, err
-		}
+		// nothing left to cancel: the job has finished
 		return nil, ErrJobCancelFailed
 	}
 
@@ -337,6 +347,11 @@ func (h *Heimdall) cancelJob(ctx context.Context, req *jobRequest) (any, error) 
 		Status: jobStatus.Canceling,
 	}, nil
 
+}
+
+// ownerOrAdmin reports whether caller may act on a job owned by owner: its owner, or an admin.
+func (h *Heimdall) ownerOrAdmin(owner string, caller plugin.Caller) bool {
+	return owner == caller.User || h.Admins.has(caller)
 }
 
 func (h *Heimdall) getJobFile(w http.ResponseWriter, r *http.Request) {
@@ -368,8 +383,8 @@ func (h *Heimdall) getJobFile(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if filename == resultFile {
-		// only allow same user to access the job result file
-		if j.User != getUsername(r) {
+		// the job's owner or an admin, as for cancel
+		if !h.ownerOrAdmin(j.User, getCaller(r.Context())) {
 			writeAPIError(w, ErrCallerNotAllowed, nil)
 			return
 		}

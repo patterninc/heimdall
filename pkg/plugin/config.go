@@ -14,7 +14,7 @@ var ErrPluginRequired = errors.New(`plugin is required`)
 //	identity:
 //	  plugin: header          # or identity.header
 //	  context:
-//	    header: X-Heimdall-User
+//	    user_header: X-Heimdall-User
 //
 // Each kind's section type, such as Identity, embeds it. Printing it redacts sensitive context values.
 type Config struct {

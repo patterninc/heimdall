@@ -19,7 +19,12 @@ const (
 	baseURLEnvVar = `HEIMDALL_E2E_BASE_URL`
 	apiPrefix     = `/api/v1`
 	userHeader    = `X-Heimdall-User`
+	groupsHeader  = `X-Heimdall-Groups`
 	testUser      = `e2e@heimdall`
+
+	// admins from configs/local.yaml
+	adminUser  = `admin@heimdall`
+	adminGroup = `heimdall-admins`
 
 	// ids from configs/local.yaml, loaded into the database at startup
 	pingCommandID      = `ping-0.0.1`
@@ -55,10 +60,11 @@ var terminalStatuses = map[string]bool{
 	`CANCELED`:  true,
 }
 
-// client calls the API as a given user; an empty user sends no caller header.
+// client calls the API as a given user, in the given groups; an empty user sends no caller header.
 type client struct {
 	baseURL string
 	user    string
+	groups  string // comma-separated; empty sends no groups header
 	http    *http.Client
 }
 
@@ -110,10 +116,17 @@ func newClient(t *testing.T) *client {
 	}
 }
 
-// as returns a copy of c that calls the API as user ("" for no caller header).
+// as returns a copy of c that calls the API as user ("" for no caller header), in no groups.
 func (c *client) as(user string) *client {
 	cp := *c
-	cp.user = user
+	cp.user, cp.groups = user, ``
+	return &cp
+}
+
+// inGroups returns a copy of c whose caller is in the given groups.
+func (c *client) inGroups(groups ...string) *client {
+	cp := *c
+	cp.groups = strings.Join(groups, `,`)
 	return &cp
 }
 
@@ -139,6 +152,9 @@ func (c *client) do(t *testing.T, method, path string, body any) (int, []byte) {
 	}
 	if c.user != `` {
 		req.Header.Set(userHeader, c.user)
+	}
+	if c.groups != `` {
+		req.Header.Set(groupsHeader, c.groups)
 	}
 
 	resp, err := c.http.Do(req)

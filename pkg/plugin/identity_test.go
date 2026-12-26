@@ -16,7 +16,7 @@ type fixed struct {
 	User string `yaml:"user"`
 }
 
-func (f *fixed) GetUser(*http.Request) (string, error) { return f.User, nil }
+func (f *fixed) Identify(*http.Request) (Caller, error) { return Caller{User: f.User}, nil }
 
 var fixedPlugin = IdentityPlugin(`fixed`, func() *fixed { return &fixed{} })
 
@@ -34,9 +34,9 @@ func TestIdentityBuildsFromYAML(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	got, err := cfg.Identity.GetUser(httptest.NewRequest(`GET`, `/`, nil))
-	if err != nil || got != `alice` {
-		t.Errorf("GetUser = %q, %v; want alice, nil", got, err)
+	got, err := cfg.Identity.Identify(httptest.NewRequest(`GET`, `/`, nil))
+	if err != nil || got.User != `alice` {
+		t.Errorf("Identify = %+v, %v; want alice, nil", got, err)
 	}
 
 }

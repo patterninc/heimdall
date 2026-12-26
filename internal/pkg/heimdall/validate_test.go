@@ -254,7 +254,7 @@ func TestValidateIdentity(t *testing.T) {
 		{`full ID`, "identity:\n  plugin: identity.header\n", ``},
 		{`unknown plugin`, "identity:\n  plugin: nope\n", `identity: unknown identity plugin "nope"; available: header`},
 		{`plugin of another kind`, "identity:\n  plugin: command.ping\n", `identity: plugin command.ping has kind command, want identity`},
-		{`no plugin`, "identity:\n  context:\n    header: X-Heimdall-User\n", `identity: plugin is required`},
+		{`no plugin`, "identity:\n  context:\n    user_header: X-Heimdall-User\n", `identity: plugin is required`},
 		{`old auth section`, "auth:\n  plugin: ./header.so\n", `field auth not found`},
 		{`misspelled setting`, "identity:\n  plugin: header\n  context:\n    haeder: X-Heimdall-User\n", `field haeder not found`},
 	}
