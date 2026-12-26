@@ -257,7 +257,7 @@ admins:
 
 API paths must use the default percent-encoding. A path encoded where it needn't be (`/api/v1/%63ommand/...`) gets 400, so it can't slip past a proxy rule written for the plain path.
 
-Command, cluster, and job `context` keys `password`, `private_key`, and `token` are redacted in API responses. Extra names can be added via `sensitive_context_keys`.
+Command, cluster, and job `context` keys `password`, `private_key`, `secret` and `token`, and any key ending in `_password`, `_token`, `_secret` or `_key` (`db_password`, `api_key`), are redacted in API responses and `heimdall print`, in any case. Extra names can be added via `sensitive_context_keys`.
 
 ---
 

@@ -141,33 +141,21 @@ func TestNewIsUnredactedDeepCopy(t *testing.T) {
 
 func TestAddSensitiveKeys(t *testing.T) {
 	// the registry is global and can't be reset, so use names no other test uses
-	AddSensitiveKeys([]string{`  ctxtest_Api_Secret `, ``, `   `})
+	AddSensitiveKeys([]string{`  ctxtest_Api_Secretname `, ``, `   `})
 
-	got := marshal(t, Context{`ctxtest_api_secret`: `s`, `CTXTEST_API_SECRET`: `s`})
-	want := map[string]any{`ctxtest_api_secret`: redactedValue, `CTXTEST_API_SECRET`: redactedValue}
+	got := marshal(t, Context{`ctxtest_api_secretname`: `s`, `CTXTEST_API_SECRETNAME`: `s`})
+	want := map[string]any{`ctxtest_api_secretname`: redactedValue, `CTXTEST_API_SECRETNAME`: redactedValue}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("after AddSensitiveKeys, MarshalJSON = %#v, want %#v", got, want)
 	}
-	if _, found := sensitiveKeys[``]; found {
+	if _, found := (*sensitiveKeys.Load())[``]; found {
 		t.Errorf("AddSensitiveKeys registered a blank key")
 	}
 }
 
-// WHAT: the sensitive-keys registry is safe to read while it's being extended. Either freeze it
-// after startup (build the set during startup, hand it to the API layer) or swap it
-// copy-on-write:
-//
-//	var sensitiveKeys atomic.Pointer[map[string]struct{}]
-//	func AddSensitiveKeys(keys []string) { /* copy current map, add keys, Store the copy */ }
-//	func isSensitiveKey(key string) bool { _, ok := (*sensitiveKeys.Load())[strings.ToLower(key)]; return ok }
-//
-// WHY: AddSensitiveKeys writes a plain package map that every API response reads. Low severity
-// today: it's only called from Heimdall.Init, before the server starts. It becomes a real data
-// race (and a crash: "concurrent map read and map write") as soon as config can be reloaded,
-// or when two Heimdall instances share a process, as tests do.
-func TestWantSensitiveKeysConcurrentSafe(t *testing.T) {
-	t.Skip("want: sensitive-keys registry safe for concurrent use")
-
+// Keys can be added while responses are being marshalled: config reload, or two Heimdall instances in
+// one process, as tests have. Run under -race (make go-test does).
+func TestSensitiveKeysConcurrentSafe(t *testing.T) {
 	var wg sync.WaitGroup
 	start := make(chan struct{})
 	for i := range 50 {
@@ -189,43 +177,35 @@ func TestWantSensitiveKeysConcurrentSafe(t *testing.T) {
 	wg.Wait()
 }
 
-// WHAT: redaction also covers common secret names without per-deployment config: `secret` joins
-// the defaults, and keys ending in a sensitive suffix match too:
-//
-//	var sensitiveSuffixes = []string{`_password`, `_token`, `_secret`, `_key`}
-//	func isSensitiveKey(key string) bool {
-//		key = strings.ToLower(key)
-//		if _, ok := sensitiveKeys[key]; ok { return true }
-//		for _, s := range sensitiveSuffixes { if strings.HasSuffix(key, s) { return true } }
-//		return false
-//	}
-//
-// WHY: only exact names are redacted today, so `secret`, `api_key`, `client_secret` and
-// `aws_secret_access_key` in a command or cluster context come back in plain text from
-// GET /command/{id} and /cluster/{id}, unless every deployment remembers to list them in
-// sensitive_context_keys. A secure default beats a config checklist.
-func TestWantRedactsCommonSecretNames(t *testing.T) {
-	t.Skip("want: redaction covers secret and *_password/_token/_secret/_key")
-
-	in := Context{`secret`: `s`, `api_key`: `k`, `client_secret`: `s`, `aws_secret_access_key`: `k`, `db_password`: `p`, `github_token`: `t`}
-	got := marshal(t, in).(map[string]any)
-	for key := range in {
-		if got[key] != redactedValue {
-			t.Errorf("%s = %v, want %s", key, got[key], redactedValue)
-		}
+// Common secret names are redacted without sensitive_context_keys: `secret` itself, and any key
+// ending in _password, _token, _secret or _key, in any case. Keys that only contain those words stay.
+func TestRedactsCommonSecretNames(t *testing.T) {
+	in := Context{
+		`secret`: `s`, `api_key`: `k`, `client_secret`: `s`, `aws_secret_access_key`: `k`,
+		`db_password`: `p`, `github_token`: `t`, `API_KEY`: `k`, `Client_Secret`: `s`,
+		`host`: `h`, `keys`: `v`, `monkey`: `v`, `tokens`: `v`, `secret_name`: `v`, `key`: `v`,
+	}
+	want := map[string]any{
+		`secret`: redactedValue, `api_key`: redactedValue, `client_secret`: redactedValue,
+		`aws_secret_access_key`: redactedValue, `db_password`: redactedValue, `github_token`: redactedValue,
+		`API_KEY`: redactedValue, `Client_Secret`: redactedValue,
+		`host`: `h`, `keys`: `v`, `monkey`: `v`, `tokens`: `v`, `secret_name`: `v`, `key`: `v`,
+	}
+	if got := marshal(t, in); !reflect.DeepEqual(got, want) {
+		t.Errorf("MarshalJSON = %#v, want %#v", got, want)
 	}
 }
 
 // YAML output (heimdall print) redacts with the same rules as the JSON API: built-in keys, at any
 // depth, and keys registered through AddSensitiveKeys.
 func TestMarshalYAMLRedacts(t *testing.T) {
-	AddSensitiveKeys([]string{`ctxtest_yaml_secret`})
+	AddSensitiveKeys([]string{`ctxtest_yaml_secretname`})
 	c := Context{
-		`host`:                `db.local`,
-		`password`:            `pw-top`,
-		`nested`:              map[string]any{`token`: `tok-nested`, `port`: 5432},
-		`list`:                []any{map[string]any{`private_key`: `key-in-list`}},
-		`ctxtest_yaml_secret`: `custom-value`,
+		`host`:                    `db.local`,
+		`password`:                `pw-top`,
+		`nested`:                  map[string]any{`token`: `tok-nested`, `port`: 5432},
+		`list`:                    []any{map[string]any{`private_key`: `key-in-list`}},
+		`ctxtest_yaml_secretname`: `custom-value`,
 	}
 	out, err := yaml.Marshal(c)
 	if err != nil {
