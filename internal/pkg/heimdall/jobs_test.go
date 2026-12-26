@@ -13,7 +13,6 @@ import (
 	"testing"
 
 	"github.com/babourine/x/pkg/set"
-	"github.com/gorilla/mux"
 
 	heimdallContext "github.com/patterninc/heimdall/pkg/context"
 	"github.com/patterninc/heimdall/pkg/object"
@@ -257,7 +256,8 @@ func TestGetJobResult(t *testing.T) {
 			}
 
 			r := httptest.NewRequest(http.MethodGet, `/api/v1/job/j1/result`, nil)
-			r = mux.SetURLVars(r, map[string]string{`id`: `j1`, `file`: resultFile})
+			r.SetPathValue(`id`, `j1`)
+			r.SetPathValue(`file`, resultFile)
 			r = r.WithContext(context.WithValue(r.Context(), callerKey, tt.caller))
 			w := httptest.NewRecorder()
 			h.getJobFile(w, r)

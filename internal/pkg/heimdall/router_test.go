@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"github.com/babourine/x/pkg/set"
-	"github.com/gorilla/mux"
 
 	"github.com/patterninc/heimdall/pkg/object/cluster"
 	"github.com/patterninc/heimdall/pkg/object/command"
@@ -292,7 +291,7 @@ func TestClusterHealth(t *testing.T) {
 // TestRouteTable pins which route every API request resolves to, without calling handlers (so no
 // database is needed). It covers each route plus the web UI's calls (web/src/app/api).
 func TestRouteTable(t *testing.T) {
-	router := newTestHeimdall(t, testSetup{}).router()
+	api := newTestHeimdall(t, testSetup{}).apiMux()
 
 	for _, tt := range []struct{ method, path, route string }{
 		{http.MethodGet, `/api/v1/job/statuses`, `/api/v1/job/statuses`},
@@ -319,12 +318,9 @@ func TestRouteTable(t *testing.T) {
 		{http.MethodGet, `/api/v1/clusters`, `/api/v1/clusters`},
 	} {
 		t.Run(tt.method+` `+tt.path, func(t *testing.T) {
-			var match mux.RouteMatch
-			if !router.Match(httptest.NewRequest(tt.method, tt.path, nil), &match) || match.MatchErr != nil {
-				t.Fatalf("no route (match error: %v)", match.MatchErr)
-			}
-			if got, err := match.Route.GetPathTemplate(); err != nil || got != tt.route {
-				t.Errorf("route = %q (err %v), want %q", got, err, tt.route)
+			_, pattern := api.Handler(httptest.NewRequest(tt.method, tt.path, nil))
+			if want := tt.method + ` ` + tt.route; pattern != want {
+				t.Errorf("route = %q, want %q", pattern, want)
 			}
 		})
 	}
@@ -343,8 +339,8 @@ func TestRoutingErrors(t *testing.T) {
 		{http.MethodGet, `/api/v1/clusters/`, http.StatusNotFound},
 		{http.MethodGet, `/api/v1/job/j1/stdout/extra`, http.StatusNotFound},
 		{http.MethodPut, `/api/v1/command/c1/anything`, http.StatusNotFound},
-		{http.MethodPost, `/api/v1/jobs`, http.StatusNotFound}, // wrong method: 404, see router()
-		{http.MethodDelete, `/api/v1/job/j1`, http.StatusNotFound},
+		{http.MethodPost, `/api/v1/jobs`, http.StatusMethodNotAllowed},
+		{http.MethodDelete, `/api/v1/job/j1`, http.StatusMethodNotAllowed},
 		{http.MethodGet, `/api/v1/job/some-id/passwd`, 0}, // file not in the stdout/stderr/result allowlist
 	} {
 		t.Run(tt.method+` `+tt.path, func(t *testing.T) {
@@ -361,29 +357,20 @@ func TestRoutingErrors(t *testing.T) {
 	}
 }
 
-// WHAT: a known API path called with the wrong method returns 405 with an Allow header. Replace
-// gorilla/mux with the standard library's ServeMux, which has method patterns
-// since Go 1.22 and answers 405 + Allow itself:
-//
-//	api := http.NewServeMux()
-//	api.HandleFunc("GET /api/v1/jobs", payloadHandler(h.getJobs))
-//	api.HandleFunc("POST /api/v1/job", payloadHandler(h.submitJob))
-//	api.HandleFunc("GET /api/v1/job/{id}", payloadHandler(h.getJob)) // r.PathValue("id") replaces mux.Vars
-//	// wrap api so its plain-text 404/405 bodies become JSON API errors
-//
-// WHY: 405 + Allow is the HTTP convention (RFC 9110 15.5.6): it tells a client the path is right and
-// which methods it takes, where 404 sends them hunting for a typo in the path. Fix 4 had to settle
-// for 404 because gorilla/mux 1.8.1 subrouters drop the method mismatch (each later route's
-// inherited /api/v1 matcher clears it). The move also removes a dependency.
-func TestWantWrongMethodReturns405(t *testing.T) {
-	t.Skip("want: wrong method on a known API path returns 405 with Allow")
-
+// A known API path called with the wrong method returns 405 with an Allow header (RFC 9110 15.5.6):
+// it tells a client the path is right and which methods it takes, where 404 sent them hunting for
+// a typo. gorilla/mux 1.8.1 subrouters dropped the method mismatch, so this used to be 404. ServeMux
+// serves HEAD for every GET route, so Allow lists it too.
+func TestWrongMethodReturns405(t *testing.T) {
 	h := newTestHeimdall(t, testSetup{identity: fakeIdentity{user: testUser}})
 	for _, tt := range []struct{ method, path, allow string }{
-		{http.MethodPost, `/api/v1/jobs`, http.MethodGet},
+		{http.MethodPost, `/api/v1/jobs`, `GET, HEAD`},
+		{http.MethodDelete, `/api/v1/command/` + testCommandID + `/status`, `GET, HEAD, PUT`},
+		{http.MethodPost, `/api/v1/job/j1`, `GET, HEAD`},
+		{http.MethodPut, `/api/v1/job`, `POST`},
 		// the definition endpoints are gone: commands and clusters are defined in config
-		{http.MethodPut, `/api/v1/command/` + testCommandID, http.MethodGet},
-		{http.MethodPut, `/api/v1/cluster/` + testClusterID, http.MethodGet},
+		{http.MethodPut, `/api/v1/command/` + testCommandID, `GET, HEAD`},
+		{http.MethodPut, `/api/v1/cluster/` + testClusterID, `GET, HEAD`},
 	} {
 		rec := serve(t, h, tt.method, tt.path, ``)
 		if rec.Code != http.StatusMethodNotAllowed {
@@ -584,8 +571,7 @@ func TestUnroutableJobReturns400(t *testing.T) {
 // PUT /command/{id} and PUT /cluster/{id} are gone. A command registered through the API used to
 // be listed but could never run (routing reads the config, and no plugin handler is built for it),
 // and a restart overwrote any API change to a config-defined one. PUT .../status stays: status is
-// runtime state the database owns. Like any wrong method today, they get 404; see
-// TestWantWrongMethodReturns405.
+// runtime state the database owns. The paths still have GET routes, so a PUT gets 405.
 func TestCatalogDefinitionsAreConfigOnly(t *testing.T) {
 	h := newTestHeimdall(t, testSetup{identity: fakeIdentity{user: testUser}})
 
@@ -593,8 +579,36 @@ func TestCatalogDefinitionsAreConfigOnly(t *testing.T) {
 	for _, path := range []string{`/api/v1/command/` + testCommandID, `/api/v1/cluster/` + testClusterID} {
 		t.Run(path, func(t *testing.T) {
 			rec := serve(t, h, http.MethodPut, path, body)
-			if rec.Code != http.StatusNotFound {
-				t.Errorf("status %d, want 404; body: %s", rec.Code, rec.Body)
+			if rec.Code != http.StatusMethodNotAllowed {
+				t.Errorf("status %d, want 405; body: %s", rec.Code, rec.Body)
+			}
+			apiError(t, rec)
+		})
+	}
+}
+
+// An API path must use the default percent-encoding. ServeMux matches the decoded path, so
+// PUT /api/v1/%63ommand/x/status reached the status handler while a proxy rule written for
+// /api/v1/command/*/status never saw it. Paths that need encoding (a space in an id) still work.
+func TestOverEncodedAPIPathRefused(t *testing.T) {
+	h := newTestHeimdall(t, testSetup{identity: fakeIdentity{user: testUser}})
+
+	for _, tt := range []struct {
+		method, path string
+		want         int
+	}{
+		{http.MethodPut, `/api/v1/%63ommand/` + testCommandID + `/status`, http.StatusBadRequest},
+		{http.MethodGet, `/api/v1/%63lusters`, http.StatusBadRequest},
+		{http.MethodGet, `/%61pi/v1/clusters`, http.StatusBadRequest},
+		{http.MethodGet, `/api/v1/cluster/a%2Fb`, http.StatusBadRequest},
+		{http.MethodGet, `/api/v1/cluster/` + testClusterID + `%2Fhealth`, http.StatusBadRequest},
+		// needed encoding: the default form, served as usual
+		{http.MethodGet, `/api/v1/cluster/no%20such/health`, http.StatusNotFound},
+	} {
+		t.Run(tt.method+` `+tt.path, func(t *testing.T) {
+			rec := serve(t, h, tt.method, tt.path, `{"status":"inactive"}`)
+			if rec.Code != tt.want {
+				t.Errorf("status %d, want %d; body: %s", rec.Code, tt.want, rec.Body)
 			}
 			apiError(t, rec)
 		})

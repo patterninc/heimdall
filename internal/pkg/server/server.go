@@ -6,8 +6,6 @@ import (
 	"fmt"
 	"net/http"
 	"time"
-
-	"github.com/gorilla/mux"
 )
 
 type Server struct {
@@ -20,7 +18,7 @@ type Server struct {
 }
 
 // Start serves until ctx is done, then waits up to shutdownTimeout for in-flight requests.
-func (s *Server) Start(ctx context.Context, router *mux.Router, shutdownTimeout time.Duration) error {
+func (s *Server) Start(ctx context.Context, handler http.Handler, shutdownTimeout time.Duration) error {
 
 	// configure server
 	server := &http.Server{
@@ -29,7 +27,7 @@ func (s *Server) Start(ctx context.Context, router *mux.Router, shutdownTimeout 
 		WriteTimeout:      time.Duration(s.WriteTimeout) * time.Second,
 		IdleTimeout:       time.Duration(s.IdleTimeout) * time.Second,
 		ReadHeaderTimeout: time.Duration(s.ReadHeaderTimeout) * time.Second,
-		Handler:           router,
+		Handler:           handler,
 	}
 
 	shutdown := make(chan error, 1)
