@@ -45,3 +45,8 @@ func (d *dummyRowsStruct) Close() error {
 func (d *dummyRowsStruct) Err() error {
 	return nil
 }
+
+// HasData implements driver.Rows: Exec returns no rows.
+func (d *dummyRowsStruct) HasData() bool {
+	return false
+}

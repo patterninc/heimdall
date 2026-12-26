@@ -36,8 +36,9 @@ GO            ?= go
 PKG           ?= ./...
 GO_TEST_FLAGS ?= -race
 
-# Pinned lint tool version (run via `go run`, so nothing is added to go.mod)
+# Pinned tool versions (run via `go run`, so nothing is added to go.mod)
 STATICCHECK_VERSION ?= 2026.2.2
+GOVULNCHECK_VERSION ?= v1.11.0
 # ANTLR-generated parser (regenerated from the grammar, never edited by hand)
 GENERATED_PKG := internal/pkg/sql/parser/trino/grammar
 # Excluded from the coverage summary and ratchet: generated code, and test-only code under test/
@@ -71,7 +72,7 @@ WEB_MAKE    := $(MAKE) --no-print-directory -C $(WEB_DIR)
 # ==============================================================================
 ##@ Whole project
 # ==============================================================================
-.PHONY: all build test cover fmt tidy clean help
+.PHONY: all build test cover fmt tidy lint vuln check clean help
 
 all: ## tidy + fmt (Go), then build everything
 	@$(MAKE) --no-print-directory go-tidy go-fmt
@@ -87,6 +88,12 @@ fmt: go-fmt ## Format Go sources
 
 tidy: go-tidy ## go mod tidy
 
+lint: go-lint web-lint ## Run Go and web linters
+
+vuln: go-vuln ## Check Go dependencies for known vulnerabilities
+
+check: go-fmt-check go-tidy-check go-vet lint vuln build cover go-cover-check ## Every CI check plus vuln; must pass
+
 clean: ## Remove dist/
 	rm -rf $(DIST_DIR)
 
@@ -100,7 +107,7 @@ help: ## Show this help
 ##@ Go
 # ==============================================================================
 .PHONY: go-all go-build go-exe go-plugins go-test go-cover go-fmt go-tidy go-vet go-clean FORCE \
-	go-lint go-fmt-check go-tidy-check go-cover-summary go-cover-check go-cover-baseline
+	go-lint go-vuln go-fmt-check go-tidy-check go-cover-summary go-cover-check go-cover-baseline
 
 go-all: ## Clean, tidy, fmt, build, then test with coverage (Go only)
 	@$(MAKE) --no-print-directory go-clean
@@ -152,6 +159,9 @@ go-vet: ## go vet (generated parser: every check except "unreachable")
 
 go-lint: ## staticcheck (pinned via STATICCHECK_VERSION; skips the generated parser)
 	$(GO) run honnef.co/go/tools/cmd/staticcheck@$(STATICCHECK_VERSION) $$($(GO) list ./... | grep -v '/$(GENERATED_PKG)$$')
+
+go-vuln: ## govulncheck (pinned via GOVULNCHECK_VERSION; needs vuln.go.dev)
+	$(GO) run golang.org/x/vuln/cmd/govulncheck@$(GOVULNCHECK_VERSION) ./...
 
 go-fmt-check: ## Fail if any Go file is not gofmt-formatted
 	@out="$$(gofmt -l $$(git ls-files '*.go'))"; \
