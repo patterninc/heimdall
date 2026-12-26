@@ -5,6 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"testing"
@@ -210,6 +213,64 @@ func statusOf(err error) int {
 		return 0
 	}
 	return statusForError(err)
+}
+
+// TestGetJobResult: a job's owner or an admin can read its result, the same rule as cancel; anyone
+// else gets a 403, before the job's status is checked. A job that didn't succeed has no result: a
+// 404 for the owner and admins alike.
+func TestGetJobResult(t *testing.T) {
+
+	admins := &Admins{Users: *set.New([]string{`root`}), Groups: *set.New([]string{`ops`})}
+	const result = `{"columns":[],"data":[]}`
+
+	tests := []struct {
+		name       string
+		noAdmins   bool // no admins section: every identified caller is an admin
+		caller     plugin.Caller
+		status     jobStatus.Status
+		wantStatus int
+	}{
+		{name: `owner`, caller: plugin.Caller{User: `carol`}, status: jobStatus.Succeeded, wantStatus: http.StatusOK},
+		{name: `admin by user`, caller: plugin.Caller{User: `root`}, status: jobStatus.Succeeded, wantStatus: http.StatusOK},
+		{name: `admin by group`, caller: plugin.Caller{User: `dave`, Groups: *set.New([]string{`ops`})}, status: jobStatus.Succeeded, wantStatus: http.StatusOK},
+		{name: `another user`, caller: plugin.Caller{User: `mallory`}, status: jobStatus.Succeeded, wantStatus: http.StatusForbidden},
+		{name: `another user in another group`, caller: plugin.Caller{User: `mallory`, Groups: *set.New([]string{`data`})}, status: jobStatus.Succeeded, wantStatus: http.StatusForbidden},
+		{name: `owner, job failed`, caller: plugin.Caller{User: `carol`}, status: jobStatus.Failed, wantStatus: http.StatusNotFound},
+		{name: `admin, job failed`, caller: plugin.Caller{User: `root`}, status: jobStatus.Failed, wantStatus: http.StatusNotFound},
+		{name: `another user, job failed`, caller: plugin.Caller{User: `mallory`}, status: jobStatus.Failed, wantStatus: http.StatusForbidden},
+		{name: `no admins section: another user`, noAdmins: true, caller: plugin.Caller{User: `mallory`}, status: jobStatus.Succeeded, wantStatus: http.StatusOK},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			h, jobs := newFakeJobs()
+			if !tt.noAdmins {
+				h.Admins = admins
+			}
+			jobs.item = &job.Job{User: `carol`, Status: tt.status}
+			h.ResultDirectory = t.TempDir()
+			if err := os.MkdirAll(filepath.Join(h.ResultDirectory, `j1`), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(h.ResultDirectory, `j1`, resultFilename), []byte(result), 0o600); err != nil {
+				t.Fatal(err)
+			}
+
+			r := httptest.NewRequest(http.MethodGet, `/api/v1/job/j1/result`, nil)
+			r.SetPathValue(`id`, `j1`)
+			r.SetPathValue(`file`, resultFile)
+			r = r.WithContext(context.WithValue(r.Context(), callerKey, tt.caller))
+			w := httptest.NewRecorder()
+			h.getJobFile(w, r)
+
+			if w.Code != tt.wantStatus {
+				t.Fatalf("got status %d (%s), want %d", w.Code, w.Body, tt.wantStatus)
+			}
+			if tt.wantStatus == http.StatusOK && w.Body.String() != result {
+				t.Errorf("got body %q, want %q", w.Body, result)
+			}
+		})
+	}
+
 }
 
 // TestGetJobs turns the query string into the store's query and the page into a resultset. A

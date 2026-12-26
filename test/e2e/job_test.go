@@ -48,6 +48,10 @@ func TestAsyncJobLifecycle(t *testing.T) {
 		c.getWithRetry(t, `/job/`+submitted.ID+`/result`)
 	})
 
+	t.Run(`result for an admin`, func(t *testing.T) {
+		c.as(adminUser).mustDo(t, http.MethodGet, `/job/`+submitted.ID+`/result`, nil, http.StatusOK)
+	})
+
 	t.Run(`result for another user`, func(t *testing.T) {
 		c.as(`someone-else@heimdall`).mustDo(t, http.MethodGet, `/job/`+submitted.ID+`/result`, nil, http.StatusForbidden)
 	})

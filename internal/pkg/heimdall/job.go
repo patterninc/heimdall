@@ -366,7 +366,7 @@ func (h *Heimdall) cancelJob(ctx context.Context, req *jobRequest) (any, error) 
 	}
 
 	caller := getCaller(ctx)
-	if current.User != caller.User && !h.Admins.has(caller) {
+	if !h.ownerOrAdmin(current.User, caller) {
 		return nil, ErrNotJobOwner
 	}
 
@@ -384,6 +384,11 @@ func (h *Heimdall) cancelJob(ctx context.Context, req *jobRequest) (any, error) 
 		Status: jobStatus.Canceling,
 	}, nil
 
+}
+
+// ownerOrAdmin reports whether caller may act on a job owned by owner: its owner, or an admin.
+func (h *Heimdall) ownerOrAdmin(owner string, caller plugin.Caller) bool {
+	return owner == caller.User || h.Admins.has(caller)
 }
 
 func (h *Heimdall) getJobFile(w http.ResponseWriter, r *http.Request) {
@@ -415,8 +420,8 @@ func (h *Heimdall) getJobFile(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if filename == resultFile {
-		// only allow same user to access the job result file
-		if j.User != getUsername(r) {
+		// the job's owner or an admin, as for cancel
+		if !h.ownerOrAdmin(j.User, getCaller(r.Context())) {
 			writeAPIError(w, ErrCallerNotAllowed, nil)
 			return
 		}
