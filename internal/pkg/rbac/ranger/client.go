@@ -3,21 +3,32 @@ package ranger
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"strings"
 	"time"
+
+	"github.com/babourine/x/pkg/telemetry"
 )
 
 const (
 	getUsersEndpoint           = `/service/xusers/users`
 	getServicePoliciesEndpoint = `/service/public/v2/api/service/%s/policy`
+
+	// requestTimeout bounds every call to Ranger: a hung server must not block the sync, or startup
+	requestTimeout = 30 * time.Second
+	pageSize       = 500
 )
 
+// errInvalidInput: Ranger answered INVALID_INPUT_DATA, which heimdall reads as "nothing there"
+var errInvalidInput = errors.New(`ranger answered INVALID_INPUT_DATA`)
+
 var (
-	telemetryClientExecuteRequest      = telemetryPackage.Method(`clientExecuteRequest`)
-	telemetryClientExecuteBatchRequest = telemetryPackage.Method(`clientExecuteBatchRequest`)
+	// per rbac service, so with several Ranger rbacs on-call can tell which one is failing
+	telemetryClientExecuteRequest      = telemetryPackage.Method(`clientExecuteRequest`, telemetry.WithName(`ranger_request`), telemetry.WithLabels([]string{`service`}))
+	telemetryClientExecuteBatchRequest = telemetryPackage.Method(`clientExecuteBatchRequest`, telemetry.WithName(`ranger_batch_request`), telemetry.WithLabels([]string{`service`}))
 )
 
 //go:generate go run github.com/vektra/mockery/v2@v2.53.4 --name=Client --output=./mocks --outpkg=mocks
@@ -49,6 +60,7 @@ type getResponse struct {
 	PageSize     int             `json:"pageSize"`
 	StartIndex   int             `json:"startIndex"`
 	ResultSize   int             `json:"resultSize"`
+	TotalCount   int             `json:"totalCount"`
 	VXUsers      []*User         `json:"vXUsers,omitempty"`
 	VXGroups     []*Group        `json:"vXGroups,omitempty"`
 	VXGroupUsers []*vXGroupUsers `json:"vXGroupUsers,omitempty"`
@@ -61,18 +73,21 @@ type vXGroupUsers struct {
 }
 
 type client struct {
+	service  string // the rbac's Ranger service, for metrics
 	URL      string `yaml:"url,omitempty" json:"url,omitempty"`
 	Username string `yaml:"username,omitempty" json:"username,omitempty"`
 	Password string `yaml:"password,omitempty" json:"password,omitempty"`
 	client   *http.Client
 }
 
-func NewClient(url, username, password string) Client {
+// NewClient returns a client of the Ranger at url, for the rbac of service.
+func NewClient(service, url, username, password string) Client {
 	return &client{
+		service:  service,
 		URL:      url,
 		Username: username,
 		Password: password,
-		client:   &http.Client{},
+		client:   &http.Client{Timeout: requestTimeout},
 	}
 }
 
@@ -100,8 +115,10 @@ func (c *client) GetUsers() (map[string]*User, error) {
 
 func (c *client) GetPolicies(serviceName string) ([]*Policy, error) {
 	var policies []*Policy
-	err := c.executeRequest(http.MethodGet, fmt.Sprintf(getServicePoliciesEndpoint, serviceName), &policies, nil)
-	return policies, err
+	if err := c.executeRequest(http.MethodGet, fmt.Sprintf(getServicePoliciesEndpoint, serviceName), &policies, nil); err != nil {
+		return nil, err
+	}
+	return policies, nil
 }
 
 func (c *client) createRequest(method, endpoint string, reqBody interface{}) (*http.Request, error) {
@@ -131,74 +148,81 @@ func (c *client) createRequest(method, endpoint string, reqBody interface{}) (*h
 }
 
 func (c *client) executeRequest(method string, endpoint string, v interface{}, reqBody interface{}) error {
-	defer telemetryClientExecuteRequest.Latency(time.Now())
+
+	m := telemetryClientExecuteRequest.With(c.service)
+	defer m.Latency(time.Now())
 
 	req, err := c.createRequest(method, endpoint, reqBody)
 	if err != nil {
-		telemetryClientExecuteRequest.Error("create_request")
+		m.Error("create_request")
 		return err
 	}
 
 	resp, err := c.client.Do(req)
 	if err != nil {
-		telemetryClientExecuteRequest.Error("do")
+		m.Error("do")
 		return err
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		bodyBytes, _ := io.ReadAll(resp.Body)
-		bodyString := string(bodyBytes)
-
-		if strings.Contains(bodyString, "INVALID_INPUT_DATA") {
-			return nil
+		body, _ := io.ReadAll(resp.Body)
+		if strings.Contains(string(body), "INVALID_INPUT_DATA") {
+			m.Success("invalid_input")
+			return errInvalidInput
 		}
-
-		telemetryClientExecuteRequest.Error("status")
-		return fmt.Errorf("request to %s failed with status %s\n%s", req.URL.String(), resp.Status, bodyString)
+		m.Error("status")
+		return fmt.Errorf("request to %s failed with status %s\n%s", req.URL.String(), resp.Status, body)
 	}
 
-	telemetryClientExecuteRequest.Success()
-
-	vals, _ := io.ReadAll(resp.Body)
-	resp.Body = io.NopCloser(bytes.NewReader(vals))
 	if v != nil {
-		return json.NewDecoder(resp.Body).Decode(v)
+		if err := json.NewDecoder(resp.Body).Decode(v); err != nil {
+			m.Error("decode")
+			return fmt.Errorf("decode response from %s: %w", req.URL.String(), err)
+		}
 	}
+
+	m.Success()
 
 	return nil
+
 }
 
-// executeBatchRequest performs paginated API requests and returns all aggregated results
+// executeBatchRequest pulls every page of endpoint. It moves on by the rows each page returned, so
+// a server that caps pages below pageSize is still read to the end, and stops at the total Ranger
+// reports, at an empty page, or at a page that isn't the one it asked for. An INVALID_INPUT_DATA
+// answer ends the pages.
 func (c *client) executeBatchRequest(method string, endpoint string) ([]getResponse, error) {
-	defer telemetryClientExecuteBatchRequest.Latency(time.Now())
 
-	results := make([]getResponse, 0, 500)
-	pageSize := 500
-	startIndex := 0
+	m := telemetryClientExecuteBatchRequest.With(c.service)
+	defer m.Latency(time.Now())
 
-	for {
+	var results []getResponse
+	for startIndex := 0; ; {
 
-		batchEndpoint := fmt.Sprintf("%s?pageSize=%d&startIndex=%d", endpoint, pageSize, startIndex)
-
-		// Marshall into generic get
-		getResponse := &getResponse{}
-		if err := c.executeRequest(method, batchEndpoint, getResponse, nil); err != nil {
-			telemetryClientExecuteBatchRequest.Error("execute_request")
+		page := getResponse{}
+		err := c.executeRequest(method, fmt.Sprintf("%s?pageSize=%d&startIndex=%d", endpoint, pageSize, startIndex), &page, nil)
+		if errors.Is(err, errInvalidInput) {
+			break
+		}
+		if err != nil {
+			m.Error("execute_request")
 			return nil, err
 		}
 
-		// Add this batch's response to our results
-		results = append(results, *getResponse)
-
-		if getResponse.ResultSize < int(pageSize) {
+		results = append(results, page)
+		// a server that doesn't echo the page we asked for isn't paging: stop rather than loop
+		if page.ResultSize == 0 || page.StartIndex != startIndex {
+			break
+		}
+		startIndex += page.ResultSize
+		if page.TotalCount > 0 && startIndex >= page.TotalCount {
 			break
 		}
 
-		startIndex += pageSize
 	}
 
-	telemetryClientExecuteBatchRequest.Success()
+	m.Success()
 
 	return results, nil
 

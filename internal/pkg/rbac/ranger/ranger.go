@@ -3,7 +3,7 @@ package ranger
 import (
 	"context"
 	"errors"
-	"log"
+	"log/slog"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -80,21 +80,13 @@ func (r *Ranger) Init() error {
 		return err
 	}
 	go func() {
-		ctx, cancel := context.WithCancel(context.Background())
-		defer cancel()
-
 		ticker := time.NewTicker(time.Duration(r.SyncIntervalInMinutes) * time.Minute)
 		defer ticker.Stop()
 
-		for {
-			select {
-			case <-ctx.Done():
-				log.Println("Stopping Apache Ranger sync goroutine")
-				return
-			case <-ticker.C:
-				if err := r.SyncState(); err != nil {
-					log.Println("Error syncing users and groups from Apache Ranger", "error", err)
-				}
+		for range ticker.C {
+			// the sync's metrics count the failure; only this log says why
+			if err := r.SyncState(); err != nil {
+				slog.Warn("ranger sync failed, keeping the last good state", "service", r.ServiceName, "error", err)
 			}
 		}
 	}()
@@ -108,7 +100,7 @@ func (r *Ranger) HasAccess(_ context.Context, user string, query string) (bool, 
 		permissions = (*byUser)[user]
 	}
 	if permissions == nil {
-		log.Println("User not found in ranger policies. User: ", user)
+		slog.Info("ranger: user not in any policy, access denied", "service", r.ServiceName, "user", user)
 		return false, nil
 	}
 	accessList, err := r.AccessReceiver.ParseAccess(query)
@@ -119,20 +111,20 @@ func (r *Ranger) HasAccess(_ context.Context, user string, query string) (bool, 
 	for _, access := range accessList {
 		for _, permission := range permissions.DenyPolicies[access.Action()] {
 			if permission.doesControlAnAccess(access) {
-				log.Println("Access denied by ranger policy", "user", user, "policy", permission.Name, "action", access.Action(), "resource", access.QualifiedName())
+				slog.Info("ranger: access denied by policy", "service", r.ServiceName, "user", user, "policy", permission.Name, "action", access.Action(), "resource", access.QualifiedName())
 				return false, nil
 			}
 		}
 		foundAllowPolicy := false
 		for _, permission := range permissions.AllowPolicies[access.Action()] {
 			if permission.doesControlAnAccess(access) {
-				log.Println("Access allowed by ranger policy", "user", user, "policy", permission.Name, "action", access.Action(), "resource", access.QualifiedName())
+				slog.Debug("ranger: access allowed by policy", "service", r.ServiceName, "user", user, "policy", permission.Name, "action", access.Action(), "resource", access.QualifiedName())
 				foundAllowPolicy = true
 				break
 			}
 		}
 		if !foundAllowPolicy {
-			log.Println("Access denied by ranger policy", "user", user, "action", access.Action(), "resource", access.QualifiedName())
+			slog.Info("ranger: access denied, no policy allows it", "service", r.ServiceName, "user", user, "action", access.Action(), "resource", access.QualifiedName())
 			return false, nil
 		}
 	}
@@ -145,6 +137,11 @@ func (r *Ranger) SyncState() error {
 
 	// receive all policies from ranger
 	policies, err := r.Client.GetPolicies(r.ServiceName)
+	if errors.Is(err, errInvalidInput) && r.permissionsByUser.Load() == nil {
+		// the first sync reads INVALID_INPUT_DATA as "no policies", as heimdall always has. Later
+		// ones fail instead, so the last good state isn't replaced by an empty one
+		policies, err = nil, nil
+	}
 	if err != nil {
 		telemetryRangerSyncState.Error("policies")
 		return err
@@ -180,7 +177,6 @@ func (r *Ranger) SyncState() error {
 
 		// initialize policy and preprocess its values for faster matching
 		if err := policy.init(); err != nil {
-			log.Println("Error initializing policy:", err)
 			telemetryRangerSyncState.Error("policy_init")
 			return err
 		}
@@ -224,7 +220,6 @@ func (r *Ranger) SyncState() error {
 	telemetryRangerLastSync.Set(float64(time.Now().Unix()), r.ServiceName)
 	telemetryRangerSyncState.Success()
 
-	log.Println("Syncing users and groups from Apache Ranger for service:", r.ServiceName)
 	return nil
 }
 
@@ -277,7 +272,7 @@ func (r *Ranger) UnmarshalYAML(unmarshal func(any) error) error {
 
 	r.ServiceName = raw.ServiceName
 	r.SyncIntervalInMinutes = raw.SyncIntervalInMinutes
-	r.Client = NewClient(raw.Client.Endpoint, raw.Client.Username, raw.Client.Password)
+	r.Client = NewClient(raw.ServiceName, raw.Client.Endpoint, raw.Client.Username, raw.Client.Password)
 	r.AccessReceiver = accessReceiver
 
 	return nil
