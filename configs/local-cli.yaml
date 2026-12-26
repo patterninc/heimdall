@@ -29,6 +29,18 @@ identity:
     user_header: X-Heimdall-User
     groups_header: X-Heimdall-Groups
 
+# endpoints added by api plugins (compiled into heimdall): a health check for load balancers, and
+# the metrics, which heimdall serves on their own port (metrics.address), also on the API port
+api:
+  - name: health
+    path: /health
+    plugin: health
+  - name: metrics
+    path: /metrics
+    plugin: proxy
+    context:
+      target: http://localhost:9091
+
 # who may cancel anyone's job and set command and cluster status: by user name or by group
 admins:
   users: [admin@heimdall]

@@ -2,6 +2,7 @@ package plugin
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -49,6 +50,16 @@ type Storer interface {
 	Jobs() JobStore
 }
 
+// SQLStore is a store on a SQL database that lets plugins run their own queries on it, through
+// database/sql: an api plugin's health check, or tables of its own.
+type SQLStore interface {
+	// DB returns the store's connection pool. It opens no connection: the pool connects on use.
+	DB() (*sql.DB, error)
+}
+
+// ErrNotSQLStore: the build's store doesn't run on a SQL database, so it has no DB.
+var ErrNotSQLStore = errors.New(`the store is not a SQL store`)
+
 // Deployer is a store that can deploy a database schema, from a list file naming the scripts to
 // run in order. deploydb uses it; heimdall never deploys, so it isn't part of Storer.
 type Deployer interface {
@@ -75,7 +86,7 @@ type Store struct {
 
 // NewStore returns the stores st hands out.
 func NewStore(st Storer) *Store {
-	s := &Store{}
+	s := &Store{built: st}
 	s.use(st)
 	return s
 }
@@ -133,6 +144,15 @@ func (s *Store) Build(r *Registry) error {
 	s.built, s.id = v.(Storer), p.ID()
 	s.use(s.built)
 	return nil
+}
+
+// DB returns the connection pool of the built store, which must be a SQLStore.
+func (s *Store) DB() (*sql.DB, error) {
+	q, ok := s.built.(SQLStore)
+	if !ok {
+		return nil, fmt.Errorf("%w: %s", ErrNotSQLStore, s.id)
+	}
+	return q.DB()
 }
 
 // Deploy deploys the scripts listFile names with the built store, which must be a Deployer.

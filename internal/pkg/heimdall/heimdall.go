@@ -6,6 +6,7 @@ import (
 	"flag"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"os"
 	"os/signal"
 	"strconv"
@@ -63,6 +64,7 @@ type Heimdall struct {
 	Commands             command.Commands     `yaml:"commands,omitempty" json:"commands,omitempty"`
 	Clusters             cluster.Clusters     `yaml:"clusters,omitempty" json:"clusters,omitempty"`
 	RBACs                []*plugin.RBAC       `yaml:"rbac,omitempty" json:"rbac,omitempty"`
+	API                  []*plugin.API        `yaml:"api,omitempty" json:"api,omitempty"`
 	JobsDirectory        string               `yaml:"jobs_directory,omitempty" json:"jobs_directory,omitempty"`
 	ArchiveDirectory     string               `yaml:"archive_directory,omitempty" json:"archive_directory,omitempty"`
 	ResultDirectory      string               `yaml:"result_directory,omitempty" json:"result_directory,omitempty"`
@@ -80,7 +82,8 @@ type Heimdall struct {
 	agentName            string
 	compiledIn           []plugin.Plugin
 	commandHandlers      map[string]plugin.Handler
-	statuses             *statusCache // the database's statuses, for routing and health checks
+	extensions           map[string]http.Handler // by api entry name, set by build
+	statuses             *statusCache            // the database's statuses, for routing and health checks
 }
 
 // New returns heimdall with its defaults and the given compiled-in plugins, which must include
@@ -165,12 +168,16 @@ func (h *Heimdall) validate() error {
 		}
 	}
 
-	return h.validateRBACs()
+	if err := h.validateRBAC(); err != nil {
+		return err
+	}
+
+	return h.validateAPI()
 
 }
 
 // validateRBACs checks that every rbac has a unique name and that every rbac a cluster lists exists.
-func (h *Heimdall) validateRBACs() error {
+func (h *Heimdall) validateRBAC() error {
 
 	names := make(map[string]bool, len(h.RBACs))
 	for i, r := range h.RBACs {
@@ -235,6 +242,12 @@ func (h *Heimdall) resolvePlugins() (*plugin.Registry, error) {
 		}
 	}
 
+	for _, a := range h.API {
+		if err := a.Resolve(plugins); err != nil {
+			return nil, fmt.Errorf("api %s: %w", a.Name, err)
+		}
+	}
+
 	return plugins, nil
 
 }
@@ -289,7 +302,14 @@ func (h *Heimdall) build() error {
 		}
 	}
 
-	return nil
+	// api plugins, after the store they're handed
+	for _, a := range h.API {
+		if err := a.Build(plugins); err != nil {
+			return fmt.Errorf("api %s: %w", a.Name, err)
+		}
+	}
+
+	return h.buildExtensions()
 
 }
 

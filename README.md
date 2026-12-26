@@ -129,6 +129,25 @@ Heimdall supports a growing set of pluggable command types:
 | `postgres`    | [PostgreSQL query execution](https://github.com/patterninc/heimdall/blob/main/plugins/command/postgres/README.md) | Sync or Async  |
 | `starrocks`    | [Starrocks query execution](https://github.com/patterninc/heimdall/blob/main/plugins/command/starrocks/README.md) | Sync or Async  |
 
+Api plugins add HTTP endpoints to heimdall's server, each mounted at the path its `api:` entry names. These two are compiled into heimdall:
+
+| Plugin   | Description |
+| -------- | ----------- |
+| `health` | [Health check for load balancers: heimdall is up and its database answers](plugins/api/README.md#-health) |
+| `proxy`  | [Passes requests to another server, e.g. `/metrics` on the API port](plugins/api/README.md#-proxy) |
+
+```yaml
+api:
+  - name: health
+    path: /health
+    plugin: health
+  - name: metrics
+    path: /metrics
+    plugin: proxy
+    context:
+      target: http://localhost:9091
+```
+
 To write your own plugin, or compile plugins into your own heimdall build, see [plugins/README.md](plugins/README.md).
 
 ---
@@ -177,12 +196,15 @@ metrics:
   address: :9091   # the default; host:port, e.g. 127.0.0.1:9091 to listen on loopback only
 ```
 
+To also serve them on the API port, mount the [`proxy`](plugins/api/README.md#-proxy) api plugin at `/metrics`.
+
 Every metric is named `heimdall_...`. Latencies are histograms in microseconds; each also has success and error counters, the outcome in a `tag` or `error` label. Among them:
 
 * `heimdall_job_*`: every job run, by `command` and `cluster`, from 100ms to 3h buckets. Canceled jobs count as a success tagged `canceled`, not an error.
 * `heimdall_job_cleanup_*`: the janitor's cleanup of each finished job, by `command` and `cluster`.
 * `heimdall_method_*`: everything else, by `package` and `method`: API requests (errors by HTTP status), caller identification, store queries, rbac checks and Ranger syncs.
 * `heimdall_ranger_users`, `heimdall_ranger_policies` and `heimdall_ranger_last_sync_timestamp_seconds`, by Ranger `service`: alert when the last sync is older than a few sync intervals.
+* `heimdall_api_extension_*`: requests to each api plugin, by its `name`, tagged with the status (5xx as errors).
 * `heimdall_ranger_request_*` and `heimdall_ranger_batch_request_*`: calls to Ranger, by `service`. An `INVALID_INPUT_DATA` answer is a success tagged `invalid_input`.
 
 ---
