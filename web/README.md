@@ -136,4 +136,4 @@ To see the API logs, run `docker compose logs -f heimdall` from the repository r
 | `pnpm prettier`       | Formats all files with Prettier. This changes files.                                                  |
 | `pnpm build`          | Makes a production build (`next build`).                                                              |
 
-CI runs `./build.sh --go --ui --test` from the repository root. That command installs the dependencies and runs `pnpm run build`.
+CI's **Build and Test** workflow runs `make web-deps`, `make web-lint` and `make web-cover` from the repository root. The production build (`pnpm run build`) runs inside the Docker image build in the same workflow's stack job.
