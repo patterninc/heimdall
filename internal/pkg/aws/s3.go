@@ -9,7 +9,7 @@ import (
 	"regexp"
 
 	"github.com/aws/aws-sdk-go-v2/config"
-	"github.com/aws/aws-sdk-go-v2/feature/s3/manager"
+	"github.com/aws/aws-sdk-go-v2/feature/s3/transfermanager"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 )
 
@@ -32,7 +32,9 @@ func WriteToS3(ctx context.Context, name string, data []byte, _ os.FileMode) err
 	}
 
 	// Create an S3 client
-	svc := s3.NewFromConfig(awsConfig)
+	svc := s3.NewFromConfig(awsConfig, func(o *s3.Options) {
+		o.UsePathStyle = true
+	})
 
 	// Create a PutObject request to upload the file
 	if _, err := svc.PutObject(ctx, &s3.PutObjectInput{
@@ -61,7 +63,9 @@ func ReadFromS3(ctx context.Context, name string) (io.ReadCloser, int64, error) 
 		return nil, 0, err
 	}
 
-	svc := s3.NewFromConfig(awsConfig)
+	svc := s3.NewFromConfig(awsConfig, func(o *s3.Options) {
+		o.UsePathStyle = true
+	})
 
 	getObjectOutput, err := svc.GetObject(ctx, &s3.GetObjectInput{
 		Bucket: &bucket,
@@ -100,8 +104,11 @@ func StreamToS3(ctx context.Context, name string, write func(io.Writer) error) e
 	go func() { pw.CloseWithError(write(pw)) }()
 	defer pr.Close()
 
-	//lint:ignore SA1019 FIXME (tracked: <issue link>)
-	_, err = manager.NewUploader(s3.NewFromConfig(awsConfig)).Upload(ctx, &s3.PutObjectInput{
+	svc := s3.NewFromConfig(awsConfig, func(o *s3.Options) {
+		o.UsePathStyle = true
+	})
+
+	_, err = transfermanager.New(svc).UploadObject(ctx, &transfermanager.UploadObjectInput{
 		Bucket: &bucket,
 		Key:    &key,
 		Body:   pr,
