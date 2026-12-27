@@ -83,7 +83,16 @@ GET /api/v1/job/<job_id>/stdout
 
 # Job stderr
 GET /api/v1/job/<job_id>/stderr
+
+# Job result (owner or admins, once the job has succeeded)
+GET /api/v1/job/<job_id>/result
+
+# First 100 rows of the result: {"columns": [...], "data": [...], "truncated": true|false}
+GET /api/v1/job/<job_id>/result?limit=100
 ```
+
+`limit` is a whole number from 1 to 1000. `truncated` is true when more rows follow the ones
+returned. Without `limit`, the whole result file is returned.
 
 ---
 
@@ -280,7 +289,7 @@ Command, cluster, and job `context` keys `password`, `private_key`, `secret` and
 | `POST /api/v1/job/<id>/cancel`    | Cancel an async job (owner or admins) |
 | `GET /api/v1/job/<id>/stdout`     | Get stdout for a completed job |
 | `GET /api/v1/job/<id>/stderr`     | Get stderr for a completed job |
-| `GET /api/v1/job/<id>/result`     | Get job's result               |
+| `GET /api/v1/job/<id>/result`     | Get job's result; `?limit=N` (1–1000) returns the first N rows and `truncated` |
 | `GET /api/v1/jobs`                | Get list of jobs               |
 | `GET /api/v1/command/<id>`        | Get command details            |
 | `GET /api/v1/command/<id>/status` | Check command status           |

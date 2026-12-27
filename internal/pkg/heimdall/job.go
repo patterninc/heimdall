@@ -1,6 +1,7 @@
 package heimdall
 
 import (
+	"bytes"
 	"context"
 	_ "embed"
 	"encoding/json"
@@ -9,6 +10,7 @@ import (
 	"io"
 	"io/fs"
 	"net/http"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -35,6 +37,8 @@ const (
 	separator       = `/`
 	jobFileFormat   = `%s/%s/%s`
 	s3Prefix        = `s3://`
+	limitParam      = `limit`
+	maxResultLimit  = 1000
 )
 
 var (
@@ -45,6 +49,8 @@ var (
 	ErrNotJobOwner                = fmt.Errorf(`only the job's owner or an admin can cancel it`)
 	ErrResultNotReady             = fmt.Errorf(`result is not available until the job has succeeded`)
 	ErrJobNotResumable            = fmt.Errorf(`awol: job is stale, marking failed`)
+	ErrInvalidResultLimit         = fmt.Errorf(`%w: limit must be a whole number from 1 to %d`, ErrBadRequest, maxResultLimit)
+	ErrLimitOnlyForResult         = fmt.Errorf(`%w: limit applies only to a job's result`, ErrBadRequest)
 )
 
 // job durations, in the telemetry package's unit (microseconds)
@@ -444,6 +450,12 @@ func (h *Heimdall) getJobFile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	limit, err := parseResultLimit(r.URL.Query(), filename)
+	if err != nil {
+		writeAPIError(w, err, nil)
+		return
+	}
+
 	// let's validate jobID we got
 	jobStatusResult, err := h.getJobStatus(r.Context(), &jobRequest{ID: jobID})
 	if err != nil {
@@ -481,6 +493,11 @@ func (h *Heimdall) getJobFile(w http.ResponseWriter, r *http.Request) {
 	}
 
 	filenamePath := fmt.Sprintf(jobFileFormat, sourceDirectory, jobID, filename)
+
+	if limit > 0 {
+		h.writeResultPreview(w, r, filenamePath, limit)
+		return
+	}
 
 	if strings.HasPrefix(filenamePath, s3Prefix) {
 		body, contentLength, err := aws.ReadFromS3(r.Context(), filenamePath)
@@ -527,6 +544,84 @@ func (h *Heimdall) getJobFile(w http.ResponseWriter, r *http.Request) {
 	w.Header().Add(contentTypeKey, contentType)
 	w.WriteHeader(http.StatusOK)
 	w.Write(data)
+
+	telemetryHeimdallGetJobFile.Success()
+
+}
+
+// parseResultLimit reads the optional limit query parameter: 0 when absent, else a whole number
+// from 1 to maxResultLimit. Only the result has rows to limit.
+func parseResultLimit(q url.Values, file string) (int, error) {
+
+	if !q.Has(limitParam) {
+		return 0, nil
+	}
+	if file != resultFile {
+		return 0, ErrLimitOnlyForResult
+	}
+
+	limit, err := strconv.Atoi(q.Get(limitParam))
+	if err != nil || limit < 1 || limit > maxResultLimit {
+		return 0, ErrInvalidResultLimit
+	}
+
+	return limit, nil
+
+}
+
+// writeResultPreview answers with the first limit rows of the result file at path, local or on
+// S3. It is getJobFile's tail for ?limit, so it records getJobFile's outcome. The file is read
+// to the limit before anything is written, so a malformed file is a clean 500.
+func (h *Heimdall) writeResultPreview(w http.ResponseWriter, r *http.Request, path string, limit int) {
+
+	var body io.ReadCloser
+	if strings.HasPrefix(path, s3Prefix) {
+		b, _, err := aws.ReadFromS3(r.Context(), path)
+		if err != nil {
+			telemetryHeimdallGetJobFile.Error("read_s3")
+			writeAPIError(w, err, nil)
+			return
+		}
+		if b == nil {
+			writeAPIError(w, fmt.Errorf("%w: %s", ErrFileNotFound, resultFilename), nil)
+			return
+		}
+		body = b
+	} else {
+		f, err := os.Open(path)
+		if err != nil {
+			if errors.Is(err, fs.ErrNotExist) {
+				err = fmt.Errorf("%w: %s", ErrFileNotFound, resultFilename)
+			} else {
+				telemetryHeimdallGetJobFile.Error("read_file")
+			}
+			writeAPIError(w, err, nil)
+			return
+		}
+		body = f
+	}
+	defer body.Close()
+
+	preview, err := readResultPreview(body, limit)
+	if err != nil {
+		telemetryHeimdallGetJobFile.Error("parse_result")
+		writeAPIError(w, err, nil)
+		return
+	}
+
+	// raw values go out as stored: no HTML escaping
+	var out bytes.Buffer
+	enc := json.NewEncoder(&out)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(preview); err != nil {
+		telemetryHeimdallGetJobFile.Error("encode_preview")
+		writeAPIError(w, err, nil)
+		return
+	}
+
+	w.Header().Add(contentTypeKey, contentTypeJSON)
+	w.WriteHeader(http.StatusOK)
+	w.Write(out.Bytes())
 
 	telemetryHeimdallGetJobFile.Success()
 
