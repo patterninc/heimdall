@@ -226,7 +226,7 @@ test-cover: cover
 # ==============================================================================
 ##@ Docker stack
 # ==============================================================================
-.PHONY: docker-up docker-down docker-reset docker-logs docker-ps docker-smoke test-e2e test-integration
+.PHONY: docker-up docker-down docker-reset docker-logs docker-ps docker-smoke test-e2e test-integration test-stack
 
 docker-up: ## Build and start postgres + heimdall (with UI); waits until healthy
 	$(COMPOSE) up --build -d --wait
@@ -255,6 +255,13 @@ test-integration: ## DB tests in a fresh heimdall_test database (make db-up firs
 	$(COMPOSE) exec -T $(DB_SERVICE) psql -U heimdall -d heimdall -v ON_ERROR_STOP=1 \
 		-c 'drop database if exists $(TEST_DB) with (force)' -c 'create database $(TEST_DB)'
 	HEIMDALL_TEST_DATABASE='$(TEST_DB_URL)' $(GO) test -count=1 -race $(PKG)
+
+test-stack: ## Integration tests, then e2e and smoke tests against a freshly built stack (what CI runs)
+	$(MAKE) db-up
+	$(MAKE) test-integration
+	$(MAKE) docker-up
+	$(MAKE) test-e2e
+	$(MAKE) docker-smoke
 
 # ==============================================================================
 ##@ Local dev (postgres in docker, heimdall from source)

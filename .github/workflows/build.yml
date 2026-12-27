@@ -28,3 +28,19 @@ jobs:
 
       - name: Build and Test
         run: make clean build test
+
+  integration:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Setup Go
+        uses: actions/setup-go@v7
+        with:
+          go-version: 1.27.5
+
+      - name: Integration, e2e and smoke tests
+        run: make test-stack
+
+      - name: Stack logs
+        if: failure()
+        run: docker compose logs --no-color
