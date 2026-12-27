@@ -139,7 +139,7 @@ func TestGetClusters(t *testing.T) {
 			h, _, clusters := newFakeCatalog()
 			clusters.items, clusters.err = listed, tt.storeErr
 
-			got, err := h.getClusters(context.Background(), &tt.filter)
+			got, err := h.getClusters(asCaller(`bob`), &tt.filter) // no admins section: bob sees context
 			if !errors.Is(err, tt.wantErr) {
 				t.Fatalf("got error %v, want %v", err, tt.wantErr)
 			}
@@ -210,5 +210,75 @@ func TestClusterStatusNeedsAdmin(t *testing.T) {
 				t.Errorf("store calls %v, want none", clusters.calls)
 			}
 		})
+	}
+}
+
+// Only an admin sees a cluster's context, from get and from list; anyone else gets the same
+// cluster without it, and the store's value keeps its context. Without an admins section every
+// identified caller is an admin; an anonymous caller never is.
+func TestClusterContextOnlyForAdmins(t *testing.T) {
+	admins := &Admins{Users: *set.New([]string{`root`}), Groups: *set.New([]string{`ops`})}
+	tests := []struct {
+		name        string
+		admins      *Admins
+		ctx         context.Context
+		wantContext bool
+	}{
+		{`admin by user`, admins, asCaller(`root`), true},
+		{`admin by group`, admins, asCaller(`dave`, `data`, `ops`), true},
+		{`another user`, admins, asCaller(`mallory`), false},
+		{`anonymous`, admins, context.Background(), false},
+		{`empty admins section`, &Admins{}, asCaller(`root`), false},
+		{`no admins section`, nil, asCaller(`mallory`), true},
+		{`no admins section, anonymous`, nil, context.Background(), false},
+	}
+	reads := []struct {
+		name string
+		call func(h *Heimdall, ctx context.Context) (*cluster.Cluster, error)
+	}{
+		{`get`, func(h *Heimdall, ctx context.Context) (*cluster.Cluster, error) {
+			r, err := h.getCluster(ctx, &cluster.Cluster{Object: object.Object{ID: `c1`}})
+			if err != nil {
+				return nil, err
+			}
+			return r.(*cluster.Cluster), nil
+		}},
+		{`list`, func(h *Heimdall, ctx context.Context) (*cluster.Cluster, error) {
+			r, err := h.getClusters(ctx, &catalogFilter{})
+			if err != nil {
+				return nil, err
+			}
+			data := r.(*resultset).Data.([]*cluster.Cluster)
+			if len(data) != 1 {
+				return nil, fmt.Errorf("listed %d clusters, want 1", len(data))
+			}
+			return data[0], nil
+		}},
+	}
+	for _, tt := range tests {
+		for _, rd := range reads {
+			t.Run(tt.name+`/`+rd.name, func(t *testing.T) {
+				stored := newCluster(`c1`, status.Active, `alice`)
+				h, _, clusters := newFakeCatalog()
+				h.Admins = tt.admins
+				clusters.item, clusters.items = stored, []*cluster.Cluster{stored}
+
+				got, err := rd.call(h, tt.ctx)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if has := got.Context != nil; has != tt.wantContext {
+					t.Errorf("context returned: %v, want %v", has, tt.wantContext)
+				}
+				want, gotRest := *stored, *got
+				want.Context, gotRest.Context = nil, nil
+				if !reflect.DeepEqual(gotRest, want) {
+					t.Errorf("returned %+v, want the store's cluster %+v", gotRest, want)
+				}
+				if stored.Context == nil {
+					t.Error("the store's cluster lost its context")
+				}
+			})
+		}
 	}
 }
