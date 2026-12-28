@@ -13,16 +13,17 @@ import (
 	"github.com/patterninc/heimdall/pkg/plugin"
 )
 
-// purgeKind runs the purge test against commands or clusters.
-type purgeKind struct {
+// catalogKind runs a test against commands or clusters.
+type catalogKind struct {
 	name      string
 	reconcile func(ctx context.Context, s plugin.Storer, ids ...string) error // configure exactly ids
 	purge     func(ctx context.Context, s plugin.Storer, before time.Time) error
 	status    func(ctx context.Context, s plugin.Storer, id string) (status.Status, error)
+	setStatus func(ctx context.Context, s plugin.Storer, id string, to status.Status) error
 	fixtureID func(f *jobFixture) string // the fixture's object, which its job refers to
 }
 
-var purgeKinds = []purgeKind{
+var catalogKinds = []catalogKind{
 	{
 		name: `command`,
 		reconcile: func(ctx context.Context, s plugin.Storer, ids ...string) error {
@@ -41,6 +42,9 @@ var purgeKinds = []purgeKind{
 				return 0, err
 			}
 			return c.Status, nil
+		},
+		setStatus: func(ctx context.Context, s plugin.Storer, id string, to status.Status) error {
+			return s.Commands().SetStatus(ctx, id, to, `operator`)
 		},
 		fixtureID: func(f *jobFixture) string { return f.command },
 	},
@@ -63,6 +67,9 @@ var purgeKinds = []purgeKind{
 			}
 			return c.Status, nil
 		},
+		setStatus: func(ctx context.Context, s plugin.Storer, id string, to status.Status) error {
+			return s.Clusters().SetStatus(ctx, id, to, `operator`)
+		},
 		fixtureID: func(f *jobFixture) string { return f.cluster },
 	},
 }
@@ -71,7 +78,7 @@ var purgeKinds = []purgeKind{
 // before the cutoff and that no job refers to. It keeps one a job ran on, one still configured, and
 // one deleted after the cutoff. A purged one that comes back into the config is recorded afresh.
 func (st *suite) testCatalogPurgeDeleted(t *testing.T) {
-	for _, k := range purgeKinds {
+	for _, k := range catalogKinds {
 		t.Run(k.name, func(t *testing.T) {
 			ctx := context.Background()
 			f := st.newJobFixture(t)
@@ -100,7 +107,7 @@ func (st *suite) testCatalogPurgeDeleted(t *testing.T) {
 	}
 }
 
-func wantStatus(t *testing.T, k purgeKind, s plugin.Storer, id string, want status.Status, wantErr error) {
+func wantStatus(t *testing.T, k catalogKind, s plugin.Storer, id string, want status.Status, wantErr error) {
 	t.Helper()
 	got, err := k.status(context.Background(), s, id)
 	if wantErr != nil {

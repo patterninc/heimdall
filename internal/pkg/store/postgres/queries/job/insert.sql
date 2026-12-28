@@ -33,5 +33,13 @@ from
     cross join commands cm
 where
     cl.cluster_id = $1 and
-    cm.command_id = $2
+    cm.command_id = $2 and
+    (
+        $11 or -- is_sync
+        (
+            cl.cluster_status_id = 1 and -- ACTIVE
+            cm.command_status_id = 1 -- ACTIVE
+        )
+    )
+for share of cl, cm
 returning system_job_id;

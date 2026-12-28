@@ -338,15 +338,24 @@ func TestGetJobs(t *testing.T) {
 }
 
 // TestSubmitAsyncJobRecordsIt: an async job is recorded against the command and cluster it
-// resolved to, and returned without running. A job that can't be recorded is an error.
+// resolved to, and returned without running. A job that can't be recorded is an error. When the
+// store finds its command or cluster no longer active, no pair matches.
 func TestSubmitAsyncJobRecordsIt(t *testing.T) {
 
 	boom := errors.New(`boom`)
 
-	for _, storeErr := range []error{nil, boom} {
-		t.Run(fmt.Sprint(storeErr), func(t *testing.T) {
+	tests := []struct {
+		name              string
+		storeErr, wantErr error
+	}{
+		{`recorded`, nil, nil},
+		{`store fails`, boom, boom},
+		{`no longer active`, fmt.Errorf("%w: command c1", plugin.ErrNotFound), ErrCommandClusterPairNotFound},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
 			h, jobs := newFakeJobs()
-			jobs.err = storeErr
+			jobs.err = tt.storeErr
 			h.Commands = map[string]*command.Command{`c1`: newCommand(`c1`, status.Active, `alice`, `shell`)}
 			h.Clusters = map[string]*cluster.Cluster{`cl1`: newCluster(`cl1`, status.Active, `alice`)}
 			h.Commands[`c1`].Tags, h.Commands[`c1`].ClusterTags = tags(`type:shell`), tags(`type:local`)
@@ -358,14 +367,14 @@ func TestSubmitAsyncJobRecordsIt(t *testing.T) {
 				ClusterCriteria: tags(`type:local`),
 			}
 			got, err := h.submitJob(context.Background(), req)
-			if !errors.Is(err, storeErr) {
-				t.Fatalf("got error %v, want %v", err, storeErr)
+			if !errors.Is(err, tt.wantErr) {
+				t.Fatalf("got error %v, want %v", err, tt.wantErr)
 			}
 			i := jobs.insert
 			if i.job == nil || i.job.Name != `j` || i.commandID != `c1` || i.clusterID != `cl1` {
 				t.Fatalf("inserted %+v on %s/%s, want job j on c1/cl1", i.job, i.commandID, i.clusterID)
 			}
-			if storeErr == nil && (got != i.job || i.job.IsSync) {
+			if tt.wantErr == nil && (got != i.job || i.job.IsSync) {
 				t.Errorf("returned %v (sync %v), want the recorded async job", got, i.job.IsSync)
 			}
 		})

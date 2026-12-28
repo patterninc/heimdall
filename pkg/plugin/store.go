@@ -221,6 +221,10 @@ type JobStore interface {
 	// criteria, and sets j.SystemID. An async job (!j.IsSync) is also queued for an agent to claim.
 	// A sync job is never queued, so Insert refuses one that hasn't ended and stores nothing.
 	// j.Error is cut to MaxJobErrorLength characters.
+	//
+	// An async job is queued only for an active command and cluster, as of the moment it's stored: a
+	// status change under way that commits first counts. Otherwise Insert returns ErrNotFound and
+	// stores nothing. A sync job has already run, so it's recorded whatever their status.
 	Insert(ctx context.Context, j *job.Job, commandID, clusterID string) error
 	// Get returns a job by ID, with its context, tags, criteria and attributes, or ErrNotFound.
 	Get(ctx context.Context, id string) (*job.Job, error)

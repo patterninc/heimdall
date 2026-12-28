@@ -157,6 +157,66 @@ func (st *suite) testJobInsert(t *testing.T) {
 	}
 }
 
+// testJobInsertOnlyWhenActive: an async job is queued only for an active command and cluster, the
+// only ones jobs are routed to. A sync job has already run, so it's recorded whatever their status.
+func (st *suite) testJobInsertOnlyWhenActive(t *testing.T) {
+	ctx := context.Background()
+
+	for _, k := range catalogKinds {
+		t.Run(k.name, func(t *testing.T) {
+			f := st.newJobFixture(t)
+			s := st.store(t)
+
+			mustNil(t, k.setStatus(ctx, s, k.fixtureID(f), status.Inactive))
+			mustNil(t, k.setStatus(ctx, s, k.fixtureID(f), status.Active))
+			f.insert(t, f.newJob(uniqueID(`async`), jobStatus.New, `alice`)) // active again
+
+			mustNil(t, k.setStatus(ctx, s, k.fixtureID(f), status.Inactive))
+			f.wantOnlySyncStored(t, `inactive`)
+
+			mustNil(t, k.reconcile(ctx, s, uniqueID(k.name[:2]))) // the fixture's becomes DELETED
+			wantStatus(t, k, s, k.fixtureID(f), status.Deleted, nil)
+			f.wantOnlySyncStored(t, `deleted`)
+		})
+	}
+
+	t.Run(`unknown command`, func(t *testing.T) {
+		f := st.newJobFixture(t)
+		f.wantInsertRefused(t, uniqueID(`missing`), f.cluster)
+	})
+	t.Run(`unknown cluster`, func(t *testing.T) {
+		f := st.newJobFixture(t)
+		f.wantInsertRefused(t, f.command, uniqueID(`missing`))
+	})
+}
+
+// wantOnlySyncStored checks that the fixture's command and cluster take a sync job but no async one.
+func (f *jobFixture) wantOnlySyncStored(t *testing.T, when string) {
+	t.Helper()
+	f.wantInsertRefused(t, f.command, f.cluster)
+	j := f.newJob(uniqueID(`sync`), jobStatus.Succeeded, `alice`)
+	j.IsSync = true
+	if got := f.insert(t, j); !reflect.DeepEqual(viewJob(got), f.want(j)) {
+		t.Errorf("%s: sync job: got %+v, want %+v", when, viewJob(got), f.want(j))
+	}
+}
+
+// wantInsertRefused checks that Insert returns ErrNotFound for an async job and stores nothing.
+func (f *jobFixture) wantInsertRefused(t *testing.T, commandID, clusterID string) {
+	t.Helper()
+	j := f.newJob(uniqueID(`async`), jobStatus.New, `alice`)
+	err := f.jobs.Insert(context.Background(), j, commandID, clusterID)
+	if err == nil {
+		f.dequeueAtEnd(t, j)
+	}
+	if !errors.Is(err, plugin.ErrNotFound) {
+		t.Errorf("insert: got %v, want %v", err, plugin.ErrNotFound)
+	}
+	if _, err := f.jobs.Get(context.Background(), j.ID); !errors.Is(err, plugin.ErrNotFound) {
+		t.Errorf("get after a refused insert: got %v, want %v", err, plugin.ErrNotFound)
+	}
+}
+
 // testJobGetStatus reads only a job's status, error, update time and owner.
 func (st *suite) testJobGetStatus(t *testing.T) {
 	f := st.newJobFixture(t)

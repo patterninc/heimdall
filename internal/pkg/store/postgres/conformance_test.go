@@ -147,7 +147,7 @@ func (f fixtures) waitBlockedBy(t *testing.T, sess *Session) {
 			return
 		}
 	}
-	t.Fatal("no store call waited on the job's lock")
+	t.Fatal("no store call waited on the lock")
 }
 
 func (f fixtures) SetCreatedAt(t *testing.T, systemJobID int64, at time.Time) {

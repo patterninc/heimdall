@@ -127,6 +127,7 @@ func Run(t *testing.T, open Open) {
 
 		// jobs, as the API sees them
 		{`JobInsert`, st.testJobInsert},
+		{`JobInsertOnlyWhenActive`, st.testJobInsertOnlyWhenActive},
 		{`JobGetStatus`, st.testJobGetStatus},
 		{`JobCancel`, st.testJobCancel},
 		{`JobUnknownID`, st.testJobUnknownID},
