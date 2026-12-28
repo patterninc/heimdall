@@ -47,8 +47,8 @@ func newCluster(id string, s status.Status, user string) *cluster.Cluster {
 }
 
 // mustReconcileClusters reconciles the store with configured as the whole config, and returns the
-// first one as read back. Every other cluster in the store becomes DELETED, so a test only looks at
-// its own.
+// first one as read back. Every other cluster in the store that is INACTIVE and has no queued jobs
+// becomes DELETED, so a test only looks at its own.
 func mustReconcileClusters(t *testing.T, s plugin.ClusterStore, configured ...*cluster.Cluster) *cluster.Cluster {
 	t.Helper()
 	ctx := context.Background()
@@ -236,7 +236,7 @@ func (st *suite) testClusterReconcileKeepsStatus(t *testing.T) {
 	}
 }
 
-// TestClusterReconcileMarksDeleted: a cluster no longer configured becomes DELETED, and its status can't
+// TestClusterReconcileMarksDeleted: an INACTIVE cluster no longer configured becomes DELETED, and its status can't
 // be changed; only the config brings it back, with its configured status.
 func (st *suite) testClusterReconcileMarksDeleted(t *testing.T) {
 	s := st.store(t).Clusters()
@@ -244,6 +244,7 @@ func (st *suite) testClusterReconcileMarksDeleted(t *testing.T) {
 	kept := newCluster(uniqueID(`cl`), status.Active, `alice`)
 	removed := newCluster(uniqueID(`cl`), status.Active, `alice`)
 	mustReconcileClusters(t, s, kept, removed)
+	mustNil(t, s.SetStatus(ctx, removed.ID, status.Inactive, `operator`))
 
 	mustReconcileClusters(t, s, kept)
 	if got, err := s.GetStatus(ctx, removed.ID); err != nil || got.Status != status.Deleted {
@@ -270,6 +271,7 @@ func (st *suite) testClusterStatuses(t *testing.T) {
 	inactive := newCluster(uniqueID(`cl`), status.Inactive, `alice`)
 	removed := newCluster(uniqueID(`cl`), status.Active, `alice`)
 	mustReconcileClusters(t, s, active, inactive, removed)
+	mustNil(t, s.SetStatus(ctx, removed.ID, status.Inactive, `operator`))
 	mustReconcileClusters(t, s, active, inactive)
 
 	got, err := s.Statuses(ctx)

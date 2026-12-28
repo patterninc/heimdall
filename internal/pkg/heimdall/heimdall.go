@@ -430,6 +430,7 @@ func (h *Heimdall) start(ctx context.Context) error {
 	if err := h.loadStatuses(ctx); err != nil {
 		return err
 	}
+	h.warnNotDeleted()
 
 	// start janitor
 	if err := h.Janitor.Start(h.Store.Jobs, h.Store.Commands, h.Store.Clusters, h.commandHandlers, h.Clusters, h.agentName); err != nil {

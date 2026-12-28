@@ -109,8 +109,9 @@ func TestStartupKeepsDBStatus(t *testing.T) {
 	}
 }
 
-// The reconcile marks rows that are no longer in config DELETED, and revives a DELETED row that
-// comes back into config with its config status. The status API refuses to change a DELETED row
+// The reconcile leaves a row that is no longer in config alone while it's ACTIVE, because another
+// instance's config may still have it, marks it DELETED once it's INACTIVE, and revives a DELETED row
+// that comes back into config with its config status. The status API refuses to change a DELETED row
 // (409): only config can bring it back. A command removed from config used to stay ACTIVE forever,
 // listed but unrunnable; INACTIVE can't stand in for "gone", because it's the drain lever an
 // operator flips back, and a command with no config has no plugin handler to run.
@@ -126,7 +127,13 @@ func TestRemovedFromConfigMarkedDeleted(t *testing.T) {
 
 			k.remove(h, id)
 			syncCatalog(t, h)
-			wantStatus(t, ctx, h, k, id, status.Deleted, `removed from config`)
+			wantStatus(t, ctx, h, k, id, status.Active, `removed from config while active`)
+
+			if err := k.setStatus(ctx, h, id, status.Inactive); err != nil {
+				t.Fatal(err)
+			}
+			syncCatalog(t, h)
+			wantStatus(t, ctx, h, k, id, status.Deleted, `removed from config while inactive`)
 
 			if err := k.setStatus(ctx, h, id, status.Active); !errors.Is(err, ErrCatalogEntryDeleted) {
 				t.Errorf("status API on a DELETED row: got %v, want %v", err, ErrCatalogEntryDeleted)

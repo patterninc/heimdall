@@ -74,6 +74,36 @@ var catalogKinds = []catalogKind{
 	},
 }
 
+// testCatalogReconcileKeepsInUse: a command or cluster that isn't configured stays as it is while it's
+// ACTIVE or has a job on the queue, and becomes DELETED once neither is true.
+func (st *suite) testCatalogReconcileKeepsInUse(t *testing.T) {
+	for _, k := range catalogKinds {
+		t.Run(k.name, func(t *testing.T) {
+			ctx := context.Background()
+			f := st.newJobFixture(t)
+			s := st.store(t)
+			id, other := k.fixtureID(f), uniqueID(k.name[:2])
+
+			mustNil(t, k.reconcile(ctx, s, other))
+			wantStatus(t, k, s, id, status.Active, nil) // active, no jobs
+
+			j := f.insert(t, f.newJob(uniqueID(`job`), jobStatus.New, `alice`))
+			mustNil(t, k.setStatus(ctx, s, id, status.Inactive))
+			mustNil(t, k.reconcile(ctx, s, other))
+			wantStatus(t, k, s, id, status.Inactive, nil) // inactive, a job queued
+
+			f.fx.SetLease(t, j.SystemID, Lease{State: Claimed, Agent: `agent-a`})
+			mustNil(t, k.reconcile(ctx, s, other))
+			wantStatus(t, k, s, id, status.Inactive, nil) // inactive, the job running
+
+			j.Status = jobStatus.Succeeded
+			mustNil(t, f.jobs.Finish(ctx, `agent-a`, j))
+			mustNil(t, k.reconcile(ctx, s, other))
+			wantStatus(t, k, s, id, status.Deleted, nil) // inactive, no jobs left
+		})
+	}
+}
+
 // testCatalogPurgeDeleted: PurgeDeleted deletes a DELETED command or cluster that became DELETED
 // before the cutoff and that no job refers to. It keeps one a job ran on, one still configured, and
 // one deleted after the cutoff. A purged one that comes back into the config is recorded afresh.
@@ -83,10 +113,14 @@ func (st *suite) testCatalogPurgeDeleted(t *testing.T) {
 			ctx := context.Background()
 			f := st.newJobFixture(t)
 			s := st.store(t)
-			j := f.insert(t, f.newJob(uniqueID(`job`), jobStatus.Succeeded, `alice`))
+			ran := f.newJob(uniqueID(`job`), jobStatus.Succeeded, `alice`)
+			ran.IsSync = true // off the queue, so it doesn't keep the fixture's from being deleted
+			j := f.insert(t, ran)
 			used, free, kept := k.fixtureID(f), uniqueID(k.name[:2]), uniqueID(k.name[:2])
 
 			mustNil(t, k.reconcile(ctx, s, used, free, kept))
+			mustNil(t, k.setStatus(ctx, s, used, status.Inactive))
+			mustNil(t, k.setStatus(ctx, s, free, status.Inactive))
 			mustNil(t, k.reconcile(ctx, s, kept)) // used and free become DELETED
 
 			// deleted after this cutoff: too recent to purge

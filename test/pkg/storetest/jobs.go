@@ -168,10 +168,6 @@ func (st *suite) testJobInsertOnlyWhenActive(t *testing.T) {
 			s := st.store(t)
 
 			mustNil(t, k.setStatus(ctx, s, k.fixtureID(f), status.Inactive))
-			mustNil(t, k.setStatus(ctx, s, k.fixtureID(f), status.Active))
-			f.insert(t, f.newJob(uniqueID(`async`), jobStatus.New, `alice`)) // active again
-
-			mustNil(t, k.setStatus(ctx, s, k.fixtureID(f), status.Inactive))
 			f.wantOnlySyncStored(t, `inactive`)
 
 			mustNil(t, k.reconcile(ctx, s, uniqueID(k.name[:2]))) // the fixture's becomes DELETED

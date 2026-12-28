@@ -183,7 +183,8 @@ type CatalogStore[T any] interface {
 	//   - every configured object's definition and tags (and a command's cluster tags) are recorded;
 	//   - a new object gets its configured status, and so does a DELETED one that's back in the
 	//     config; any other object keeps the status it has, so a restart doesn't undo the API's;
-	//   - every stored object that isn't configured becomes DELETED.
+	//   - a stored object that isn't configured becomes DELETED if it's INACTIVE and has no jobs on
+	//     the queue; otherwise it's left as it is.
 	// Replicas may reconcile at the same time, so it must not deadlock with itself.
 	Reconcile(ctx context.Context, configured []T) error
 	// Statuses returns the status of every stored object, DELETED ones included, by ID.

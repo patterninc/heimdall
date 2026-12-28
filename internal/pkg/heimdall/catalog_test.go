@@ -1,8 +1,10 @@
 package heimdall
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"log/slog"
 	"reflect"
 	"strings"
 	"testing"
@@ -63,5 +65,34 @@ func TestReconcileCatalog(t *testing.T) {
 	clusters.err = errors.New(`boom`)
 	if err := h.reconcileCatalog(context.Background()); err == nil || !strings.Contains(err.Error(), `reconcile clusters: boom`) {
 		t.Errorf("got %v, want the clusters' error", err)
+	}
+}
+
+// Startup warns about each entry that isn't in the config but wasn't deleted, and about no other.
+func TestWarnNotDeleted(t *testing.T) {
+	var buf bytes.Buffer
+	orig := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, nil)))
+	defer slog.SetDefault(orig)
+
+	h, commands, clusters := newFakeCatalog()
+	h.Commands = command.Commands{`configured`: newCommand(`configured`, status.Active, `alice`, `shell`)}
+	h.Clusters = cluster.Clusters{`configured`: newCluster(`configured`, status.Active, `alice`)}
+	commands.statuses = map[string]status.Status{`configured`: status.Active, `cmd-active`: status.Active, `cmd-deleted`: status.Deleted}
+	clusters.statuses = map[string]status.Status{`configured`: status.Inactive, `cl-inactive`: status.Inactive, `cl-deleted`: status.Deleted}
+	if err := h.loadStatuses(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+
+	h.warnNotDeleted()
+
+	out := buf.String()
+	for _, want := range []string{`command=cmd-active`, `cluster=cl-inactive`} {
+		if !strings.Contains(out, want) {
+			t.Errorf("log has no %q:\n%s", want, out)
+		}
+	}
+	if n := strings.Count(out, `level=WARN`); n != 2 {
+		t.Errorf("%d warnings, want 2:\n%s", n, out)
 	}
 }

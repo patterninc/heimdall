@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"maps"
 	"slices"
 	"strconv"
@@ -19,7 +20,8 @@ var ErrCatalogEntryDeleted = fmt.Errorf(`deleted: no longer in the config`)
 
 // reconcileCatalog makes the store's commands and clusters match the config. The config owns their
 // definitions and the store owns their status: a restart keeps statuses set through the API,
-// new entries start with their configured status, and entries no longer configured become DELETED.
+// new entries start with their configured status, and entries no longer configured become DELETED
+// if they're INACTIVE and have no jobs on the queue.
 func (h *Heimdall) reconcileCatalog(ctx context.Context) error {
 	if err := h.Store.Commands.Reconcile(ctx, slices.Collect(maps.Values(h.Commands))); err != nil {
 		return fmt.Errorf("reconcile commands: %w", err)
@@ -28,6 +30,26 @@ func (h *Heimdall) reconcileCatalog(ctx context.Context) error {
 		return fmt.Errorf("reconcile clusters: %w", err)
 	}
 	return nil
+}
+
+// warnNotDeleted names each command and cluster that isn't in the config but that startup didn't
+// delete, because it's active or still has jobs. It reads the statuses loaded after the reconcile.
+func (h *Heimdall) warnNotDeleted() {
+
+	const message = `not in the config, but active or still has jobs: not deleted`
+
+	statuses := h.statuses.current.Load()
+	for id, s := range statuses.commands {
+		if _, configured := h.Commands[id]; !configured && s != status.Deleted {
+			slog.Warn(message, `command`, id)
+		}
+	}
+	for id, s := range statuses.clusters {
+		if _, configured := h.Clusters[id]; !configured && s != status.Deleted {
+			slog.Warn(message, `cluster`, id)
+		}
+	}
+
 }
 
 // settableStatus checks a status the API was asked to set. DELETED isn't one: only the config

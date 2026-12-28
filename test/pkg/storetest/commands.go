@@ -53,8 +53,8 @@ func newCommand(id string, s status.Status, user, plugin string) *command.Comman
 }
 
 // mustReconcileCommands reconciles the store with configured as the whole config, and returns the
-// first one as read back. Every other command in the store becomes DELETED, so a test only looks at
-// its own.
+// first one as read back. Every other command in the store that is INACTIVE and has no queued jobs
+// becomes DELETED, so a test only looks at its own.
 func mustReconcileCommands(t *testing.T, s plugin.CommandStore, configured ...*command.Command) *command.Command {
 	t.Helper()
 	ctx := context.Background()
@@ -245,7 +245,7 @@ func (st *suite) testCommandReconcileKeepsStatus(t *testing.T) {
 	}
 }
 
-// TestCommandReconcileMarksDeleted: a command no longer configured becomes DELETED, and its status can't
+// TestCommandReconcileMarksDeleted: an INACTIVE command no longer configured becomes DELETED, and its status can't
 // be changed; only the config brings it back, with its configured status.
 func (st *suite) testCommandReconcileMarksDeleted(t *testing.T) {
 	s := st.store(t).Commands()
@@ -253,6 +253,7 @@ func (st *suite) testCommandReconcileMarksDeleted(t *testing.T) {
 	kept := newCommand(uniqueID(`cmd`), status.Active, `alice`, `shell`)
 	removed := newCommand(uniqueID(`cmd`), status.Active, `alice`, `shell`)
 	mustReconcileCommands(t, s, kept, removed)
+	mustNil(t, s.SetStatus(ctx, removed.ID, status.Inactive, `operator`))
 
 	mustReconcileCommands(t, s, kept)
 	if got, err := s.GetStatus(ctx, removed.ID); err != nil || got.Status != status.Deleted {
@@ -279,6 +280,7 @@ func (st *suite) testCommandStatuses(t *testing.T) {
 	inactive := newCommand(uniqueID(`cmd`), status.Inactive, `alice`, `shell`)
 	removed := newCommand(uniqueID(`cmd`), status.Active, `alice`, `shell`)
 	mustReconcileCommands(t, s, active, inactive, removed)
+	mustNil(t, s.SetStatus(ctx, removed.ID, status.Inactive, `operator`))
 	mustReconcileCommands(t, s, active, inactive)
 
 	got, err := s.Statuses(ctx)
