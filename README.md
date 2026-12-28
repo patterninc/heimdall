@@ -104,8 +104,11 @@ returned. Without `limit`, the whole result file is returned.
 make exe plugins    # build Go binaries (cmd/*) + plugins (plugins/<kind>/<name> -> dist/plugins/<kind>/<name>.so)
 make web            # build the Next.js web UI
 make test           # run all tests: the Go test suites and the web tests (pnpm test)
-make clean all test # do everything (what CI runs)
+make clean all test # build everything and run the unit tests
+make test-stack     # integration, e2e and smoke tests against the Docker stack (CI's stack job)
 ```
+
+CI runs the jobs in [`.github/workflows/build.yml`](.github/workflows/build.yml): Go checks and staticcheck, Go tests with the coverage ratchet, web lint and coverage, and `make test-stack`.
 
 ---
 

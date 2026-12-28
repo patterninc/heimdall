@@ -4,27 +4,109 @@ on:
   workflow_dispatch:
   pull_request:
 
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  GO_VERSION: 1.27.5 # keep this in sync with the golang image in the Dockerfile
+
 jobs:
-  build:
+  go-checks:
+    name: Go format, tidy, vet, lint
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - name: Setup Go
-        uses: actions/setup-go@v7
+      - uses: actions/setup-go@v7
         with:
-          go-version: 1.27.5 # keep this in sync with the golang image in the Dockerfile
-          # setup-go caches the module + build cache keyed on go.sum by default.
-      - name: Setup pnpm and Node
-        # Gets node version from web/.nvmrc and pnpm version from `packageManager` in web/package.json
-        uses: pnpm/setup@v3
+          go-version: ${{ env.GO_VERSION }}
+      - name: gofmt
+        run: make go-fmt-check
+      - name: go mod tidy
+        run: make go-tidy-check
+      - name: go vet
+        run: make go-vet
+      - name: staticcheck
+        run: make go-lint
+
+  go-test:
+    name: Go build, test, coverage
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version: ${{ env.GO_VERSION }}
+      - name: Build binaries and plugins
+        run: make go-build
+      - name: Test with race detector and coverage
+        run: make go-cover
+      - name: Coverage summary
+        if: always() && hashFiles('dist/go-coverage.out') != ''
+        run: |
+          {
+            echo "## Go coverage"
+            make --no-print-directory go-cover-summary
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Coverage ratchet
+        run: make go-cover-check
+      - name: Upload coverage report
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: go-coverage
+          path: |
+            dist/go-coverage.out
+            dist/go-coverage.html
+          if-no-files-found: ignore
+
+  web:
+    name: Web lint, test, coverage
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/setup@v3 # node from web/.nvmrc, pnpm from packageManager in web/package.json
         with:
           working-directory: web
           cache: true
-          install: false # make web-deps runs the install
+          install: false
+      - name: Install
+        run: make web-deps
+      - name: Lint
+        run: make web-lint
+      - name: Test with coverage
+        run: make web-cover
 
-      # check targets fail on unformatted code or an untidy go.mod instead of rewriting files
-      - name: Check formatting, modules and vet
-        run: make go-fmt-check go-tidy-check go-vet
+  stack:
+    name: Integration, e2e and smoke tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # tags for VERSION in the Makefile
+      - uses: actions/setup-go@v7
+        with:
+          go-version: ${{ env.GO_VERSION }}
+      - name: Integration, e2e and smoke tests
+        run: make test-stack
+      - name: Stack logs
+        if: failure()
+        run: docker compose logs --no-color --tail=300
 
-      - name: Build and Test
-        run: make clean build test
+  build:
+    name: build
+    if: always()
+    needs: [go-checks, go-test, web, stack]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Every job passed
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "job results: ${RESULTS}"
+          for result in ${RESULTS}; do
+            [ "${result}" = success ] || exit 1
+          done

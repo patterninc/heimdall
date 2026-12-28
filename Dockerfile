@@ -12,7 +12,6 @@ WORKDIR /go/src/github.com/patterninc/heimdall
 COPY go.mod go.sum ./
 RUN go mod download
 
-COPY build.sh ./
 COPY Makefile ./
 COPY cmd ./cmd
 COPY internal ./internal
@@ -41,7 +40,6 @@ WORKDIR /app
 COPY web/package.json web/pnpm-lock.yaml web/pnpm-workspace.yaml ./web/
 RUN npm install --global "$(node -p "require('./web/package.json').packageManager")" && (cd web && pnpm fetch)
 
-COPY build.sh ./
 COPY Makefile ./
 COPY web/ ./web/
 RUN make web
