@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"testing"
 	"time"
 
@@ -16,7 +17,6 @@ import (
 	jobStatus "github.com/patterninc/heimdall/pkg/object/job/status"
 	"github.com/patterninc/heimdall/pkg/object/status"
 	"github.com/patterninc/heimdall/pkg/plugin"
-	"github.com/patterninc/heimdall/test/pkg/testdb"
 )
 
 // The store's behaviour is tested by the conformance suite (conformance_test.go). These tests
@@ -33,7 +33,7 @@ type jobFixture struct {
 func newJobFixture(t *testing.T) *jobFixture {
 	t.Helper()
 	ctx := context.Background()
-	db := &Database{ConnectionString: testdb.DSN(t)}
+	db := testDatabase(t)
 	s := New(db)
 	f := &jobFixture{db: db, jobs: s.Jobs(), command: uniqueID(`cmd`), cluster: uniqueID(`cl`)}
 	// tags as heimdall always sends them: it validates routing before it reconciles
@@ -130,6 +130,31 @@ func TestInsertWaitsForStatusChange(t *testing.T) {
 		})
 	}
 
+}
+
+// A job is claimed while another job of the same command and cluster is being inserted: the insert
+// share-locks their rows, and a claim that locked them too would skip every job they have.
+func TestClaimDuringInsert(t *testing.T) {
+	f := newJobFixture(t)
+	j := f.insert(t, uniqueID(`claim`))
+	t.Cleanup(func() { f.exec(t, `delete from active_jobs where system_job_id = $1`, j.SystemID) })
+
+	sess, err := f.db.NewSession(true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { sess.Close() })
+	if _, err := sess.InsertRow(queryJobInsert, f.cluster, f.command, jobStatus.New, uniqueID(`open`), `open`, `1`, ``, ``, ``, `alice`, false, false, ``); err != nil {
+		t.Fatal(err)
+	}
+
+	claimed, err := f.jobs.Claim(context.Background(), uniqueID(`agent`), 10_000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.ContainsFunc(claimed, func(c *job.Job) bool { return c.ID == j.ID }) {
+		t.Errorf("claimed %d jobs, the queued one not among them", len(claimed))
+	}
 }
 
 // DeleteFinished deletes a job's tags and criteria with it.

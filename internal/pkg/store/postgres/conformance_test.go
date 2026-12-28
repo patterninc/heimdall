@@ -15,9 +15,22 @@ import (
 // TestConformance runs the store conformance suite against Postgres.
 func TestConformance(t *testing.T) {
 	storetest.Run(t, func(t *testing.T) (plugin.Storer, storetest.Fixtures) {
-		db := &Database{ConnectionString: testdb.DSN(t)}
+		db := testDatabase(t)
 		return New(db), fixtures{db}
 	})
+}
+
+// testDatabase is the test database, on a pool of its own that closes when t ends: Postgres takes only
+// so many connections, and the suite opens a pool per test.
+func testDatabase(t *testing.T) *Database {
+	t.Helper()
+	db := &Database{ConnectionString: testdb.DSN(t)}
+	t.Cleanup(func() {
+		if pool, err := db.conn(); err == nil {
+			pool.Close()
+		}
+	})
+	return db
 }
 
 // fixtures reads and sets what the store has no method for, in SQL: a job's active_jobs row, its
