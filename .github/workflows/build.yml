@@ -45,7 +45,7 @@ jobs:
       - name: Test with race detector and coverage
         run: make go-cover
       - name: Coverage summary
-        if: always()
+        if: always() && hashFiles('dist/go-coverage.out') != ''
         run: |
           {
             echo "## Go coverage"
