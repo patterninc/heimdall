@@ -259,7 +259,7 @@ The identity plugin (`identity:`) says who each caller is: a user name and, opti
 | Action | Who may do it |
 | ------ | ------------- |
 | Submit a job | any identified caller (and `allowed_callers`, if the command sets it) |
-| Read a job's result | the job's owner, or an admin |
+| Read a job's result | the job's owner, or an admin listed in the config |
 | Cancel a job | the job's owner, or an admin |
 | Set a command's or cluster's status | an admin |
 
@@ -271,9 +271,9 @@ admins:
   groups: [heimdall-admins]
 ```
 
-* **Without an `admins:` section, every identified caller is an admin.** That suits a small team behind an authenticating proxy that only lets its own people in.
+* **Without an `admins:` section, every identified caller is an admin**, except that only a job's owner can read its result. That suits a small team behind an authenticating proxy that only lets its own people in. A bare `admins:` line counts as no section.
 * **With the section, only the callers it lists are admins**, even if both lists are empty (`admins: {}` means nobody).
-* Startup logs which of the two applies.
+* Startup logs which of the two applies, as a warning when there's no section.
 
 API paths must use the default percent-encoding. A path encoded where it needn't be (`/api/v1/%63ommand/...`) gets 400, so it can't slip past a proxy rule written for the plain path.
 
@@ -293,7 +293,7 @@ Command, cluster, and job `context` keys `password`, `private_key`, `secret` and
 | `POST /api/v1/job/<id>/cancel`    | Cancel an async job (owner or admins) |
 | `GET /api/v1/job/<id>/stdout`     | Get stdout for a completed job |
 | `GET /api/v1/job/<id>/stderr`     | Get stderr for a completed job |
-| `GET /api/v1/job/<id>/result`     | Get job's result; `?limit=N` (1–1000) returns the first N rows and `truncated` |
+| `GET /api/v1/job/<id>/result`     | Get job's result (owner or admins); `?limit=N` (1–1000) returns the first N rows and `truncated` |
 | `GET /api/v1/jobs`                | Get list of jobs               |
 | `GET /api/v1/command/<id>`        | Get command details            |
 | `GET /api/v1/command/<id>/status` | Check command status           |
