@@ -18,9 +18,9 @@ func loaderOf(statuses map[string]status.Status, err error) statusLoader {
 	return func(context.Context) (map[string]status.Status, error) { return statuses, err }
 }
 
-// The cache answers with the configured status when it has none of its own: no cache, not loaded
-// yet, or an id it doesn't know (added to the config since the last load).
-func TestStatusCacheFallsBackToConfig(t *testing.T) {
+// The cache answers with the configured status until it's loaded. Once loaded, the store has the last
+// word: an id it doesn't have was purged, so it's DELETED whatever the config says.
+func TestStatusCacheLookup(t *testing.T) {
 
 	loaded := newStatusCache(loaderOf(map[string]status.Status{`c1`: status.Inactive}, nil), loaderOf(nil, nil))
 	if err := loaded.refresh(context.Background()); err != nil {
@@ -35,7 +35,7 @@ func TestStatusCacheFallsBackToConfig(t *testing.T) {
 	}{
 		{`no cache`, nil, `c1`, status.Active},
 		{`not loaded yet`, newStatusCache(nil, nil), `c1`, status.Active},
-		{`unknown id`, loaded, `c2`, status.Active},
+		{`purged`, loaded, `c2`, status.Deleted},
 		{`known id`, loaded, `c1`, status.Inactive},
 	}
 	for _, tt := range tests {
@@ -150,9 +150,16 @@ func TestRoutingUsesCurrentStatus(t *testing.T) {
 		commandNow, clusterNow       map[string]status.Status
 		wantRouted                   bool
 	}{
-		{`active everywhere`, status.Active, status.Active, nil, nil, true},
-		{`cluster drained through the API`, status.Active, status.Active, nil, map[string]status.Status{`k1`: status.Inactive}, false},
-		{`command drained through the API`, status.Active, status.Active, map[string]status.Status{`c1`: status.Inactive}, nil, false},
+		{`active everywhere`, status.Active, status.Active,
+			map[string]status.Status{`c1`: status.Active}, map[string]status.Status{`k1`: status.Active}, true},
+		{`cluster drained through the API`, status.Active, status.Active,
+			map[string]status.Status{`c1`: status.Active}, map[string]status.Status{`k1`: status.Inactive}, false},
+		{`command drained through the API`, status.Active, status.Active,
+			map[string]status.Status{`c1`: status.Inactive}, map[string]status.Status{`k1`: status.Active}, false},
+		{`cluster purged from the store`, status.Active, status.Active,
+			map[string]status.Status{`c1`: status.Active}, nil, false},
+		{`command purged from the store`, status.Active, status.Active,
+			nil, map[string]status.Status{`k1`: status.Active}, false},
 		{`reactivated through the API`, status.Inactive, status.Inactive,
 			map[string]status.Status{`c1`: status.Active}, map[string]status.Status{`k1`: status.Active}, true},
 	}

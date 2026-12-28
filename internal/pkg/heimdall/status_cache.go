@@ -80,13 +80,13 @@ func (c *statusCache) run(ctx context.Context, interval time.Duration) {
 
 }
 
-// command returns a command's status, or configured when the cache doesn't know it: before the
-// first load, or for a command added to the config since.
+// command returns a command's status: configured before the first load, and DELETED when the store
+// no longer has it.
 func (c *statusCache) command(id string, configured status.Status) status.Status {
 	return c.lookup(func(s *statusSnapshot) map[string]status.Status { return s.commands }, id, configured)
 }
 
-// cluster returns a cluster's status, or configured when the cache doesn't know it.
+// cluster returns a cluster's status, as command does.
 func (c *statusCache) cluster(id string, configured status.Status) status.Status {
 	return c.lookup(func(s *statusSnapshot) map[string]status.Status { return s.clusters }, id, configured)
 }
@@ -102,7 +102,9 @@ func (c *statusCache) lookup(kind func(*statusSnapshot) map[string]status.Status
 	if s, ok := kind(snapshot)[id]; ok {
 		return s
 	}
-	return configured
+	// startup records every configured entry before the first load, so a missing one was purged:
+	// a job for it couldn't be stored
+	return status.Deleted
 }
 
 // commandActive reports whether jobs may be routed to the command, by its current status.
