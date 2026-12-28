@@ -138,10 +138,36 @@ func TestCheckCommand(t *testing.T) {
 	}
 }
 
-func TestCommandRejectsNonPointer(t *testing.T) {
-	r := newRegistry(t, CommandPlugin(`value`, func() value { return value{} }))
-	if _, err := r.NewCommand(`value`, nil); err == nil || !strings.Contains(err.Error(), `pointer`) {
-		t.Errorf("got %v, want an error saying the constructor must return a pointer", err)
+// A constructor must return a non-nil pointer: validate and startup both say so, with or without settings.
+func TestCommandRejectsBadConstructor(t *testing.T) {
+	r := newRegistry(t,
+		CommandPlugin(`value`, func() value { return value{} }),
+		CommandPlugin(`nil`, func() *echo { return nil }),
+	)
+	tests := []struct {
+		name    string
+		ref     string
+		context map[string]any
+	}{
+		{`not a pointer`, `value`, nil},
+		{`nil pointer`, `nil`, nil},
+		{`nil pointer, with settings`, `nil`, map[string]any{`times`: 3}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name+`, validate`, func(t *testing.T) {
+			wantNonNilPointer(t, r.CheckCommand(tt.ref, ctxOf(tt.context)))
+		})
+		t.Run(tt.name+`, startup`, func(t *testing.T) {
+			_, err := r.NewCommand(tt.ref, ctxOf(tt.context))
+			wantNonNilPointer(t, err)
+		})
+	}
+}
+
+func wantNonNilPointer(t *testing.T, err error) {
+	t.Helper()
+	if err == nil || !strings.Contains(err.Error(), `must return a non-nil pointer`) {
+		t.Errorf("got %v, want an error saying the constructor must return a non-nil pointer", err)
 	}
 }
 
