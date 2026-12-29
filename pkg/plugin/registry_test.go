@@ -145,6 +145,41 @@ func TestCommandRejectsNonPointer(t *testing.T) {
 	}
 }
 
+type nilHandler struct {
+	Greeting string `yaml:"greeting"`
+}
+
+func (*nilHandler) Execute(context.Context, *Runtime, *job.Job, *cluster.Cluster) error { return nil }
+func (*nilHandler) Cleanup(context.Context, string, *cluster.Cluster) error             { return nil }
+
+func TestCommandRejectsNilPointer(t *testing.T) {
+	r := newRegistry(t, CommandPlugin(`nilptr`, func() *nilHandler { return nil }))
+
+	t.Run(`CheckCommand without context`, func(t *testing.T) {
+		if err := r.CheckCommand(`nilptr`, nil); err == nil || !strings.Contains(err.Error(), `non-nil pointer`) {
+			t.Errorf("got %v, want an error saying the constructor must return a non-nil pointer", err)
+		}
+	})
+
+	t.Run(`CheckCommand with context`, func(t *testing.T) {
+		if err := r.CheckCommand(`nilptr`, ctxOf(map[string]any{`greeting`: `hi`})); err == nil || !strings.Contains(err.Error(), `non-nil pointer`) {
+			t.Errorf("got %v, want an error saying the constructor must return a non-nil pointer", err)
+		}
+	})
+
+	t.Run(`NewCommand without context`, func(t *testing.T) {
+		if _, err := r.NewCommand(`nilptr`, nil); err == nil || !strings.Contains(err.Error(), `non-nil pointer`) {
+			t.Errorf("got %v, want an error saying the constructor must return a non-nil pointer", err)
+		}
+	})
+
+	t.Run(`NewCommand with context`, func(t *testing.T) {
+		if _, err := r.NewCommand(`nilptr`, ctxOf(map[string]any{`greeting`: `hi`})); err == nil || !strings.Contains(err.Error(), `non-nil pointer`) {
+			t.Errorf("got %v, want an error saying the constructor must return a non-nil pointer", err)
+		}
+	})
+}
+
 func TestResolve(t *testing.T) {
 	r := newRegistry(t, echoPlugin, commandNamed(`ping`))
 	tests := []struct {
