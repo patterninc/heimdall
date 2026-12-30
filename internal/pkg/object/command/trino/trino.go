@@ -19,6 +19,7 @@ const (
 	trinoPlugin         = `trino`
 	finishedState       = `FINISHED`
 	defaultPollInterval = 150 // ms
+	cancelTimeout       = 10 * time.Second
 )
 
 var (
@@ -81,6 +82,10 @@ func (t *commandContext) Execute(ctx context.Context, r *plugin.Runtime, j *job.
 	for req.nextUri != `` {
 		time.Sleep(time.Duration(t.PollInterval) * time.Millisecond)
 		if err := req.poll(ctx); err != nil {
+			// nobody will read the result anymore, so don't leave the query running
+			if cancelErr := req.cancel(ctx); cancelErr != nil {
+				log.Printf("job %s: failed to cancel trino query: %v", j.ID, cancelErr)
+			}
 			return err
 		}
 	}
