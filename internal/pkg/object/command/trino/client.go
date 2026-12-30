@@ -103,6 +103,34 @@ func (r *request) poll(ctx context.Context) error {
 
 }
 
+// cancel stops the query in Trino, which otherwise keeps it, and its resource group slot, until
+// query.client.timeout (5 minutes by default) expires.
+func (r *request) cancel(ctx context.Context) error {
+
+	// the job's context is usually canceled by now, so it can't carry this call
+	ctx, stop := context.WithTimeout(context.WithoutCancel(ctx), cancelTimeout)
+	defer stop()
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodDelete, r.nextUri, nil)
+	if err != nil {
+		return err
+	}
+	req.Header = r.headers
+
+	resp, err := r.client.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusNoContent {
+		return fmt.Errorf("unexpected status code [%d] on query cancel", resp.StatusCode)
+	}
+
+	return nil
+
+}
+
 func (r *request) api(req *http.Request) error {
 
 	// let's set headers
