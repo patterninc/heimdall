@@ -72,12 +72,15 @@ func (t *commandContext) Execute(ctx context.Context, r *plugin.Runtime, j *job.
 	}
 
 	// now let's keep pooling until we get the full result...
-	if err := t.pollUntilDone(ctx, req); err != nil {
-		// nobody will read the result anymore, so don't leave the query running in trino
-		if cancelErr := req.cancel(ctx); cancelErr != nil {
-			fmt.Fprintf(r.Stderr, "failed to cancel trino query: %v\n", cancelErr)
+	for req.nextUri != `` {
+		time.Sleep(time.Duration(t.PollInterval) * time.Millisecond)
+		if err := req.poll(ctx); err != nil {
+			// nobody will read the result anymore, so don't leave the query running
+			if cancelErr := req.cancel(ctx); cancelErr != nil {
+				fmt.Fprintf(r.Stderr, "failed to cancel trino query: %v\n", cancelErr)
+			}
+			return err
 		}
-		return err
 	}
 
 	// return query result
@@ -86,23 +89,6 @@ func (t *commandContext) Execute(ctx context.Context, r *plugin.Runtime, j *job.
 	// did the query succeed?
 	if s := req.state; s != finishedState {
 		return fmt.Errorf("query finished with unexpected status: %s", s)
-	}
-
-	return nil
-
-}
-
-func (t *commandContext) pollUntilDone(ctx context.Context, req *request) error {
-
-	for req.nextUri != `` {
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(time.Duration(t.PollInterval) * time.Millisecond):
-		}
-		if err := req.poll(ctx); err != nil {
-			return err
-		}
 	}
 
 	return nil
