@@ -6,6 +6,7 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"os"
 	"time"
 
 	"github.com/hladush/go-telemetry/pkg/telemetry"
@@ -84,9 +85,12 @@ func (t *commandContext) Execute(ctx context.Context, r *plugin.Runtime, j *job.
 		if err := req.poll(ctx); err != nil {
 			// nobody will read the result anymore, so don't leave the query running
 			if cancelErr := req.cancel(ctx); cancelErr != nil {
-				log.Printf("job %s: failed to cancel trino query: %v", j.ID, cancelErr)
+				err = fmt.Errorf("%w (failed to cancel trino query: %v)", err, cancelErr)
 			}
-			return err
+			if ctx.Err() != nil && req.state != `` {
+				err = fmt.Errorf("%w (last status: %s)", err, req.state)
+			}
+			return writeStderr(r.Stderr, err)
 		}
 	}
 
@@ -95,7 +99,7 @@ func (t *commandContext) Execute(ctx context.Context, r *plugin.Runtime, j *job.
 
 	// did the query succeed?
 	if s := req.state; s != finishedState {
-		return fmt.Errorf("query finished with unexpected status: %s", s)
+		return writeStderr(r.Stderr, fmt.Errorf("query finished with unexpected status: %s", s))
 	}
 
 	return nil
@@ -130,6 +134,15 @@ func (t *commandContext) HealthCheck(ctx context.Context, c *cluster.Cluster) er
 	}
 
 	return nil
+}
+
+// writeStderr records err in the job's stderr file, which is what the UI shows.
+// A nil file is left alone so callers that don't open one (tests) still work.
+func writeStderr(w *os.File, err error) error {
+	if err != nil && w != nil {
+		fmt.Fprintf(w, "%s\n", err.Error())
+	}
+	return err
 }
 
 func (t *commandContext) Cleanup(ctx context.Context, jobID string, c *cluster.Cluster) error {

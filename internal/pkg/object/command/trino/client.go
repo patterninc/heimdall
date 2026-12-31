@@ -157,11 +157,16 @@ func (r *request) api(req *http.Request) error {
 		return fmt.Errorf("error [%s]: %s", err, string(body))
 	}
 
+	// record the state before handling an error, so a failed query still reports FAILED or CANCELED
+	if output.Stats != nil {
+		r.state = output.Stats.State
+	}
+
 	// do we have an error?
 	if output.Error != nil {
 		errorMessage := ``
-		if message, found := output.Error[`message`]; found {
-			errorMessage = message.(string)
+		if message, found := output.Error[`message`].(string); found {
+			errorMessage = message
 		} else {
 			errorJson, err := json.Marshal(output.Error)
 			if err != nil {
@@ -169,7 +174,10 @@ func (r *request) api(req *http.Request) error {
 			}
 			errorMessage = string(errorJson)
 		}
-		return fmt.Errorf("query failed: %v", errorMessage)
+		if r.state != `` {
+			return fmt.Errorf("query failed [%s]: %s", r.state, errorMessage)
+		}
+		return fmt.Errorf("query failed: %s", errorMessage)
 	}
 
 	// did we get columns metadata?
@@ -190,11 +198,6 @@ func (r *request) api(req *http.Request) error {
 
 	// do we have next page?
 	r.nextUri = output.NextUri
-
-	// let's record the last state we saw...
-	if output.Stats != nil {
-		r.state = output.Stats.State
-	}
 
 	return nil
 

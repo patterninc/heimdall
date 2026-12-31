@@ -199,8 +199,12 @@ func (h *Heimdall) runJob(ctx context.Context, j *job.Job, command *command.Comm
 	// Wait for job execution to complete
 	jobErr := <-jobDone
 
-	// Check if context was canceled and mark status appropriately
+	// Check if context was canceled and mark status appropriately.
+	// Keep the plugin error so the job still records why it stopped.
 	if pluginCtx.Err() != nil {
+		if jobErr != nil {
+			j.Error = jobErr.Error()
+		}
 		if j.IsSync {
 			j.Status = jobStatus.Canceled // no need to send to janitor
 		} else {
