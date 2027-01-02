@@ -53,19 +53,51 @@ func (h *Heimdall) validateAPI() error {
 		}
 	}
 
-	h.warnShadowedRoutes()
 	return nil
 }
 
 func (h *Heimdall) warnShadowedRoutes() {
 	router, entryNames := h.extensionRouter()
+	builtins := h.apiMux()
+	warned := make(map[string]bool)
+	for _, probe := range h.probes() {
+		_, routePattern := builtins.Handler(probe)
+		_, entryPattern := router.Handler(probe)
+		entryName, isEntry := entryNames[entryPattern]
+		key := entryPattern + ` ` + routePattern
+		if routePattern == `` || !isEntry || warned[key] {
+			continue
+		}
+		warned[key] = true
+		slog.Warn(`api entry takes over a built-in route`, `api`, entryName, `path`, entryPattern, `route`, routePattern)
+	}
+}
+
+func (h *Heimdall) probes() []*http.Request {
+	roots := h.subtreeRoots()
+	var probes []*http.Request
 	for _, builtin := range h.apiRoutes() {
 		method, path, _ := strings.Cut(builtin.pattern, ` `)
-		request := &http.Request{Method: method, URL: &url.URL{Path: samplePath(path)}}
-		if _, matchedPattern := router.Handler(request); matchedPattern != apiPrefix+`/` {
-			slog.Warn(`api entry takes over a built-in route`, `api`, entryNames[matchedPattern], `path`, matchedPattern, `route`, builtin.pattern)
+		probes = append(probes, newProbe(method, path))
+		for _, root := range roots {
+			probes = append(probes, newProbe(method, root))
 		}
 	}
+	return probes
+}
+
+func (h *Heimdall) subtreeRoots() []string {
+	var roots []string
+	for _, entry := range h.API {
+		if root, isSubtree := strings.CutSuffix(entry.Path, `/`); isSubtree && root != `` {
+			roots = append(roots, root)
+		}
+	}
+	return roots
+}
+
+func newProbe(method, pattern string) *http.Request {
+	return &http.Request{Method: method, URL: &url.URL{Path: samplePath(pattern)}}
 }
 
 func (h *Heimdall) extensionRouter() (*http.ServeMux, map[string]string) {

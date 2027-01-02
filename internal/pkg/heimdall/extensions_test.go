@@ -53,6 +53,15 @@ func TestValidateAPI(t *testing.T) {
 			`PUT /api/v1/cluster/{id}/status`,
 			`GET /api/v1/cluster/{id}`,
 		}},
+		{`redirect from a literal subtree`, "api:\n  - {name: a, path: /api/v1/command/c1/status/, plugin: x}", ``, []string{`GET /api/v1/command/{id}/status`, `PUT /api/v1/command/{id}/status`}},
+		{`redirect from a literal file subtree`, "api:\n  - {name: a, path: /api/v1/job/c1/stdout/, plugin: x}", ``, []string{`GET /api/v1/job/{id}/{file}`}},
+		{`wildcard subtree`, "api:\n  - {name: a, path: '/api/v1/job/{id}/', plugin: x}", ``, []string{
+			`GET /api/v1/job/statuses`,
+			`GET /api/v1/job/{id}/status`,
+			`POST /api/v1/job/{id}/cancel`,
+			`GET /api/v1/job/{id}/{file}`,
+			`GET /api/v1/job/{id}`,
+		}},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -82,6 +91,9 @@ func checkWarnedRoutes(t *testing.T, logs string, wantRoutes []string) {
 	t.Helper()
 	if count := strings.Count(logs, `level=WARN`); count != len(wantRoutes) {
 		t.Errorf("%d warnings, want %d:\n%s", count, len(wantRoutes), logs)
+	}
+	if strings.Contains(logs, `api=""`) {
+		t.Errorf("a warning names no entry:\n%s", logs)
 	}
 	for _, route := range wantRoutes {
 		if !strings.Contains(logs, `route="`+route+`"`) {
