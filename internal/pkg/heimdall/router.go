@@ -14,7 +14,7 @@ const (
 
 type route struct {
 	pattern string
-	handler http.Handler
+	handler http.HandlerFunc
 }
 
 // router builds the HTTP handler: the auth middleware around the API, the api plugins at their
@@ -42,7 +42,7 @@ func (h *Heimdall) apiRoutes() []route {
 		{`GET ` + apiPrefix + `/job/statuses`, payloadHandler(h.getJobStatuses)},
 		{`GET ` + apiPrefix + `/job/{id}/status`, payloadHandler(h.getJobStatus)},
 		{`POST ` + apiPrefix + `/job/{id}/cancel`, payloadHandler(h.cancelJob)},
-		{`GET ` + apiPrefix + `/job/{id}/{file}`, http.HandlerFunc(h.getJobFile)},
+		{`GET ` + apiPrefix + `/job/{id}/{file}`, h.getJobFile},
 		{`GET ` + apiPrefix + `/job/{id}`, payloadHandler(h.getJob)},
 		{`GET ` + apiPrefix + `/jobs`, payloadHandler(h.getJobs)},
 		{`POST ` + apiPrefix + `/job`, payloadHandler(h.submitJob)},
@@ -56,7 +56,7 @@ func (h *Heimdall) apiRoutes() []route {
 
 		// cluster(s) endpoints...
 		{`GET ` + apiPrefix + `/cluster/statuses`, payloadHandler(h.getClusterStatuses)},
-		{`GET ` + apiPrefix + `/clusters/health`, http.HandlerFunc(h.getClustersHealth)},
+		{`GET ` + apiPrefix + `/clusters/health`, h.getClustersHealth},
 		{`GET ` + apiPrefix + `/cluster/{id}/health`, payloadHandler(h.getClusterHealth)},
 		{`GET ` + apiPrefix + `/cluster/{id}/status`, payloadHandler(h.getClusterStatus)},
 		{`PUT ` + apiPrefix + `/cluster/{id}/status`, payloadHandler(h.updateClusterStatus)},
