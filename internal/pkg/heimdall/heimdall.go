@@ -189,7 +189,12 @@ func (h *Heimdall) validate() error {
 		return err
 	}
 
-	return h.validateAPI()
+	if err := h.validateAPI(); err != nil {
+		return err
+	}
+
+	h.warnShadowedRoutes()
+	return nil
 
 }
 

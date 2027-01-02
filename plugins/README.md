@@ -48,8 +48,10 @@ callers may only `GET` and `HEAD`, the body is limited and every request is meas
 arrives with `X-Heimdall-User`, `X-Heimdall-Groups` (sorted, comma-separated, each group
 percent-encoded) and `X-Heimdall-Version` set by heimdall, never by the client, so a plugin or the
 server it forwards to can trust them; an anonymous caller has no user or groups. A path that
-conflicts with a built-in route or another entry fails `heimdall validate`. Api plugins run in
-heimdall's process, with its access to the store: install only ones you trust.
+conflicts with a built-in route or another entry fails `heimdall validate`. A path that covers a
+built-in route (`/api/v1/jobs`, or `/api/v1/cluster/` for every cluster route) takes it over for
+every method; `heimdall validate` and startup log a warning naming each route taken. Api plugins
+run in heimdall's process, with its access to the store: install only ones you trust.
 
 ```yaml
 api:

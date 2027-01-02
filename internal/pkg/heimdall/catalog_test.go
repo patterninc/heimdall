@@ -1,10 +1,8 @@
 package heimdall
 
 import (
-	"bytes"
 	"context"
 	"errors"
-	"log/slog"
 	"reflect"
 	"strings"
 	"testing"
@@ -70,10 +68,7 @@ func TestReconcileCatalog(t *testing.T) {
 
 // Startup warns about each entry that isn't in the config but wasn't deleted, and about no other.
 func TestWarnNotDeleted(t *testing.T) {
-	var buf bytes.Buffer
-	orig := slog.Default()
-	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, nil)))
-	defer slog.SetDefault(orig)
+	logs := captureLogs(t)
 
 	h, commands, clusters := newFakeCatalog()
 	h.Commands = command.Commands{`configured`: newCommand(`configured`, status.Active, `alice`, `shell`)}
@@ -86,7 +81,7 @@ func TestWarnNotDeleted(t *testing.T) {
 
 	h.warnNotDeleted()
 
-	out := buf.String()
+	out := logs.String()
 	for _, want := range []string{`command=cmd-active`, `cluster=cl-inactive`} {
 		if !strings.Contains(out, want) {
 			t.Errorf("log has no %q:\n%s", want, out)

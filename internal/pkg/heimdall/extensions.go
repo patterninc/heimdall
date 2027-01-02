@@ -3,6 +3,7 @@ package heimdall
 import (
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"slices"
@@ -30,7 +31,6 @@ var (
 // exactly the ones the server routes by. `/` isn't built in: an entry there gets every request no
 // other route takes.
 func (h *Heimdall) validateAPI() error {
-
 	routes := h.apiMux()
 	for _, pattern := range []string{apiPrefix + `/`, `/debug/pprof/`} {
 		routes.Handle(pattern, http.NotFoundHandler())
@@ -54,7 +54,78 @@ func (h *Heimdall) validateAPI() error {
 	}
 
 	return nil
+}
 
+func (h *Heimdall) warnShadowedRoutes() {
+	router, entryNames := h.extensionRouter()
+	builtins := h.apiMux()
+	warned := make(map[string]bool)
+	for _, probe := range h.probes() {
+		_, routePattern := builtins.Handler(probe)
+		_, entryPattern := router.Handler(probe)
+		entryName, isEntry := entryNames[entryPattern]
+		key := entryPattern + ` ` + routePattern
+		if routePattern == `` || !isEntry || warned[key] {
+			continue
+		}
+		warned[key] = true
+		slog.Warn(`api entry takes over a built-in route`, `api`, entryName, `path`, entryPattern, `route`, routePattern)
+	}
+}
+
+func (h *Heimdall) probes() []*http.Request {
+	roots := h.redirectRoots()
+	var probes []*http.Request
+	for _, builtin := range h.apiRoutes() {
+		method, path, _ := strings.Cut(builtin.pattern, ` `)
+		probes = append(probes, newProbe(method, path))
+		for _, root := range roots {
+			probes = append(probes, newProbe(method, root))
+		}
+	}
+	return probes
+}
+
+func (h *Heimdall) redirectRoots() []string {
+	var roots []string
+	for _, entry := range h.API {
+		if root, redirects := redirectRoot(entry.Path); redirects && root != `` {
+			roots = append(roots, root)
+		}
+	}
+	return roots
+}
+
+func redirectRoot(path string) (string, bool) {
+	if root, exactSlash := strings.CutSuffix(path, `/{$}`); exactSlash {
+		return root, true
+	}
+	return strings.CutSuffix(path, `/`)
+}
+
+func newProbe(method, pattern string) *http.Request {
+	return &http.Request{Method: method, URL: &url.URL{Path: samplePath(pattern)}}
+}
+
+func (h *Heimdall) extensionRouter() (*http.ServeMux, map[string]string) {
+	router := http.NewServeMux()
+	router.Handle(apiPrefix+`/`, http.NotFoundHandler())
+	entryNames := make(map[string]string, len(h.API))
+	for _, entry := range h.API {
+		router.Handle(entry.Path, http.NotFoundHandler())
+		entryNames[entry.Path] = entry.Name
+	}
+	return router, entryNames
+}
+
+func samplePath(pattern string) string {
+	segments := strings.Split(pattern, `/`)
+	for index, segment := range segments {
+		if strings.HasPrefix(segment, `{`) {
+			segments[index] = `x`
+		}
+	}
+	return strings.Join(segments, `/`)
 }
 
 // mount registers handler at path, turning ServeMux's panic on a conflicting or invalid pattern
