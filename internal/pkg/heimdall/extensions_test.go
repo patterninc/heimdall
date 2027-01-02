@@ -54,6 +54,7 @@ func TestValidateAPI(t *testing.T) {
 			`GET /api/v1/cluster/{id}`,
 		}},
 		{`redirect from a literal subtree`, "api:\n  - {name: a, path: /api/v1/command/c1/status/, plugin: x}", ``, []string{`GET /api/v1/command/{id}/status`, `PUT /api/v1/command/{id}/status`}},
+		{`redirect from an exact trailing slash`, "api:\n  - {name: a, path: '/api/v1/command/c1/status/{$}', plugin: x}", ``, []string{`GET /api/v1/command/{id}/status`, `PUT /api/v1/command/{id}/status`}},
 		{`redirect from a literal file subtree`, "api:\n  - {name: a, path: /api/v1/job/c1/stdout/, plugin: x}", ``, []string{`GET /api/v1/job/{id}/{file}`}},
 		{`wildcard subtree`, "api:\n  - {name: a, path: '/api/v1/job/{id}/', plugin: x}", ``, []string{
 			`GET /api/v1/job/statuses`,

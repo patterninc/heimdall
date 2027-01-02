@@ -74,7 +74,7 @@ func (h *Heimdall) warnShadowedRoutes() {
 }
 
 func (h *Heimdall) probes() []*http.Request {
-	roots := h.subtreeRoots()
+	roots := h.redirectRoots()
 	var probes []*http.Request
 	for _, builtin := range h.apiRoutes() {
 		method, path, _ := strings.Cut(builtin.pattern, ` `)
@@ -86,14 +86,21 @@ func (h *Heimdall) probes() []*http.Request {
 	return probes
 }
 
-func (h *Heimdall) subtreeRoots() []string {
+func (h *Heimdall) redirectRoots() []string {
 	var roots []string
 	for _, entry := range h.API {
-		if root, isSubtree := strings.CutSuffix(entry.Path, `/`); isSubtree && root != `` {
+		if root, redirects := redirectRoot(entry.Path); redirects && root != `` {
 			roots = append(roots, root)
 		}
 	}
 	return roots
+}
+
+func redirectRoot(path string) (string, bool) {
+	if root, exactSlash := strings.CutSuffix(path, `/{$}`); exactSlash {
+		return root, true
+	}
+	return strings.CutSuffix(path, `/`)
 }
 
 func newProbe(method, pattern string) *http.Request {
