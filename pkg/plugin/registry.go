@@ -80,8 +80,8 @@ func newPlugin[T any](kind Kind, name string, newFunc func() T) Plugin {
 // decode decodes ctx into v, rejecting unknown keys.
 func decode(v any, ctx *context.Context) error {
 
-	if reflect.ValueOf(v).Kind() != reflect.Pointer {
-		return fmt.Errorf("plugin constructor returned %T: it must return a pointer", v)
+	if rv := reflect.ValueOf(v); rv.Kind() != reflect.Pointer || rv.IsNil() {
+		return fmt.Errorf("plugin constructor returned %T: it must return a non-nil pointer", v)
 	}
 
 	if ctx == nil || len(*ctx) == 0 {
