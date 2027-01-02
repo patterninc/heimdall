@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/patterninc/heimdall/internal/pkg/rbac/ranger"
+	"github.com/patterninc/heimdall/internal/pkg/sql/parser/trino"
 	"github.com/patterninc/heimdall/test/pkg/telemetrytest"
 )
 
@@ -171,6 +172,64 @@ func TestSyncKeepsStateOnInvalidInput(t *testing.T) {
 	}
 	if got := telemetrytest.Value(t, requestSuccess, tagged...) - taggedBefore; got != 2 {
 		t.Errorf("invalid_input answers counted %v, want 2", got)
+	}
+
+}
+
+// The users side reads INVALID_INPUT_DATA like the policies side: no users on the first sync, a
+// failure on later ones. Without that, every group grant would resolve to nobody.
+func TestSyncKeepsGroupGrantsOnInvalidUsers(t *testing.T) {
+
+	telemetrytest.Start(t)
+
+	const (
+		service = `invalid_users`
+		query   = `select * from default_catalog.public.table1`
+	)
+	var invalidFrom atomic.Int32 // the first startIndex that answers INVALID_INPUT_DATA
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.Contains(r.URL.Path, `/policy`) {
+			w.Write([]byte(`[{"isEnabled":true,"resources":{"catalog":{"values":["*"]},"schema":{"values":["*"]},"table":{"values":["*"]}},
+				"policyItems":[{"groups":["analysts"],"accesses":[{"type":"all"}]}]}]`))
+			return
+		}
+		start, _ := strconv.Atoi(r.URL.Query().Get(`startIndex`))
+		if start >= int(invalidFrom.Load()) {
+			http.Error(w, `{"msgDesc":"INVALID_INPUT_DATA"}`, http.StatusBadRequest)
+			return
+		}
+		w.Write([]byte(`{"startIndex":0,"resultSize":1,"vXUsers":[{"name":"alice","groupNameList":["analysts"]}]}`))
+	}))
+	defer srv.Close()
+
+	newRanger := func() *ranger.Ranger {
+		return &ranger.Ranger{ServiceName: service, Client: newClient(service, srv.URL), AccessReceiver: trino.NewTrinoAccessReceiver(`default_catalog`)}
+	}
+
+	if err := newRanger().SyncState(); err != nil {
+		t.Fatalf("first sync on INVALID_INPUT_DATA: %v, want it to succeed with no users", err)
+	}
+	if got := telemetrytest.Value(t, rangerUsers, `service`, service); got != 0 {
+		t.Errorf("users after the first sync = %v, want 0", got)
+	}
+
+	invalidFrom.Store(1) // only the page after alice's
+	r := newRanger()
+	if err := r.SyncState(); err != nil {
+		t.Fatalf("sync with INVALID_INPUT_DATA after the last page: %v, want it to end the pages", err)
+	}
+
+	invalidFrom.Store(0)
+	labels := []string{`method`, `rangerSyncState`, `error`, `users`}
+	before := telemetrytest.Value(t, methodErrors, labels...)
+	if err := r.SyncState(); err == nil {
+		t.Error("sync on INVALID_INPUT_DATA after a good one succeeded, want an error")
+	}
+	if got := telemetrytest.Value(t, methodErrors, labels...) - before; got != 1 {
+		t.Errorf("%s%v went up by %v, want 1", methodErrors, labels, got)
+	}
+	if ok, err := r.HasAccess(t.Context(), `alice`, query); !ok || err != nil {
+		t.Errorf("HasAccess = %v, %v; want alice's group grant kept", ok, err)
 	}
 
 }
