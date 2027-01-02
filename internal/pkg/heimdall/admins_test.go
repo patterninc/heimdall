@@ -1,6 +1,7 @@
 package heimdall
 
 import (
+	"log/slog"
 	"strings"
 	"testing"
 
@@ -70,14 +71,14 @@ func TestAdminsHas(t *testing.T) {
 	}
 }
 
-// The startup log says when every identified caller is an admin, so it's never a surprise.
+// The startup log warns when every identified caller is an admin, so it's never a surprise.
 func TestAdminsDescribe(t *testing.T) {
 	var none *Admins
-	if got := none.describe(); !strings.Contains(got, `every identified caller is an admin`) {
-		t.Errorf("no section: %q", got)
+	if level, got := none.describe(); level != slog.LevelWarn || !strings.Contains(got, `every identified caller is an admin`) {
+		t.Errorf("no section: %v %q, want a warning", level, got)
 	}
 	some := &Admins{Users: *set.New([]string{`alice`}), Groups: *set.New([]string{`ops`, `sre`})}
-	if got, want := some.describe(), `admins: 1 users, 2 groups`; got != want {
-		t.Errorf("got %q, want %q", got, want)
+	if level, got := some.describe(); level != slog.LevelInfo || got != `admins: 1 users, 2 groups` {
+		t.Errorf("got %v %q, want admins: 1 users, 2 groups at info", level, got)
 	}
 }

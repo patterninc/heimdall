@@ -473,8 +473,10 @@ func (h *Heimdall) getJobFile(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if filename == resultFile {
-		// the job's owner or an admin, as for cancel
-		if !h.ownerOrAdmin(j.User, getCaller(r.Context())) {
+		// the job's owner or a listed admin: without an admins section everyone counts as one, and
+		// a result isn't everyone's to read
+		caller := getCaller(r.Context())
+		if j.User != caller.User && (h.Admins == nil || !h.Admins.has(caller)) {
 			writeAPIError(w, ErrCallerNotAllowed, nil)
 			return
 		}

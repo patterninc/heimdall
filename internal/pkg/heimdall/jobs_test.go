@@ -218,8 +218,8 @@ func statusOf(err error) int {
 	return statusForError(err)
 }
 
-// TestGetJobResult: a job's owner or an admin can read its result, the same rule as cancel; anyone
-// else gets a 403, before the job's status is checked. A job that didn't succeed has no result: a
+// TestGetJobResult: a job's owner or a listed admin can read its result; anyone else gets a 403,
+// before the job's status is checked. Without an admins section only the owner can. A job that didn't succeed has no result: a
 // 404 for the owner and admins alike.
 func TestGetJobResult(t *testing.T) {
 
@@ -228,7 +228,7 @@ func TestGetJobResult(t *testing.T) {
 
 	tests := []struct {
 		name       string
-		noAdmins   bool // no admins section: every identified caller is an admin
+		noAdmins   bool // no admins section
 		caller     plugin.Caller
 		status     jobStatus.Status
 		wantStatus int
@@ -241,7 +241,8 @@ func TestGetJobResult(t *testing.T) {
 		{name: `owner, job failed`, caller: plugin.Caller{User: `carol`}, status: jobStatus.Failed, wantStatus: http.StatusNotFound},
 		{name: `admin, job failed`, caller: plugin.Caller{User: `root`}, status: jobStatus.Failed, wantStatus: http.StatusNotFound},
 		{name: `another user, job failed`, caller: plugin.Caller{User: `mallory`}, status: jobStatus.Failed, wantStatus: http.StatusForbidden},
-		{name: `no admins section: another user`, noAdmins: true, caller: plugin.Caller{User: `mallory`}, status: jobStatus.Succeeded, wantStatus: http.StatusOK},
+		{name: `no admins section: another user`, noAdmins: true, caller: plugin.Caller{User: `mallory`}, status: jobStatus.Succeeded, wantStatus: http.StatusForbidden},
+		{name: `no admins section: owner`, noAdmins: true, caller: plugin.Caller{User: `carol`}, status: jobStatus.Succeeded, wantStatus: http.StatusOK},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

@@ -3,6 +3,7 @@ package heimdall
 import (
 	"errors"
 	"fmt"
+	"log/slog"
 
 	"github.com/babourine/x/pkg/set"
 
@@ -21,7 +22,8 @@ var (
 // their groups is in Groups. Both lists are optional.
 //
 // Without the section, every identified caller is an admin: a small team behind an
-// authenticating proxy needs no second list. With it, even empty, only the callers it lists are.
+// authenticating proxy needs no second list. Job results are the exception: then only a job's owner
+// can read its result. With the section, even empty, only the callers it lists are admins.
 type Admins struct {
 	Users  set.Set[string] `yaml:"users,omitempty" json:"users,omitempty"`
 	Groups set.Set[string] `yaml:"groups,omitempty" json:"groups,omitempty"`
@@ -62,10 +64,10 @@ func (a *Admins) has(c plugin.Caller) bool {
 	return false
 }
 
-// describe says who the admins are, for the startup log.
-func (a *Admins) describe() string {
+// describe says who the admins are, for the startup log: a warning when there's no section.
+func (a *Admins) describe() (slog.Level, string) {
 	if a == nil {
-		return `no admins section: every identified caller is an admin`
+		return slog.LevelWarn, `no admins section: every identified caller is an admin, but only a job's owner can read its result`
 	}
-	return fmt.Sprintf("admins: %d users, %d groups", a.Users.Len(), a.Groups.Len())
+	return slog.LevelInfo, fmt.Sprintf("admins: %d users, %d groups", a.Users.Len(), a.Groups.Len())
 }
