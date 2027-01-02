@@ -53,10 +53,6 @@ func selectorHeimdall(t *testing.T, commands, clusters []string, s plugin.Picker
 	inactive.Tags = tags(`a`, `b`, `x`)
 	h.Clusters[`inactive`] = inactive
 	h.Clusters[`untagged`] = newCluster(`untagged`, status.Active, `alice`) // no `x`
-	h.statuses = newStatusCache(loaderOf(nil, nil), loaderOf(nil, nil))
-	if err := h.statuses.refresh(t.Context()); err != nil {
-		t.Fatal(err)
-	}
 	h.Selector = &plugin.Selector{Picker: s}
 	return h
 }

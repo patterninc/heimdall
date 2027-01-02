@@ -118,6 +118,7 @@ func Run(t *testing.T, open Open) {
 		{`ClusterReconcileKeepsStatus`, st.testClusterReconcileKeepsStatus},
 		{`ClusterReconcileMarksDeleted`, st.testClusterReconcileMarksDeleted},
 		{`ClusterStatuses`, st.testClusterStatuses},
+		{`CatalogReconcileKeepsInUse`, st.testCatalogReconcileKeepsInUse},
 		{`CatalogPurgeDeleted`, st.testCatalogPurgeDeleted},
 		{`ClusterContextKeepsSecrets`, st.testClusterContextKeepsSecrets},
 		{`ClusterSetStatus`, st.testClusterSetStatus},
@@ -127,6 +128,7 @@ func Run(t *testing.T, open Open) {
 
 		// jobs, as the API sees them
 		{`JobInsert`, st.testJobInsert},
+		{`JobInsertOnlyWhenActive`, st.testJobInsertOnlyWhenActive},
 		{`JobGetStatus`, st.testJobGetStatus},
 		{`JobCancel`, st.testJobCancel},
 		{`JobUnknownID`, st.testJobUnknownID},

@@ -153,7 +153,10 @@ func (h *Heimdall) submitJob(ctx context.Context, req *submitJobRequest) (any, e
 	// let's set the mode in which we'll execute our job
 	// ...and if our job is an async job, we just log it and return
 	if j.IsSync = command.IsSync; !j.IsSync {
-		if err := h.Store.Jobs.Insert(ctx, j, command.ID, cluster.ID); err != nil {
+		if err := h.Store.Jobs.Insert(ctx, j, command.ID, cluster.ID); errors.Is(err, plugin.ErrNotFound) {
+			// the pair is no longer active: our copy of the statuses was out of date when we chose it
+			return j, ErrCommandClusterPairNotFound
+		} else if err != nil {
 			return nil, err
 		}
 		return j, nil

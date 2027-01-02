@@ -2,8 +2,10 @@ package postgres
 
 import (
 	"context"
+	"database/sql"
 	_ "embed"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"time"
 
@@ -82,6 +84,10 @@ func (s *jobStore) Insert(ctx context.Context, j *job.Job, commandID, clusterID 
 
 	systemID, err := sess.InsertRow(queryJobInsert, clusterID, commandID, j.Status, j.ID, j.Name, j.Version, j.Description,
 		j.Context.String(), jobError(j), j.User, j.IsSync, j.StoreResultSync, j.CanceledBy)
+	if errors.Is(err, sql.ErrNoRows) {
+		// the insert selects the command and cluster, and only active ones for an async job
+		return fmt.Errorf("insert job %s: command %s and cluster %s: %w", j.ID, commandID, clusterID, plugin.ErrNotFound)
+	}
 	if err != nil {
 		telemetryJobStoreInsert.Error("insert")
 		return err

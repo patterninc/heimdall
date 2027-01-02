@@ -25,7 +25,7 @@ with a as
         jj.job_status_id != 7 -- CANCELING
     order by
         aj.system_job_id
-    for update
+    for update of aj, jj
         skip locked
     limit
         $1

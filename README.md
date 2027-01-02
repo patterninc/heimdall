@@ -204,7 +204,8 @@ A command or cluster is `active` or `inactive`. Only active ones get jobs and he
 * **The config sets the starting status.** `status:` (default `active`) applies when an entry first appears in the config. After that, the status belongs to the database: an admin changes it with `PUT /api/v1/command/<id>/status` or `PUT /api/v1/cluster/<id>/status` (see [Who may do what](#who-may-do-what)), and it survives restarts and deploys. Editing `status:` in the config doesn't change an entry that already exists.
 * **Changes take effect within 5 seconds** on every heimdall instance: each one refreshes its copy of the statuses that often.
 * **Setting `inactive` drains.** New jobs stop going to the command or cluster; jobs already accepted run to the end.
-* **Removing an entry from the config marks it `deleted`** at the next start. It's still listed, gets no jobs, and its status can't be changed (409). Put it back in the config and it returns with its configured status. A deleted entry that no job refers to is removed for good an hour after it was deleted.
+* **An entry removed from the config becomes `deleted`** at the next start if it's `inactive` and none of its jobs are queued or running. Otherwise it stays as it is, heimdall logs a warning, and the next start checks again. So set an entry `inactive` and let its jobs finish before you deploy a config without it.
+* **A `deleted` entry** is still listed, gets no jobs, and its status can't be changed (409). Put it back in the config and it returns with its configured status. One that no job refers to is removed for good an hour after it was deleted.
 
 ### Metrics
 
