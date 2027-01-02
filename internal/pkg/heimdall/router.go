@@ -12,6 +12,11 @@ const (
 	apiPrefix = `/api/v1`
 )
 
+type route struct {
+	pattern string
+	handler http.Handler
+}
+
 // router builds the HTTP handler: the auth middleware around the API, the api plugins at their
 // paths and pprof (ENABLE_DEBUG=true). An api entry at `/` gets every request nothing else takes;
 // the web UI is mounted that way. Without one, such a request gets 404. Metrics have their own
@@ -29,39 +34,43 @@ func (h *Heimdall) router() http.Handler {
 
 }
 
-// apiMux holds the API routes. Each matches one method and an exact path; {id} and {file} are
+// apiRoutes are the API routes. Each matches one method and an exact path; {id} and {file} are
 // read with r.PathValue.
+func (h *Heimdall) apiRoutes() []route {
+	return []route{
+		// job(s) endpoints...
+		{`GET ` + apiPrefix + `/job/statuses`, payloadHandler(h.getJobStatuses)},
+		{`GET ` + apiPrefix + `/job/{id}/status`, payloadHandler(h.getJobStatus)},
+		{`POST ` + apiPrefix + `/job/{id}/cancel`, payloadHandler(h.cancelJob)},
+		{`GET ` + apiPrefix + `/job/{id}/{file}`, http.HandlerFunc(h.getJobFile)},
+		{`GET ` + apiPrefix + `/job/{id}`, payloadHandler(h.getJob)},
+		{`GET ` + apiPrefix + `/jobs`, payloadHandler(h.getJobs)},
+		{`POST ` + apiPrefix + `/job`, payloadHandler(h.submitJob)},
+
+		// command(s) endpoints...
+		{`GET ` + apiPrefix + `/command/statuses`, payloadHandler(h.getCommandStatuses)},
+		{`GET ` + apiPrefix + `/command/{id}/status`, payloadHandler(h.getCommandStatus)},
+		{`PUT ` + apiPrefix + `/command/{id}/status`, payloadHandler(h.updateCommandStatus)},
+		{`GET ` + apiPrefix + `/command/{id}`, payloadHandler(h.getCommand)},
+		{`GET ` + apiPrefix + `/commands`, payloadHandler(h.getCommands)},
+
+		// cluster(s) endpoints...
+		{`GET ` + apiPrefix + `/cluster/statuses`, payloadHandler(h.getClusterStatuses)},
+		{`GET ` + apiPrefix + `/clusters/health`, http.HandlerFunc(h.getClustersHealth)},
+		{`GET ` + apiPrefix + `/cluster/{id}/health`, payloadHandler(h.getClusterHealth)},
+		{`GET ` + apiPrefix + `/cluster/{id}/status`, payloadHandler(h.getClusterStatus)},
+		{`PUT ` + apiPrefix + `/cluster/{id}/status`, payloadHandler(h.updateClusterStatus)},
+		{`GET ` + apiPrefix + `/cluster/{id}`, payloadHandler(h.getCluster)},
+		{`GET ` + apiPrefix + `/clusters`, payloadHandler(h.getClusters)},
+	}
+}
+
 func (h *Heimdall) apiMux() *http.ServeMux {
-
 	api := http.NewServeMux()
-
-	// job(s) endpoints...
-	api.HandleFunc(`GET `+apiPrefix+`/job/statuses`, payloadHandler(h.getJobStatuses))
-	api.HandleFunc(`GET `+apiPrefix+`/job/{id}/status`, payloadHandler(h.getJobStatus))
-	api.HandleFunc(`POST `+apiPrefix+`/job/{id}/cancel`, payloadHandler(h.cancelJob))
-	api.HandleFunc(`GET `+apiPrefix+`/job/{id}/{file}`, h.getJobFile)
-	api.HandleFunc(`GET `+apiPrefix+`/job/{id}`, payloadHandler(h.getJob))
-	api.HandleFunc(`GET `+apiPrefix+`/jobs`, payloadHandler(h.getJobs))
-	api.HandleFunc(`POST `+apiPrefix+`/job`, payloadHandler(h.submitJob))
-
-	// command(s) endpoints...
-	api.HandleFunc(`GET `+apiPrefix+`/command/statuses`, payloadHandler(h.getCommandStatuses))
-	api.HandleFunc(`GET `+apiPrefix+`/command/{id}/status`, payloadHandler(h.getCommandStatus))
-	api.HandleFunc(`PUT `+apiPrefix+`/command/{id}/status`, payloadHandler(h.updateCommandStatus))
-	api.HandleFunc(`GET `+apiPrefix+`/command/{id}`, payloadHandler(h.getCommand))
-	api.HandleFunc(`GET `+apiPrefix+`/commands`, payloadHandler(h.getCommands))
-
-	// cluster(s) endpoints...
-	api.HandleFunc(`GET `+apiPrefix+`/cluster/statuses`, payloadHandler(h.getClusterStatuses))
-	api.HandleFunc(`GET `+apiPrefix+`/clusters/health`, h.getClustersHealth)
-	api.HandleFunc(`GET `+apiPrefix+`/cluster/{id}/health`, payloadHandler(h.getClusterHealth))
-	api.HandleFunc(`GET `+apiPrefix+`/cluster/{id}/status`, payloadHandler(h.getClusterStatus))
-	api.HandleFunc(`PUT `+apiPrefix+`/cluster/{id}/status`, payloadHandler(h.updateClusterStatus))
-	api.HandleFunc(`GET `+apiPrefix+`/cluster/{id}`, payloadHandler(h.getCluster))
-	api.HandleFunc(`GET `+apiPrefix+`/clusters`, payloadHandler(h.getClusters))
-
+	for _, builtin := range h.apiRoutes() {
+		api.Handle(builtin.pattern, builtin.handler)
+	}
 	return api
-
 }
 
 // apiHandler serves the API routes. A request no route matches gets a JSON error, never the web UI:

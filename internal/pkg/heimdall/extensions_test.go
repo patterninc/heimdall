@@ -1,9 +1,11 @@
 package heimdall
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -18,43 +20,74 @@ import (
 // `api:` entries need unique names and paths that conflict with neither a built-in route nor each
 // other. `/` isn't built in: an entry may take it.
 func TestValidateAPI(t *testing.T) {
-
 	tests := []struct {
-		name    string
-		config  string
-		wantErr string // empty: valid
+		name         string
+		config       string
+		wantErr      string // empty: valid
+		wantWarnings []string
 	}{
-		{`none`, ``, ``},
-		{`one`, "api:\n  - {name: metrics, path: /metrics, plugin: proxy}", ``},
-		{`subtree under the API`, "api:\n  - {name: ext, path: /api/v1/ext/, plugin: x}", ``},
-		{`two`, "api:\n  - {name: a, path: /a, plugin: x}\n  - {name: b, path: /b/, plugin: x}", ``},
-		{`empty entry`, "api:\n  - null", `api entry is empty`},
-		{`no name`, "api:\n  - {path: /a, plugin: x}", `api name is required`},
-		{`relative path`, "api:\n  - {name: a, path: a, plugin: x}", `api path must start with /`},
-		{`duplicate name`, "api:\n  - {name: a, path: /a, plugin: x}\n  - {name: a, path: /b, plugin: x}", `api names are not unique`},
-		{`same path twice`, "api:\n  - {name: a, path: /a, plugin: x}\n  - {name: b, path: /a, plugin: x}", `api b: path /a`},
-		{`over a built-in route`, "api:\n  - {name: a, path: /api/v1/job/x, plugin: x}", `api a: path /api/v1/job/x`},
-		{`the whole API`, "api:\n  - {name: a, path: /api/v1/, plugin: x}", `api a: path /api/v1/`},
-		{`the root`, "api:\n  - {name: a, path: /, plugin: x}", ``},
-		{`the root twice`, "api:\n  - {name: a, path: /, plugin: x}\n  - {name: b, path: /, plugin: x}", `api b: path /`},
-		{`the whole API beside the root`, "api:\n  - {name: a, path: /, plugin: x}\n  - {name: b, path: /api/v1/, plugin: x}", `api b: path /api/v1/`},
-		{`a built-in route beside the root`, "api:\n  - {name: a, path: /, plugin: x}\n  - {name: b, path: /api/v1/job/x, plugin: x}", `api b: path /api/v1/job/x`},
-		{`pprof beside the root`, "api:\n  - {name: a, path: /, plugin: x}\n  - {name: b, path: /debug/pprof/, plugin: x}", `api b: path /debug/pprof/`},
-		{`a method in the path`, "api:\n  - {name: a, path: GET /a, plugin: x}", `api path must start with /`},
-		{`unknown key`, "api:\n  - {name: a, path: /a, plugin: x, nope: 1}", `field nope not found`},
+		{`none`, ``, ``, nil},
+		{`one`, "api:\n  - {name: metrics, path: /metrics, plugin: proxy}", ``, nil},
+		{`subtree under the API`, "api:\n  - {name: ext, path: /api/v1/ext/, plugin: x}", ``, nil},
+		{`two`, "api:\n  - {name: a, path: /a, plugin: x}\n  - {name: b, path: /b/, plugin: x}", ``, nil},
+		{`empty entry`, "api:\n  - null", `api entry is empty`, nil},
+		{`no name`, "api:\n  - {path: /a, plugin: x}", `api name is required`, nil},
+		{`relative path`, "api:\n  - {name: a, path: a, plugin: x}", `api path must start with /`, nil},
+		{`duplicate name`, "api:\n  - {name: a, path: /a, plugin: x}\n  - {name: a, path: /b, plugin: x}", `api names are not unique`, nil},
+		{`same path twice`, "api:\n  - {name: a, path: /a, plugin: x}\n  - {name: b, path: /a, plugin: x}", `api b: path /a`, nil},
+		{`over a built-in route`, "api:\n  - {name: a, path: /api/v1/job/x, plugin: x}", `api a: path /api/v1/job/x`, nil},
+		{`the whole API`, "api:\n  - {name: a, path: /api/v1/, plugin: x}", `api a: path /api/v1/`, nil},
+		{`the root`, "api:\n  - {name: a, path: /, plugin: x}", ``, nil},
+		{`the root twice`, "api:\n  - {name: a, path: /, plugin: x}\n  - {name: b, path: /, plugin: x}", `api b: path /`, nil},
+		{`the whole API beside the root`, "api:\n  - {name: a, path: /, plugin: x}\n  - {name: b, path: /api/v1/, plugin: x}", `api b: path /api/v1/`, nil},
+		{`a built-in route beside the root`, "api:\n  - {name: a, path: /, plugin: x}\n  - {name: b, path: /api/v1/job/x, plugin: x}", `api b: path /api/v1/job/x`, nil},
+		{`pprof beside the root`, "api:\n  - {name: a, path: /, plugin: x}\n  - {name: b, path: /debug/pprof/, plugin: x}", `api b: path /debug/pprof/`, nil},
+		{`a method in the path`, "api:\n  - {name: a, path: GET /a, plugin: x}", `api path must start with /`, nil},
+		{`unknown key`, "api:\n  - {name: a, path: /a, plugin: x, nope: 1}", `field nope not found`, nil},
+		{`exact built-in path`, "api:\n  - {name: a, path: /api/v1/jobs, plugin: x}", ``, []string{`GET /api/v1/jobs`}},
+		{`wildcard built-in path`, "api:\n  - {name: a, path: '/api/v1/command/{id}/status', plugin: x}", ``, []string{`GET /api/v1/command/{id}/status`, `PUT /api/v1/command/{id}/status`}},
+		{`subtree over built-in routes`, "api:\n  - {name: a, path: /api/v1/cluster/, plugin: x}", ``, []string{
+			`GET /api/v1/cluster/statuses`,
+			`GET /api/v1/cluster/{id}/health`,
+			`GET /api/v1/cluster/{id}/status`,
+			`PUT /api/v1/cluster/{id}/status`,
+			`GET /api/v1/cluster/{id}`,
+		}},
 	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			_, err := loadAndValidate(t, tt.config)
-			if tt.wantErr == `` && err != nil {
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			logs := captureLogs(t)
+			_, err := loadAndValidate(t, test.config)
+			if test.wantErr == `` && err != nil {
 				t.Fatalf("validate: %v", err)
 			}
-			if tt.wantErr != `` && (err == nil || !strings.Contains(err.Error(), tt.wantErr)) {
-				t.Fatalf("validate: %v, want %q", err, tt.wantErr)
+			if test.wantErr != `` && (err == nil || !strings.Contains(err.Error(), test.wantErr)) {
+				t.Fatalf("validate: %v, want %q", err, test.wantErr)
 			}
+			checkWarnedRoutes(t, logs.String(), test.wantWarnings)
 		})
 	}
+}
 
+func captureLogs(t *testing.T) *bytes.Buffer {
+	t.Helper()
+	var logs bytes.Buffer
+	original := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(original) })
+	return &logs
+}
+
+func checkWarnedRoutes(t *testing.T, logs string, wantRoutes []string) {
+	t.Helper()
+	if count := strings.Count(logs, `level=WARN`); count != len(wantRoutes) {
+		t.Errorf("%d warnings, want %d:\n%s", count, len(wantRoutes), logs)
+	}
+	for _, route := range wantRoutes {
+		if !strings.Contains(logs, `route="`+route+`"`) {
+			t.Errorf("log has no warning for %s:\n%s", route, logs)
+		}
+	}
 }
 
 // fakeExtension echoes what heimdall told it about the caller. /ext/fail answers 500; a body is
