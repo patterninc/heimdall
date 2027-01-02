@@ -135,11 +135,13 @@ func (r *Ranger) SyncState() error {
 
 	defer telemetryRangerSyncState.Latency(time.Now())
 
+	// the first sync reads INVALID_INPUT_DATA as "no policies" or "no users", as heimdall always has.
+	// Later ones fail instead, so the last good state isn't replaced by an empty one
+	firstSync := r.permissionsByUser.Load() == nil
+
 	// receive all policies from ranger
 	policies, err := r.Client.GetPolicies(r.ServiceName)
-	if errors.Is(err, errInvalidInput) && r.permissionsByUser.Load() == nil {
-		// the first sync reads INVALID_INPUT_DATA as "no policies", as heimdall always has. Later
-		// ones fail instead, so the last good state isn't replaced by an empty one
+	if firstSync && errors.Is(err, errInvalidInput) {
 		policies, err = nil, nil
 	}
 	if err != nil {
@@ -149,6 +151,9 @@ func (r *Ranger) SyncState() error {
 
 	// receive all users and their groups from ranger
 	users, err := r.Client.GetUsers()
+	if firstSync && errors.Is(err, errInvalidInput) {
+		users, err = nil, nil
+	}
 	if err != nil {
 		telemetryRangerSyncState.Error("users")
 		return err

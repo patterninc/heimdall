@@ -191,7 +191,7 @@ func (c *client) executeRequest(method string, endpoint string, v interface{}, r
 // executeBatchRequest pulls every page of endpoint. It moves on by the rows each page returned, so
 // a server that caps pages below pageSize is still read to the end, and stops at the total Ranger
 // reports, at an empty page, or at a page that isn't the one it asked for. An INVALID_INPUT_DATA
-// answer ends the pages.
+// answer ends the pages too, except on the first one: that is errInvalidInput, for the caller to read.
 func (c *client) executeBatchRequest(method string, endpoint string) ([]getResponse, error) {
 
 	m := telemetryClientExecuteBatchRequest.With(c.service)
@@ -203,6 +203,10 @@ func (c *client) executeBatchRequest(method string, endpoint string) ([]getRespo
 		page := getResponse{}
 		err := c.executeRequest(method, fmt.Sprintf("%s?pageSize=%d&startIndex=%d", endpoint, pageSize, startIndex), &page, nil)
 		if errors.Is(err, errInvalidInput) {
+			if startIndex == 0 {
+				m.Success("invalid_input")
+				return nil, err
+			}
 			break
 		}
 		if err != nil {
